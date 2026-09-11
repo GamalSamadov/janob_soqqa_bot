@@ -1,0 +1,75 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum TxType {
+  INCOME
+  EXPENSE
+  SAVING
+}
+
+model User {
+  id                Int           @id @default(autoincrement())
+  telegramId        BigInt        @unique
+  firstName         String?
+  lastName          String?
+  username          String?
+  phone             String?
+  timezone          String        @default("Asia/Tashkent")
+  reminderTime      String        @default("21:00")
+  remindersOn       Boolean       @default(true)
+  monthlyBudget     Float         @default(0)
+  savingsPercent    Int           @default(10)
+  goalTitle         String?
+  goalAmount        Float         @default(0)
+  checkins          Json          @default("[]")
+  botState          String?
+  lastReminderDate  String?
+  lastWeeklyReport  String?
+  lastMonthlyReport String?
+  onboarded         Boolean       @default(false)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  transactions      Transaction[]
+}
+
+model Category {
+  id           Int           @id @default(autoincrement())
+  name         String
+  emoji        String        @default("💸")
+  imageUrl     String?
+  description  String?
+  type         TxType        @default(EXPENSE)
+  kind         String?
+  monthlyLimit Float         @default(0)
+  color        String        @default("#F3F4F6")
+  keywords     String        @default("")
+  sortOrder    Int           @default(0)
+  isActive     Boolean       @default(true)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  transactions Transaction[]
+}
+
+model Transaction {
+  id         Int       @id @default(autoincrement())
+  userId     Int
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  categoryId Int?
+  category   Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  type       TxType
+  amount     Float
+  note       String?
+  source     String    @default("app")
+  date       String
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, date])
+  @@index([categoryId])
+}

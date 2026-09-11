@@ -1,0 +1,33 @@
+{
+  "name": "janob-soqqa",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Janob Soqqa — личный финансовый бот: Telegram Bot + Mini App + Admin Panel",
+  "main": "src/index.js",
+  "scripts": {
+    "setup": "npm install && npm install --prefix mini-app && npm install --prefix admin-panel",
+    "db:migrate": "prisma migrate dev --name init",
+    "db:seed": "prisma db seed",
+    "db:studio": "prisma studio",
+    "server": "nodemon --quiet --watch src --watch .env src/index.js",
+    "start": "node src/index.js",
+    "app": "npm run dev --prefix mini-app",
+    "admin": "npm run dev --prefix admin-panel",
+    "dev": "concurrently -k -n SERVER,APP,ADMIN -c green,cyan,magenta \"npm:server\" \"npm:app\" \"npm:admin\"",
+    "tunnel": "ngrok http 5173"
+  },
+  "prisma": {
+    "seed": "node prisma/seed.js"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3",
+    "dotenv": "^17.2.3",
+    "express": "^5.2.1",
+    "grammy": "^1.46.0"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "nodemon": "^3.1.14",
+    "prisma": "6.19.3"
+  }
+}

@@ -1,0 +1,229 @@
+const { prisma } = require('../database/connection');
+const User = require('../models/User');
+const Category = require('../models/Category');
+const Transaction = require('../models/Transaction');
+const { checkAdminPassword } = require('../middlewares/auth.middleware');
+const config = require('../config/default');
+const h = require('../core/helpers');
+
+const TYPES = ['INCOME', 'EXPENSE', 'SAVING'];
+const KINDS = ['need', 'want'];
+
+function login(req, res) {
+  const token = checkAdminPassword(req.body?.password);
+  if (!token) return res.status(401).json({ error: 'Неверный пароль' });
+  res.json({ token });
+}
+
+// ── Дашборд ───────────────────────────────────────────────────
+async function dashboard(req, res) {
+  const today = h.todayStr(config.timezone);
+  const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : today.slice(0, 7);
+  const from = `${month}-01`;
+  const to = `${month}-${String(h.daysInMonth(from)).padStart(2, '0')}`;
+  const prevFrom = h.prevMonthStart(from);
+  const prevTo = h.addDays(from, -1);
+
+  const [rows, prevRows, categories, users] = await Promise.all([
+    prisma.transaction.findMany({ where: { date: { gte: from, lte: to } }, include: { category: true } }),
+    prisma.transaction.findMany({ where: { date: { gte: prevFrom, lte: prevTo } }, select: { type: true, amount: true } }),
+    Category.listActive(),
+    prisma.user.count(),
+  ]);
+
+  const total = (list, type) => list.filter((r) => r.type === type).reduce((s, r) => s + r.amount, 0);
+  const days = Array.from({ length: h.daysInMonth(from) }, (_, i) => {
+    const date = h.addDays(from, i);
+    const dayRows = rows.filter((r) => r.date === date);
+    return { date, income: total(dayRows, 'INCOME'), expense: total(dayRows, 'EXPENSE') };
+  });
+
+  const byCategory = categories
+    .filter((c) => c.type === 'EXPENSE')
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      emoji: c.emoji,
+      limit: c.monthlyLimit,
+      amount: rows.filter((r) => r.categoryId === c.id && r.type === 'EXPENSE').reduce((s, r) => s + r.amount, 0),
+    }))
+    .filter((c) => c.amount > 0 || c.limit > 0)
+    .sort((a, b) => b.amount - a.amount);
+
+  const income = total(rows, 'INCOME');
+  const expense = total(rows, 'EXPENSE');
+  res.json({
+    month,
+    today,
+    totals: {
+      income,
+      expense,
+      saving: total(rows, 'SAVING'),
+      balance: income - expense,
+      savingsRate: income > 0 ? Math.round(((income - expense) / income) * 100) : null,
+      count: rows.length,
+    },
+    prev: { income: total(prevRows, 'INCOME'), expense: total(prevRows, 'EXPENSE') },
+    days,
+    byCategory,
+    users,
+    currency: config.currency,
+  });
+}
+
+// ── Операции ──────────────────────────────────────────────────
+function txFilters(query) {
+  return {
+    from: h.isValidDay(query.from) ? query.from : undefined,
+    to: h.isValidDay(query.to) ? query.to : undefined,
+    type: TYPES.includes(query.type) ? query.type : undefined,
+    categoryId: Number(query.categoryId) || undefined,
+    userId: Number(query.userId) || undefined,
+    search: query.search ? String(query.search).slice(0, 60) : undefined,
+  };
+}
+
+async function listTransactions(req, res) {
+  const [transactions, last] = await Promise.all([Transaction.listForAdmin(txFilters(req.query)), Transaction.lastId()]);
+  res.json({ transactions, lastId: last?.id || 0 });
+}
+
+async function transactionPayload(body, { partial = false } = {}) {
+  const data = {};
+  if (body.categoryId !== undefined || !partial) {
+    const category = await Category.findById(Number(body.categoryId));
+    if (!category) throw new Error('Выберите категорию');
+    data.categoryId = category.id;
+    data.type = category.type;
+  }
+  if (body.amount !== undefined || !partial) {
+    const amount = Math.round(Number(body.amount));
+    if (!(amount > 0 && amount <= 1e12)) throw new Error('Сумма должна быть больше нуля');
+    data.amount = amount;
+  }
+  if (body.date !== undefined || !partial) {
+    if (!h.isValidDay(body.date)) throw new Error('Неверная дата');
+    data.date = body.date;
+  }
+  if (body.note !== undefined) data.note = String(body.note || '').trim().slice(0, 120) || null;
+  return data;
+}
+
+async function createTransaction(req, res) {
+  try {
+    const userId = Number(req.body?.userId) || (await prisma.user.findFirst({ orderBy: { id: 'asc' } }))?.id;
+    if (!userId) return res.status(400).json({ error: 'Сначала запусти бота в Telegram (/start)' });
+    const data = await transactionPayload(req.body || {});
+    const tx = await Transaction.create({ ...data, userId, source: 'admin' });
+    res.status(201).json({ transaction: tx });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+}
+
+async function updateTransaction(req, res) {
+  try {
+    const data = await transactionPayload(req.body || {}, { partial: true });
+    const tx = await Transaction.update(Number(req.params.id), data);
+    res.json({ transaction: tx });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+}
+
+async function deleteTransaction(req, res) {
+  await Transaction.remove(Number(req.params.id));
+  res.json({ ok: true });
+}
+
+function csvCell(value) {
+  const text = String(value ?? '');
+  return /[";\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+async function exportCsv(req, res) {
+  const rows = await Transaction.listForAdmin({ ...txFilters(req.query), limit: 100000 });
+  const typeLabel = { INCOME: 'Доход', EXPENSE: 'Расход', SAVING: 'Копилка' };
+  const lines = [['Дата', 'Тип', 'Категория', 'Сумма', 'Комментарий', 'Пользователь', 'Источник'].join(';')];
+  for (const r of rows) {
+    lines.push([
+      r.date,
+      typeLabel[r.type],
+      r.category ? r.category.name : '',
+      Math.round(r.amount),
+      r.note || '',
+      r.user?.firstName || r.user?.username || '',
+      r.source,
+    ].map(csvCell).join(';'));
+  }
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="janob-soqqa-${h.todayStr(config.timezone)}.csv"`);
+  res.send(`﻿${lines.join('\n')}`);
+}
+
+// ── Категории (CRUD) ──────────────────────────────────────────
+function categoryPayload(body) {
+  const name = String(body.name || '').trim().slice(0, 40);
+  if (!name) throw new Error('Введите название');
+  if (!TYPES.includes(body.type)) throw new Error('Выберите тип');
+  const limit = Math.round(Number(body.monthlyLimit) || 0);
+  if (limit < 0) throw new Error('Лимит не может быть отрицательным');
+  return {
+    name,
+    emoji: String(body.emoji || '💸').trim().slice(0, 8) || '💸',
+    imageUrl: String(body.imageUrl || '').trim().slice(0, 500) || null,
+    description: String(body.description || '').trim().slice(0, 200) || null,
+    type: body.type,
+    kind: body.type === 'EXPENSE' && KINDS.includes(body.kind) ? body.kind : null,
+    monthlyLimit: body.type === 'EXPENSE' ? limit : 0,
+    color: /^#[0-9a-f]{6}$/i.test(body.color || '') ? body.color : '#F3F4F6',
+    keywords: String(body.keywords || '').trim().slice(0, 500),
+    sortOrder: Math.round(Number(body.sortOrder) || 0),
+    isActive: body.isActive !== false,
+  };
+}
+
+async function listCategories(req, res) {
+  res.json({ categories: await Category.listAll() });
+}
+
+async function createCategory(req, res) {
+  try {
+    res.status(201).json({ category: await Category.create(categoryPayload(req.body || {})) });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+}
+
+async function updateCategory(req, res) {
+  try {
+    res.json({ category: await Category.update(Number(req.params.id), categoryPayload(req.body || {})) });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+}
+
+async function deleteCategory(req, res) {
+  await Category.remove(Number(req.params.id));
+  res.json({ ok: true });
+}
+
+async function listUsers(req, res) {
+  const users = await User.listAll();
+  res.json({ users: users.map((u) => ({ ...User.serialize(u), transactions: u._count.transactions })) });
+}
+
+module.exports = {
+  login,
+  dashboard,
+  listTransactions,
+  createTransaction,
+  updateTransaction,
+  deleteTransaction,
+  exportCsv,
+  listCategories,
+  createCategory,
+  updateCategory,
+  deleteCategory,
+  listUsers,
+};

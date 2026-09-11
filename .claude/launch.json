@@ -1,0 +1,46 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "backend",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "src/index.js"
+      ],
+      "port": 4000
+    },
+    {
+      "name": "mini-app",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--prefix",
+        "mini-app"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "admin-panel",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--prefix",
+        "admin-panel"
+      ],
+      "port": 5174
+    },
+    {
+      "name": "ngrok",
+      "runtimeExecutable": "ngrok",
+      "runtimeArgs": [
+        "http",
+        "5173",
+        "--log",
+        "stdout"
+      ],
+      "port": 4040
+    }
+  ]
+}

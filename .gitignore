@@ -1,0 +1,44 @@
+# Janob Soqqa — всё, что не должно попасть в git
+
+# ── Секреты: токен бота, база данных, пароль админки ──────────
+.env
+.env.*
+!.env.example
+ngrok.yml
+*.pem
+*.key
+
+# ── Личные финансовые данные (выгрузка CSV из админки) ────────
+janob-soqqa-*.csv
+
+# ── Зависимости (ставятся заново: npm run setup) ──────────────
+node_modules/
+
+# ── Сборка Mini App и админки (vite build) ────────────────────
+dist/
+vite.config.*.timestamp-*
+
+# ── Логи ──────────────────────────────────────────────────────
+logs/
+*.log
+npm-debug.log*
+
+# ── Системный мусор macOS и Windows ───────────────────────────
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# ── Редакторы кода ────────────────────────────────────────────
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.sw?
+
+# ── Claude Code: личные настройки ─────────────────────────────
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
+
+# Важно: package-lock.json, prisma/migrations/ и .claude/launch.json
+# сюда НЕ добавлять — они должны храниться в git.
