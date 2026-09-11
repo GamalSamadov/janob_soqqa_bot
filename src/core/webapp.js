@@ -39,6 +39,10 @@ function startWebAppWatcher() {
     applyMenuButton(config.webAppUrl);
     return;
   }
+  if (config.serverUrl) {
+    console.log('⚠️  Не указан WEBAPP_URL — кнопка Mini App не подключена к боту');
+    return;
+  }
   let warned = false;
   const check = async () => {
     const url = await detectNgrokUrl();

@@ -4,30 +4,50 @@ const botController = require('../controllers/botController');
 const h = require('./helpers');
 
 const REMINDER_WINDOW_MIN = 180;
+// Список пользователей берём из базы раз в 30 минут, а каждую минуту сверяемся с памятью:
+// так Neon успевает заснуть и не тратит лимит бесплатного тарифа
+const USERS_REFRESH_MS = 30 * 60 * 1000;
+
 let running = false;
+let users = [];
+let usersLoadedAt = 0;
 
 function minutes(hm) {
   const [hours, mins] = hm.split(':').map(Number);
   return hours * 60 + mins;
 }
 
-async function processUser(user) {
+function dueTasks(user) {
   const today = h.todayStr(user.timezone);
   const now = h.nowHM(user.timezone);
   const late = minutes(now) - minutes(user.reminderTime);
+  const reportDue = now >= config.reportTime;
+  return {
+    today,
+    reminder: late >= 0 && late <= REMINDER_WINDOW_MIN && user.lastReminderDate !== today,
+    weekly: reportDue && h.weekday(today) === 1 && user.lastWeeklyReport !== today,
+    monthly: reportDue && today.endsWith('-01') && user.lastMonthlyReport !== today,
+  };
+}
+
+function isDue(user) {
+  const { reminder, weekly, monthly } = dueTasks(user);
+  return reminder || weekly || monthly;
+}
+
+async function processUser(user) {
+  const { today, reminder, weekly, monthly } = dueTasks(user);
   const checkins = Array.isArray(user.checkins) ? user.checkins : [];
 
-  if (late >= 0 && late <= REMINDER_WINDOW_MIN && user.lastReminderDate !== today) {
+  if (reminder) {
     await User.update(user.id, { lastReminderDate: today });
     if (!checkins.includes(today)) await botController.sendDailyReminder(user);
   }
-
-  const reportDue = now >= config.reportTime;
-  if (reportDue && h.weekday(today) === 1 && user.lastWeeklyReport !== today) {
+  if (weekly) {
     await User.update(user.id, { lastWeeklyReport: today });
     await botController.sendWeeklyReport(user);
   }
-  if (reportDue && today.endsWith('-01') && user.lastMonthlyReport !== today) {
+  if (monthly) {
     await User.update(user.id, { lastMonthlyReport: today });
     await botController.sendMonthlyReport(user);
   }
@@ -37,15 +57,23 @@ async function tick() {
   if (running) return;
   running = true;
   try {
-    const users = await User.listWithReminders();
-    for (const user of users) {
+    if (Date.now() - usersLoadedAt > USERS_REFRESH_MS) {
+      users = await User.listWithReminders();
+      usersLoadedAt = Date.now();
+    }
+    const due = users.filter(isDue);
+    // после рассылки перечитаем список на следующей минуте, чтобы не отправить повторно
+    if (due.length) usersLoadedAt = 0;
+    for (const cached of due) {
       try {
-        await processUser(user);
+        // свежие данные: пользователь мог уже подвести итог дня или выключить напоминания
+        const user = await User.findById(cached.id);
+        if (user?.remindersOn) await processUser(user);
       } catch (error) {
         if (error?.error_code === 403) {
-          await User.update(user.id, { remindersOn: false });
+          await User.update(cached.id, { remindersOn: false });
         } else {
-          console.error(`⚠️  Рассылка для пользователя ${user.id}:`, error.message);
+          console.error(`⚠️  Рассылка для пользователя ${cached.id}:`, error.message);
         }
       }
     }
