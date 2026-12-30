@@ -71,7 +71,7 @@ npm run tunnel
 
 ## Сервер в интернете
 
-Бот, API, Mini App и админка работают в одном контейнере (`Dockerfile`) на своём сервере с [Dokploy](https://docs.dokploy.com/docs/core/applications). Mini App открывается по адресу `https://soqqa.janob.io`, админка по адресу `https://soqqa.janob.io/admin/`.
+Бот, API, Mini App и админка работают в одном контейнере (`Dockerfile`) на своём сервере с [Dokploy](https://docs.dokploy.com/docs/core/applications), база PostgreSQL — рядом, в том же проекте Dokploy. Mini App открывается по адресу `https://soqqa.janob.io`, админка по адресу `https://soqqa.janob.io/admin/`.
 
 Настройки приложения в Dokploy:
 
@@ -83,8 +83,8 @@ npm run tunnel
 |---|---|
 | `BOT_TOKEN` | токен бота из @BotFather |
 | `ADMIN_PASSWORD` | пароль админки |
-| `DATABASE_URL` | адрес базы PostgreSQL |
-| `DIRECT_URL` | прямой адрес базы, нужен только для Neon |
+| `DATABASE_URL` | адрес базы: в Dokploy открой базу и скопируй Internal Connection URL |
+| `DIRECT_URL` | прямой адрес базы, нужен только для Neon, иначе оставь пустым |
 | `SERVER_URL` | `https://soqqa.janob.io` |
 
 При каждом запуске контейнер сам обновляет таблицы, пустую базу заполняет категориями и подключает бота и кнопку «Открыть» к `SERVER_URL`.

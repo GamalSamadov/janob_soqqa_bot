@@ -1,12 +1,12 @@
 const { PrismaClient } = require('@prisma/client');
 
-// Neon засыпает без запросов: на первую транзакцию даём время проснуться
+// База может отвечать не сразу после перезапуска или сна: на первую транзакцию даём больше времени
 const prisma = new PrismaClient({ transactionOptions: { maxWait: 10000, timeout: 15000 } });
 
 async function connectDatabase() {
   await prisma.$connect();
   await Promise.all(Array.from({ length: 4 }, () => prisma.$queryRaw`SELECT 1`));
-  console.log('🗄  База данных подключена (Neon PostgreSQL)');
+  console.log('🗄  База данных подключена');
 }
 
 async function disconnectDatabase() {
