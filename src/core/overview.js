@@ -1,4 +1,4 @@
-// Всё, что пользователь видит: остаток, месяц по группам, платежи и цели
+// Всё, что пользователь видит: остаток, деньги по группам за месяц и за всё время, платежи и цели
 const Transaction = require('../models/Transaction');
 const Category = require('../models/Category');
 const Payment = require('../models/Payment');
@@ -33,31 +33,32 @@ async function monthOf(user, day) {
   return { month: day.slice(0, 7), sums, items: rows.map(toItem) };
 }
 
-async function investedOf(user) {
-  const sums = await Transaction.sumByType({ userId: user.id, kind: 'invest' });
-  return sums.SAVING || 0;
+async function totalOf(user) {
+  const rows = await Transaction.totalsByTitle(user.id);
+  const items = rows.map((row) => ({ kind: kindOf(row), title: row.title || titleOf(row), amount: row.amount }));
+  return { sums: sumByKind(rows), items };
 }
 
 async function stateOf(user, month) {
   const today = h.todayStr(user.timezone);
   const day = h.isValidDay(`${month}-01`) ? `${month}-01` : today;
-  const [balance, monthData, categories, payments, goals, invested] = await Promise.all([
+  const [balance, monthData, total, categories, payments, goals] = await Promise.all([
     balanceOf(user),
     monthOf(user, day),
+    totalOf(user),
     Category.listFor(user.id),
     Payment.listActive(user.id),
     Goal.listByUser(user.id),
-    investedOf(user),
   ]);
   return {
     today,
     balance,
     balanceKnown: user.balance !== null,
     month: monthData,
+    total,
     categories: categories.map(({ id, name, kind }) => ({ id, name, kind })),
     payments: payments.map(({ id, title, amount, period, nextDue, auto }) => ({ id, title, amount, period, nextDue, auto })),
     goals: goals.map(({ id, title, amount, saved, doneAt }) => ({ id, title, amount, saved, done: Boolean(doneAt) })),
-    invested,
     settings: { reminderTime: user.reminderTime, remindersOn: user.remindersOn },
   };
 }

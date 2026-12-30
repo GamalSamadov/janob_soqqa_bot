@@ -72,6 +72,7 @@ main { display: flex; flex-direction: column; gap: 24px; padding: 16px 16px calc
 
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { height: 38px; padding: 0 14px; display: inline-flex; align-items: center; border-radius: 19px; background: var(--surface); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.card .chip { background: var(--surface-2); }
 .chip[aria-pressed='true'] { background: var(--cream); color: var(--ink); }
 .chip.add { padding: 0 10px; color: var(--sub); }
 input.chip { width: 160px; font-size: 16px; }
@@ -93,6 +94,7 @@ input.chip { width: 160px; font-size: 16px; }
 .row .name small { display: block; }
 .row .number { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .flow { flex-wrap: wrap; gap: 8px 12px; }
+@media (max-width: 350px) { .flow > small { display: none; } } /* иначе длинное название рвётся посреди слова */
 .flow:disabled .number, .flow:disabled .name { color: var(--sub); }
 
 .mark { flex: none; position: relative; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; color: var(--sub); }
@@ -106,12 +108,15 @@ input.chip { width: 160px; font-size: 16px; }
 .bar.lime > span { background: var(--lime); }
 
 .hero { padding: 20px; display: flex; flex-direction: column; gap: 4px; }
-.hero > p:first-child { color: var(--sub); }
+.period { display: flex; align-items: center; justify-content: space-between; margin: -6px -6px -6px 0; color: var(--sub); }
 .hero strong { font-size: min(48px, 12.4vw); line-height: 1.15; font-weight: 700; letter-spacing: -.03em; }
 .hero strong.long { font-size: min(36px, 9.2vw); }
 .hero strong small { font-size: 20px; letter-spacing: 0; }
 .hero .bar { flex: none; height: 8px; margin: 12px 0 4px; border-radius: 4px; }
 .hero .bar > span { border-radius: 4px; }
+.pair { display: flex; gap: 12px; margin-top: 8px; }
+.pair > * { flex: 1; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.pair small { display: block; }
 .money { white-space: nowrap; }
 .total { font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -.02em; }
 .total small { font-size: 15px; letter-spacing: 0; }

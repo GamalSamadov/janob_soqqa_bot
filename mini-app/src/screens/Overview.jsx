@@ -8,52 +8,59 @@ import { usePay } from '../usePay';
 
 export default function Overview() {
   const { state, busy, open, showMonth } = useApp();
-  const { today, balance, balanceKnown, payments, month: { month, sums } } = state;
+  const [allTime, setAllTime] = useState(false);
+  const { today, balance, balanceKnown, payments, month: { month } } = state;
+  const { sums } = allTime ? state.total : state.month;
   const current = month === monthOf(today);
-  const known = !current || balanceKnown;
+  const untilNow = allTime || current;
+  const known = untilNow && balanceKnown;
   const spent = spentOf(sums);
-  const left = current ? balance : sums.income - spent;
-  // Все деньги месяца: потраченные и оставшиеся. Каждая полоска — доля от этой суммы
-  const whole = current && balanceKnown ? spent + Math.max(0, balance) : Math.max(sums.income, spent);
+  const left = known ? balance : sums.income - spent;
+  // Все деньги за это время: потраченные и оставшиеся. Каждая полоска — доля от этой суммы
+  const whole = known ? spent + Math.max(0, balance) : Math.max(sums.income, spent);
   const share = (value) => (whole > 0 ? Math.max(0, value) / whole : 0);
-  const due = current ? payments.filter((payment) => !payment.auto && payment.nextDue <= today) : [];
+  const due = current && !allTime ? payments.filter((payment) => !payment.auto && payment.nextDue <= today) : [];
 
   return (
     <>
-      <Header title={monthTitle(month, today)}>
-        <RoundButton Icon={ChevronLeft} label="Прошлый месяц" disabled={busy} onClick={() => showMonth(shiftMonth(month, -1))} />
-        <RoundButton Icon={ChevronRight} label="Следующий месяц" disabled={busy || current} onClick={() => showMonth(shiftMonth(month, 1))} />
+      <Header title={allTime ? 'Всё время' : monthTitle(month, today)}>
+        {!allTime && (
+          <>
+            <RoundButton Icon={ChevronLeft} label="Прошлый месяц" disabled={busy} onClick={() => showMonth(shiftMonth(month, -1))} />
+            <RoundButton Icon={ChevronRight} label="Следующий месяц" disabled={busy || current} onClick={() => showMonth(shiftMonth(month, 1))} />
+          </>
+        )}
         <RoundButton Icon={Settings} label="Настройки" onClick={() => open('settings')} />
       </Header>
 
-      {!known && <BalanceCard />}
+      {untilNow && !balanceKnown && <BalanceCard />}
       {due.length > 0 && <DueCard payments={due} />}
 
       <section className="card">
-        {known && (
-          <div className="hero">
-            <p>{current ? 'Осталось' : 'Итог месяца'}</p>
-            <strong className={num(left).length > 10 ? 'long' : ''}><Money value={left} plus={!current} /></strong>
-            <Bar share={share(left)} tone="lime" />
-            {whole > 0 && <p><small>Потрачено {num(spent)} из {num(whole)}</small></p>}
+        <div className="hero">
+          <div className="period">
+            {known ? 'Осталось' : 'Итог'}
+            <button type="button" className="chip" aria-pressed={allTime} onClick={() => setAllTime(!allTime)}>Всё время</button>
           </div>
-        )}
-        <GroupRow kind="income" amount={sums.income} />
-        {SPENDING.map((kind) => <GroupRow key={kind} kind={kind} amount={sums[kind]} share={share(sums[kind])} />)}
+          <strong className={num(left).length > 10 ? 'long' : ''}><Money value={left} plus={!known} /></strong>
+          <Bar share={share(left)} tone="lime" />
+          <div className="pair">
+            <button type="button" disabled={!sums.income} onClick={() => open('group', { kind: 'income', allTime })}>
+              <small>Доход</small>{sums.income > 0 ? '+' : ''}{num(sums.income)}
+            </button>
+            <p><small>Расход</small>{num(spent)}</p>
+          </div>
+        </div>
+        {SPENDING.map((kind) => (
+          <button key={kind} type="button" className="row flow" disabled={!sums[kind]} onClick={() => open('group', { kind, allTime })}>
+            <span className="name">{KIND_LABEL[kind]}</span>
+            {share(sums[kind]) > 0 && <small>{percent(share(sums[kind]))}</small>}
+            <span className="number">{num(sums[kind])}</span>
+            <Bar share={share(sums[kind])} />
+          </button>
+        ))}
       </section>
     </>
-  );
-}
-
-function GroupRow({ kind, amount, share }) {
-  const { open } = useApp();
-  return (
-    <button type="button" className="row flow" disabled={!amount} onClick={() => open('group', { kind })}>
-      <span className="name">{KIND_LABEL[kind]}</span>
-      {share > 0 && <small>{percent(share)}</small>}
-      <span className="number">{kind === 'income' && amount > 0 ? '+' : ''}{num(amount)}</span>
-      {share !== undefined && <Bar share={share} />}
-    </button>
   );
 }
 

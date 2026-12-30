@@ -139,10 +139,34 @@ test('остаток считается от указанной суммы', asy
   await me.post('/records', { kind: 'extra', amount: 999, date: h.addDays(today, -40) });
   state = await me.state();
   assert.equal(state.balance, 5500000);
-  assert.equal(state.invested, 300000);
+  assert.equal(state.total.sums.invest, 300000);
   assert.equal(state.month.sums.income, 1000000);
   assert.equal(state.month.sums.extra, 70000);
   assert.equal((await me.state(h.addDays(today, -40).slice(0, 7))).month.sums.extra, 999);
+});
+
+test('итог за всё время: все годы вместе, по названиям', async () => {
+  const me = person();
+  const { categories, payments: [payment] } = (await me.post('/payments', pay)).body;
+  const { id: categoryId } = categories.find((c) => c.name === 'Зарплата');
+  await me.post('/records', { kind: 'income', categoryId, amount: 5000000, date: h.addDays(today, -800) });
+  await me.post('/records', { kind: 'income', categoryId, amount: 6000000 });
+  await me.post('/records', { kind: 'invest', amount: 100000, date: h.addDays(today, -400) });
+  // удалённый платёж остаётся в истории под своим названием
+  await me.post(`/payments/${payment.id}/pay`, { due: today });
+  await me.del(`/payments/${payment.id}`);
+  // запись прежней версии сервера, без группы
+  await prisma.transaction.create({ data: { userId: (await me.row()).id, type: 'EXPENSE', amount: 7, date: today } });
+  await person().post('/records', { kind: 'income', amount: 999 });
+
+  const { total } = await me.state();
+  assert.deepEqual(total.sums, { income: 11000000, fixed: 3000000, vital: 0, extra: 7, goal: 0, invest: 100000 });
+  assert.deepEqual(total.items.sort((a, b) => b.amount - a.amount), [
+    { kind: 'income', title: 'Зарплата', amount: 11000000 },
+    { kind: 'fixed', title: 'Аренда дома', amount: 3000000 },
+    { kind: 'invest', title: 'Инвестиции', amount: 100000 },
+    { kind: 'extra', title: 'Необязательное', amount: 7 },
+  ]);
 });
 
 test('плохие данные не принимаем', async () => {

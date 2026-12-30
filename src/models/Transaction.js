@@ -28,6 +28,18 @@ async function sumByType(where) {
   return Object.fromEntries(rows.map((r) => [r.type, r._sum.amount || 0]));
 }
 
+// Суммы за всё время по названиям (те же, что в titleOf). Сами записи не читаем: за годы их наберутся тысячи
+function totalsByTitle(userId) {
+  return prisma.$queryRaw`
+    SELECT t."type", COALESCE(t."kind", c."kind") AS "kind", COALESCE(p."title", g."title", c."name") AS "title", SUM(t."amount") AS "amount"
+    FROM "Transaction" t
+    LEFT JOIN "Category" c ON c."id" = t."categoryId"
+    LEFT JOIN "Payment" p ON p."id" = t."paymentId"
+    LEFT JOIN "Goal" g ON g."id" = t."goalId"
+    WHERE t."userId" = ${userId}
+    GROUP BY 1, 2, 3`;
+}
+
 function listForAdmin({ from, to, type, categoryId, userId, search, limit = 500 } = {}) {
   const where = {};
   if (from || to) where.date = { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) };
@@ -47,4 +59,4 @@ function lastId() {
   return prisma.transaction.findFirst({ orderBy: { id: 'desc' }, select: { id: true } });
 }
 
-module.exports = { create, update, findById, listByUser, sumByType, listForAdmin, lastId };
+module.exports = { create, update, findById, listByUser, sumByType, totalsByTitle, listForAdmin, lastId };

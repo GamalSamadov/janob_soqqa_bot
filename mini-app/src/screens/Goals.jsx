@@ -5,7 +5,7 @@ import { Bar, Empty, Header, RoundButton } from '../ui';
 
 export default function Goals() {
   const { state, open, go } = useApp();
-  const { goals, invested } = state;
+  const { goals, total } = state;
   const active = goals.filter((goal) => !goal.done);
   const bought = goals.filter((goal) => goal.done);
 
@@ -33,7 +33,7 @@ export default function Goals() {
 
       <section className="card">
         <div className="row">
-          <span className="name">Инвестиции<small>{num(invested)}</small></span>
+          <span className="name">Инвестиции<small>{num(total.sums.invest)}</small></span>
           <RoundButton Icon={Plus} label="Инвестировать" onClick={() => go('day', { preset: { kind: 'invest' } })} />
         </div>
       </section>

@@ -25,6 +25,14 @@ async function launchBot() {
   return true;
 }
 
+// Бесплатный Render усыпляет сервер через 15 минут без запросов, а спящий бот не напишет первым.
+// Поэтому сервер сам открывает свой адрес: такой запрос приходит снаружи и считается
+const KEEP_AWAKE_MS = 10 * 60 * 1000;
+
+function keepAwake() {
+  setInterval(() => fetch(`${config.serverUrl}/api/health`).catch(() => {}), KEEP_AWAKE_MS);
+}
+
 async function main() {
   await connectDatabase();
 
@@ -36,6 +44,7 @@ async function main() {
   if (await launchBot()) {
     startWebAppWatcher();
     startScheduler();
+    if (config.serverUrl) keepAwake();
   }
 }
 
