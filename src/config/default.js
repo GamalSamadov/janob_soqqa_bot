@@ -17,7 +17,6 @@ module.exports = {
   timezone: process.env.TIMEZONE || 'Asia/Tashkent',
   currency: process.env.CURRENCY || 'сум',
   defaultReminderTime: process.env.DEFAULT_REMINDER_TIME || '20:00',
-  appName: 'Janob Soqqa',
   miniAppPort: 5173,
   ngrokApiUrl: 'http://127.0.0.1:4040/api/tunnels',
   // Утром бот напоминает о платежах и присылает отчёты; поздно вечером первым не пишет

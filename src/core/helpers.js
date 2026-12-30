@@ -151,11 +151,6 @@ function extractAmount(chunk) {
   return { amount: best.value, sign: best.sign, note };
 }
 
-function parseAmount(text) {
-  const result = extractAmount(text);
-  return result ? result.amount : null;
-}
-
 function splitEntries(text) {
   return normalizeText(text)
     .split(/\n|;|,(?!\d)/)
@@ -215,12 +210,10 @@ function detectCategory(note, categories) {
 module.exports = {
   formatNumber,
   formatMoney,
-  plural,
   escapeHtml,
   todayStr,
   nowHM,
   addDays,
-  daysBetween,
   monthStart,
   monthEnd,
   prevMonthStart,
@@ -233,7 +226,6 @@ module.exports = {
   monthName,
   isValidTimezone,
   isValidDay,
-  parseAmount,
   parseEntries,
   wordsOf,
   sameWord,

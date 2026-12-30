@@ -33,6 +33,7 @@ button { cursor: pointer; text-align: left; touch-action: manipulation; transiti
 button:disabled { cursor: default; }
 input { min-width: 0; outline: none; appearance: none; }
 input::placeholder { color: var(--sub); opacity: 1; }
+input::-webkit-date-and-time-value { text-align: left; }
 :focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 .danger { color: var(--danger); }
 

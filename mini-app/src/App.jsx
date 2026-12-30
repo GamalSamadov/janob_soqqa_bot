@@ -130,9 +130,14 @@ export default function App() {
   }
   if (!state) return <Loading />;
 
+  // На iPhone клавиатура сама не закрывается, если нажать мимо поля
+  const closeKeyboard = ({ target }) => {
+    if (!target.closest('input, button, label')) document.activeElement?.blur();
+  };
+
   return (
     <AppContext.Provider value={{ state, busy, change, showMonth, open, back, go, notify: setNotice, nested }}>
-      <div className="app">
+      <div className="app" onPointerDown={closeKeyboard}>
         {stack.map(({ name, props }, index) => {
           const Screen = SCREENS[name];
           return <main key={`${index}-${name}`} hidden={index < top}><Screen {...props} /></main>;
