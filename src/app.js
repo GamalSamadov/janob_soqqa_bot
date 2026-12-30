@@ -9,6 +9,7 @@ const bot = require('./core/bot');
 const { InputError } = require('./core/input');
 const clientRoutes = require('./routes/client.routes');
 const adminRoutes = require('./routes/admin.routes');
+const tokenRoutes = require('./routes/token.routes');
 
 BigInt.prototype.toJSON = function toJSON() {
   return this.toString();
@@ -33,7 +34,9 @@ app.use(compression());
 app.use(express.json({ limit: '1mb' }));
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
-if (config.serverUrl) {
+if (!config.botToken) {
+  app.use('/token', tokenRoutes);
+} else if (config.serverUrl) {
   app.post(WEBHOOK_PATH, webhookCallback(bot, 'express', { secretToken: webhookSecret, onTimeout: 'return' }));
 }
 app.use('/api/client', clientRoutes);

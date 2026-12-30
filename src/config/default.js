@@ -1,7 +1,15 @@
 require('dotenv').config({ quiet: true });
+const crypto = require('crypto');
+const fs = require('fs');
 
-for (const key of ['DATABASE_URL', 'BOT_TOKEN', 'ADMIN_PASSWORD']) {
-  if (!process.env[key]) {
+// Сюда ложится токен, который владелец вставил на странице /token
+const tokenFile = '/data/bot-token';
+const botToken = process.env.BOT_TOKEN || (fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, 'utf8').trim() : '');
+// Номер бота, первая часть токена. С ним сервер запускается и без токена: Mini App работает, а бот пока молчит
+const botId = process.env.BOT_ID || '';
+
+for (const [key, value] of [['DATABASE_URL', process.env.DATABASE_URL], ['BOT_TOKEN', botToken || botId]]) {
+  if (!value) {
     console.error(`❌ Не указан ${key} — добавь его в .env (на сервере: Dokploy → Environment)`);
     process.exit(1);
   }
@@ -9,11 +17,19 @@ for (const key of ['DATABASE_URL', 'BOT_TOKEN', 'ADMIN_PASSWORD']) {
 
 module.exports = {
   port: Number(process.env.PORT) || 4000,
-  botToken: process.env.BOT_TOKEN,
+  botToken,
+  botId,
+  tokenFile,
+  // Открытый ключ Telegram, один для всех: https://core.telegram.org/bots/webapps#validating-data-for-third-party-use
+  telegramKey: crypto.createPublicKey({
+    format: 'jwk',
+    key: { kty: 'OKP', crv: 'Ed25519', x: Buffer.from('e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d', 'hex').toString('base64url') },
+  }),
   // Адрес в интернете, например https://soqqa.janob.io. Задан только на сервере: по нему открывается
   // Mini App, и на него Telegram присылает сообщения (webhook)
   serverUrl: (process.env.SERVER_URL || '').trim().replace(/\/+$/, ''),
-  adminPassword: process.env.ADMIN_PASSWORD,
+  // Без пароля админка закрыта
+  adminPassword: process.env.ADMIN_PASSWORD || '',
   timezone: process.env.TIMEZONE || 'Asia/Tashkent',
   currency: process.env.CURRENCY || 'сум',
   defaultReminderTime: process.env.DEFAULT_REMINDER_TIME || '20:00',

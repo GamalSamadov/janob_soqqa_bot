@@ -19,6 +19,8 @@ COPY src src
 COPY start.sh ./
 COPY --from=web /app/mini-app/dist mini-app/dist
 COPY --from=web /app/admin-panel/dist admin-panel/dist
+# Здесь лежит токен, вставленный на странице /token: на сервере сюда подключают том
+RUN mkdir /data && chown node:node /data
 USER node
 EXPOSE 4000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s \

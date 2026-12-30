@@ -30,7 +30,7 @@ export default function Login({ onSuccess }) {
         <input
           className="input"
           type="password"
-          placeholder="Пароль из файла .env"
+          placeholder="Пароль админки"
           autoFocus
           value={password}
           onChange={(e) => setPassword(e.target.value)}

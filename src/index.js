@@ -28,12 +28,17 @@ async function launchBot() {
 async function main() {
   await connectDatabase();
 
-  registerBotRoutes();
-  await bot.api.setMyCommands(COMMANDS);
+  if (config.botToken) {
+    registerBotRoutes();
+    await bot.api.setMyCommands(COMMANDS);
+  }
 
   app.listen(config.port, () => console.log(`🚀 API запущен: ${config.serverUrl || `http://localhost:${config.port}`}`));
+  if (!config.adminPassword) console.log('🔒 Админка закрыта: не указан ADMIN_PASSWORD');
 
-  if (await launchBot()) {
+  if (!config.botToken) {
+    console.log(`🔑 Бот пока молчит: вставь его токен на странице ${config.serverUrl}/token`);
+  } else if (await launchBot()) {
     startWebAppWatcher();
     startScheduler();
   }

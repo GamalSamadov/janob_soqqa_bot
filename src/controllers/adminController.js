@@ -15,6 +15,7 @@ function toRow(tx) {
 }
 
 function login(req, res) {
+  if (!config.adminPassword) return res.status(503).json({ error: 'Админка выключена: на сервере не указан ADMIN_PASSWORD' });
   const token = checkAdminPassword(req.body?.password);
   if (!token) return res.status(401).json({ error: 'Неверный пароль' });
   res.json({ token });

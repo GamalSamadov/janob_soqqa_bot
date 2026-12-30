@@ -10,19 +10,26 @@ function safeEqual(a, b) {
   return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
-function verifyInitData(initData) {
-  const params = new URLSearchParams(initData);
-  const hash = params.get('hash');
-  if (!hash) return null;
-  params.delete('hash');
-
-  const dataCheckString = [...params.entries()]
+// Данные пришли от Telegram и для нашего бота? С токеном сверяем hash, без токена проверяем подпись Telegram
+function isGenuine(params) {
+  const withoutKeys = (...keys) => [...params.entries()]
+    .filter(([key]) => !keys.includes(key))
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, value]) => `${key}=${value}`)
     .join('\n');
-  const secret = crypto.createHmac('sha256', 'WebAppData').update(config.botToken).digest();
-  const expected = crypto.createHmac('sha256', secret).update(dataCheckString).digest('hex');
-  if (!safeEqual(expected, hash)) return null;
+
+  if (config.botToken) {
+    const secret = crypto.createHmac('sha256', 'WebAppData').update(config.botToken).digest();
+    const expected = crypto.createHmac('sha256', secret).update(withoutKeys('hash')).digest('hex');
+    return safeEqual(expected, params.get('hash') || '');
+  }
+  const signed = Buffer.from(`${config.botId}:WebAppData\n${withoutKeys('hash', 'signature')}`);
+  return crypto.verify(null, signed, config.telegramKey, Buffer.from(params.get('signature') || '', 'base64url'));
+}
+
+function verifyInitData(initData) {
+  const params = new URLSearchParams(initData);
+  if (!isGenuine(params)) return null;
 
   const authDate = Number(params.get('auth_date'));
   if (!authDate || Date.now() / 1000 - authDate > INIT_DATA_MAX_AGE_SEC) return null;
@@ -46,20 +53,20 @@ async function telegramAuth(req, res, next) {
 }
 
 function adminToken() {
-  return crypto.createHmac('sha256', config.botToken).update(`admin:${config.adminPassword}`).digest('hex');
+  return crypto.createHmac('sha256', config.adminPassword).update(`admin:${config.botToken}`).digest('hex');
 }
 
 function checkAdminPassword(password) {
-  return safeEqual(password || '', config.adminPassword) ? adminToken() : null;
+  return config.adminPassword && safeEqual(password || '', config.adminPassword) ? adminToken() : null;
 }
 
 function adminAuth(req, res, next) {
   const header = req.get('authorization') || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-  if (!token || !safeEqual(token, adminToken())) {
+  if (!config.adminPassword || !token || !safeEqual(token, adminToken())) {
     return res.status(401).json({ error: 'Нужно войти в админ-панель' });
   }
   next();
 }
 
-module.exports = { telegramAuth, adminAuth, checkAdminPassword, verifyInitData };
+module.exports = { telegramAuth, adminAuth, checkAdminPassword, isGenuine, verifyInitData };

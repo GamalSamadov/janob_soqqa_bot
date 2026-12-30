@@ -17,7 +17,7 @@ function reply(change = async () => {}) {
     req.body ||= {};
     const extra = await change(req);
     await ledger.settleAuto(req.user);
-    res.json({ ...(await stateOf(req.user, req.query.month)), currency: config.currency, ...extra });
+    res.json({ ...(await stateOf(req.user, req.query.month)), currency: config.currency, botOff: !config.botToken, ...extra });
   };
 }
 
