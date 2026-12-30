@@ -1,26 +1,25 @@
-import { tg } from './telegram';
+import { initData } from './telegram';
 
-async function request(path, { method = 'GET', body } = {}) {
-  const response = await fetch(`/api/client${path}`, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `tma ${tg?.initData || ''}`,
-      'ngrok-skip-browser-warning': '1',
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || 'Не удалось связаться с сервером');
+const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+// Сервер на любой запрос отвечает всем, что нужно экрану, за указанный месяц (YYYY-MM)
+export async function request(method, path, body, month) {
+  let response;
+  try {
+    response = await fetch(`/api/client${path}${month ? `?month=${month}` : ''}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `tma ${initData}`,
+        'X-Timezone': timezone,
+        'ngrok-skip-browser-warning': '1',
+      },
+      body: body && JSON.stringify(body),
+    });
+  } catch {
+    throw new Error('Нет связи с сервером');
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.error || 'Сервер не отвечает, попробуй ещё раз');
   return data;
 }
-
-export const api = {
-  me: () => request('/me'),
-  onboarded: () => request('/onboarded', { method: 'POST' }),
-  categories: () => request('/categories'),
-  transactions: (days = 60) => request(`/transactions?days=${days}`),
-  removeTransaction: (id) => request(`/transactions/${id}`, { method: 'DELETE' }),
-  confirmDay: (items, saveToPiggy) => request('/day/confirm', { method: 'POST', body: { items, saveToPiggy } }),
-  updateSettings: (data) => request('/settings', { method: 'PATCH', body: data }),
-};

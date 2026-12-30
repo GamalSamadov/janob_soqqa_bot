@@ -12,7 +12,7 @@ async function applyMenuButton(url) {
   if (!url || url === lastAppliedUrl) return;
   try {
     await bot.api.setChatMenuButton({
-      menu_button: { type: 'web_app', text: '💰 Открыть', web_app: { url } },
+      menu_button: { type: 'web_app', text: 'Открыть', web_app: { url } },
     });
     lastAppliedUrl = url;
     console.log(`📱 Mini App подключена к боту: ${url}`);

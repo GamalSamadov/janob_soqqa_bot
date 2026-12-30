@@ -1,191 +1,181 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api } from './api';
-import { closeApp, haptic, insideTelegram } from './telegram';
-import Onboarding from './components/Onboarding';
-import Home from './components/Home';
-import Catalog from './components/Catalog';
-import DayCart from './components/DayCart';
-import Profile from './components/Profile';
-import CategorySheet from './components/CategorySheet';
-import BottomNav from './components/BottomNav';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CalendarCheck, PenLine, Target, Wallet } from 'lucide-react';
+import { request } from './api';
+import { AppContext } from './context';
+import { monthOf } from './format';
+import { insideTelegram, onBackButton, vibrate } from './telegram';
+import Overview from './screens/Overview';
+import Day from './screens/Day';
+import Payments from './screens/Payments';
+import Goals from './screens/Goals';
+import Group from './pages/Group';
+import RecordPage from './pages/RecordPage';
+import PaymentPage from './pages/PaymentPage';
+import GoalPage from './pages/GoalPage';
+import Settings from './pages/Settings';
 
-const ONBOARDED_KEY = 'soqqa:onboarded';
-const draftKey = (day) => `soqqa:draft:${day}`;
+const TABS = [
+  { id: 'overview', label: 'Обзор', Icon: Wallet },
+  { id: 'day', label: 'Записать', Icon: PenLine },
+  { id: 'payments', label: 'Платежи', Icon: CalendarCheck },
+  { id: 'goals', label: 'Цели', Icon: Target },
+];
+const SCREENS = {
+  overview: Overview, day: Day, payments: Payments, goals: Goals,
+  group: Group, record: RecordPage, payment: PaymentPage, goal: GoalPage, settings: Settings,
+};
+const REFRESH_MS = 60 * 1000;
 
-function storage(action, key, value) {
-  try {
-    if (action === 'get') return JSON.parse(localStorage.getItem(key) || 'null');
-    if (action === 'set') localStorage.setItem(key, JSON.stringify(value));
-    if (action === 'clean') {
-      Object.keys(localStorage)
-        .filter((k) => k.startsWith('soqqa:draft:') && k !== key)
-        .forEach((k) => localStorage.removeItem(k));
-    }
-  } catch {
-    return null;
-  }
-  return null;
+// Кнопка «Записать» из вечернего вопроса открывает приложение сразу на нужной вкладке
+function startTab() {
+  const tab = new URLSearchParams(window.location.search).get('tab');
+  return TABS.some(({ id }) => id === tab) ? tab : 'overview';
 }
 
 export default function App() {
-  const [status, setStatus] = useState(insideTelegram ? 'loading' : 'no-telegram');
-  const [error, setError] = useState('');
-  const [data, setData] = useState(null);
-  const [tab, setTab] = useState('home');
-  const [draft, setDraft] = useState([]);
-  const [sheet, setSheet] = useState(null);
-  const [toast, setToast] = useState('');
-  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [state, setState] = useState(null);
+  const [problem, setProblem] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState(null);
+  // Вкладка и страницы, открытые поверх неё: нижние не закрываются, поэтому недописанное не теряется
+  const [stack, setStack] = useState(() => [{ name: startTab(), scroll: 0 }]);
+  const loadedAt = useRef(0);
+  const top = stack.length - 1;
+  const nested = top > 0;
 
-  const refresh = useCallback(async () => {
-    const next = await api.me();
-    setData(next);
-    return next;
+  // ── Данные ──
+  const load = useCallback(async (...args) => {
+    setBusy(true);
+    try {
+      const next = await request(...args);
+      loadedAt.current = Date.now();
+      setState(next);
+      return next;
+    } finally {
+      setBusy(false);
+    }
   }, []);
 
-  useEffect(() => {
-    if (!insideTelegram) return;
-    api.me()
-      .then((next) => {
-        const day = next.stats.today;
-        storage('clean', draftKey(day));
-        setDraft(storage('get', draftKey(day)) || []);
-        setData(next);
-        setShowOnboarding(!next.user.onboarded && !storage('get', ONBOARDED_KEY));
-        setStatus('ready');
-      })
-      .catch((err) => {
-        setError(err.message);
-        setStatus('error');
-      });
-  }, []);
+  const start = useCallback(() => {
+    setProblem('');
+    load('GET', '/state').catch((error) => setProblem(error.message));
+  }, [load]);
 
   useEffect(() => {
-    if (data) storage('set', draftKey(data.stats.today), draft);
-  }, [draft, data]);
+    if (insideTelegram) start();
+  }, [start]);
+
+  // Вернулись в приложение: за это время что-то могли записать через бота
+  const viewed = state && state.month.month !== monthOf(state.today) ? state.month.month : undefined;
+  useEffect(() => {
+    const refresh = () => {
+      const stale = loadedAt.current && Date.now() - loadedAt.current > REFRESH_MS;
+      if (document.visibilityState === 'visible' && stale) load('GET', '/state', undefined, viewed).catch(() => {});
+    };
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, [load, viewed]);
+
+  const showMonth = async (month) => {
+    try {
+      return await load('GET', '/state', undefined, month);
+    } catch (error) {
+      setNotice({ text: error.message });
+      return null;
+    }
+  };
+
+  // Вернёт null, если не получилось: форма остаётся заполненной, можно повторить
+  const change = async (method, path, body) => {
+    try {
+      const next = await load(method, path, body, state.month.month);
+      vibrate('success');
+      return next;
+    } catch (error) {
+      vibrate('error');
+      setNotice({ text: error.message });
+      return null;
+    }
+  };
 
   useEffect(() => {
-    if (!toast) return undefined;
-    const timer = setTimeout(() => setToast(''), 2200);
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(null), notice.undo ? 6000 : 3000);
     return () => clearTimeout(timer);
-  }, [toast]);
+  }, [notice]);
 
-  const categoriesById = useMemo(
-    () => new Map((data?.stats.byCategory || []).map((c) => [c.id, c])),
-    [data],
-  );
+  // ── Переходы ──
+  const open = (name, props) => {
+    const scroll = window.scrollY;
+    setStack((entries) => [...entries.slice(0, -1), { ...entries.at(-1), scroll }, { name, props, scroll: 0 }]);
+  };
+  const back = useCallback(() => setStack((entries) => (entries.length > 1 ? entries.slice(0, -1) : entries)), []);
+  const go = (name, props) => {
+    setStack([{ name, props, scroll: 0 }]);
+    if (viewed) showMonth(monthOf(state.today));
+  };
 
-  const addToDraft = useCallback((category, amount, note = '') => {
-    setDraft((items) => [...items, { key: `${Date.now()}-${Math.random()}`, categoryId: category.id, amount, note }]);
-    haptic('success');
-    setToast(`${category.emoji} Добавлено в итог дня`);
-  }, []);
+  useLayoutEffect(() => {
+    window.scrollTo(0, stack.at(-1).scroll);
+  }, [stack]);
+  useEffect(() => (nested ? onBackButton(back) : undefined), [nested, back]);
 
-  const removeFromDraft = useCallback((key) => {
-    setDraft((items) => items.filter((item) => item.key !== key));
-    haptic('light');
-  }, []);
-
-  const finishOnboarding = useCallback(() => {
-    storage('set', ONBOARDED_KEY, true);
-    setShowOnboarding(false);
-    api.onboarded().catch(() => {});
-  }, []);
-
-  const confirmDay = useCallback(async (saveToPiggy) => {
-    const items = draft.map(({ categoryId, amount, note }) => ({ categoryId, amount, note }));
-    await api.confirmDay(items, saveToPiggy);
-    setDraft([]);
-    haptic('success');
-    setStatus('done');
-    if (insideTelegram) setTimeout(closeApp, 1600);
-  }, [draft]);
-
-  const openTab = useCallback((next) => {
-    setTab(next);
-    haptic('select');
-    window.scrollTo({ top: 0 });
-  }, []);
-
-  if (status === 'no-telegram') {
+  if (!insideTelegram) return <Message title="Открой в Telegram" text="Приложение открывается из бота, кнопкой слева от поля ввода." />;
+  if (!state && problem) {
     return (
-      <div className="fullscreen-msg">
-        <div className="big">💰</div>
-        <h2>Janob Soqqa</h2>
-        <p>Это приложение работает внутри Telegram.<br />Открой бота и нажми кнопку «💰 Открыть».</p>
-      </div>
+      <Message title="Не загрузилось" text={problem}>
+        <button type="button" className="chip" onClick={start}>Ещё раз</button>
+      </Message>
     );
   }
-  if (status === 'loading') return <div className="loader">💰</div>;
-  if (status === 'error') {
-    return (
-      <div className="fullscreen-msg">
-        <div className="big">😕</div>
-        <h2>Не получилось загрузить</h2>
-        <p>{error}</p>
-        <button className="btn btn-primary" onClick={() => window.location.reload()}>Попробовать снова</button>
-      </div>
-    );
-  }
-  if (status === 'done') {
-    return (
-      <div className="fullscreen-msg">
-        <div className="big">✅</div>
-        <h2>Итог дня принят!</h2>
-        <p>Разбор и совет уже ждут тебя в чате с ботом.</p>
-        {!insideTelegram && <button className="btn btn-primary" onClick={() => window.location.reload()}>Вернуться</button>}
-      </div>
-    );
-  }
-  if (showOnboarding) return <Onboarding onFinish={finishOnboarding} />;
-
-  const { user, stats, advice } = data;
-  const openCategory = (category, focus = false) => setSheet({ category, focus });
+  if (!state) return <Loading />;
 
   return (
-    <div className="app">
-      {tab === 'home' && <Home user={user} stats={stats} advice={advice} onRecord={() => openTab('catalog')} onGoal={() => openTab('profile')} />}
-      {tab === 'catalog' && <Catalog categories={stats.byCategory} onOpen={openCategory} />}
-      {tab === 'cart' && (
-        <DayCart
-          draft={draft}
-          categoriesById={categoriesById}
-          stats={stats}
-          user={user}
-          onRemove={removeFromDraft}
-          onConfirm={confirmDay}
-          onBrowse={() => openTab('catalog')}
-        />
-      )}
-      {tab === 'profile' && (
-        <Profile
-          user={user}
-          stats={stats}
-          categoriesById={categoriesById}
-          onRepeat={(tx) => {
-            const category = categoriesById.get(tx.categoryId);
-            if (category) addToDraft(category, tx.amount, tx.note || '');
-          }}
-          onChanged={refresh}
-          onToast={setToast}
-        />
-      )}
+    <AppContext.Provider value={{ state, busy, change, showMonth, open, back, go, notify: setNotice, nested }}>
+      <div className="app">
+        {stack.map(({ name, props }, index) => {
+          const Screen = SCREENS[name];
+          return <main key={`${index}-${name}`} hidden={index < top}><Screen {...props} /></main>;
+        })}
 
-      {sheet && (
-        <CategorySheet
-          category={sheet.category}
-          focus={sheet.focus}
-          daysLeft={stats.daysLeft}
-          onClose={() => setSheet(null)}
-          onAdd={(amount, note) => {
-            addToDraft(sheet.category, amount, note);
-            setSheet(null);
-          }}
-        />
-      )}
+        {notice && (
+          <div className="notice" role="status">
+            <span>{notice.text}</span>
+            {notice.undo && <button type="button" onClick={() => { setNotice(null); notice.undo(); }}>Отменить</button>}
+          </div>
+        )}
 
-      {toast && <div className="toast">{toast}</div>}
-      <BottomNav tab={tab} onChange={openTab} badge={draft.length} />
+        {!nested && (
+          <nav className="tabbar">
+            {TABS.map(({ id, label, Icon }) => (
+              <button key={id} type="button" aria-current={id === stack[0].name ? 'page' : undefined} onClick={() => go(id)}>
+                <Icon size={24} strokeWidth={1.75} />
+                {label}
+              </button>
+            ))}
+          </nav>
+        )}
+      </div>
+    </AppContext.Provider>
+  );
+}
+
+function Message({ title, text, children }) {
+  return (
+    <div className="message">
+      <h1>{title}</h1>
+      <p>{text}</p>
+      {children}
     </div>
   );
+}
+
+// Бесплатный сервер засыпает без запросов, и первый ответ идёт долго: объясняем, чего ждём
+function Loading() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 4000);
+    return () => clearTimeout(timer);
+  }, []);
+  return <div className="message"><p>{slow ? 'Сервер просыпается, это займёт до минуты' : 'Загружаю'}</p></div>;
 }

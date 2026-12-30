@@ -71,7 +71,7 @@ export default function Dashboard({ onOpenTransactions }) {
         <div className="kpi">
           <div className="kpi-label">Баланс</div>
           <div className="kpi-value">{totals.balance > 0 ? '+' : ''}{money(totals.balance)}</div>
-          <div className="kpi-delta">🐷 в копилку: {money(totals.saving)}</div>
+          <div className="kpi-delta">отложено: {money(totals.saving)}</div>
         </div>
         <div className="kpi">
           <div className="kpi-label">Остаётся от дохода</div>
@@ -87,7 +87,7 @@ export default function Dashboard({ onOpenTransactions }) {
         </section>
 
         <section className="panel">
-          <div className="panel-title">Расходы по категориям <small>| — лимит</small></div>
+          <div className="panel-title">Куда уходят деньги <small>| — лимит</small></div>
           {data.byCategory.length === 0 && <div className="empty">Расходов пока нет</div>}
           <div className="cat-bars">
             {(() => {
@@ -95,9 +95,9 @@ export default function Dashboard({ onOpenTransactions }) {
               return data.byCategory.map((c) => {
                 const over = c.limit > 0 && c.amount > c.limit;
                 return (
-                  <div key={c.id}>
+                  <div key={c.name}>
                     <div className="cat-bar-head">
-                      <span>{c.emoji} {c.name}</span>
+                      <span>{c.name}</span>
                       <span className="num">
                         {over && <span className="status-over">⚠ превышен · </span>}
                         {money(c.amount)}{c.limit > 0 && <span className="muted"> / {num(c.limit)}</span>}
@@ -132,7 +132,7 @@ export default function Dashboard({ onOpenTransactions }) {
                     <td>
                       <div className="cell-cat">
                         <span className="emoji-box" style={{ background: tx.category?.color || '#f3f4f6' }}>{tx.category?.emoji || '📦'}</span>
-                        {tx.category?.name || 'Без категории'}
+                        {tx.title}
                       </div>
                     </td>
                     <td className="muted">{tx.note || ''}</td>

@@ -27,14 +27,13 @@ function escapeHtml(text = '') {
 // ── Даты (все дни хранятся строкой YYYY-MM-DD в часовом поясе пользователя) ──
 const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 const MONTHS_NOM = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
-const WEEKDAYS = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
 
-function todayStr(timezone = config.timezone) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+function todayStr(timezone = config.timezone, date = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 }
 
-function nowHM(timezone = config.timezone) {
-  return new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+function nowHM(timezone = config.timezone, date = new Date()) {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date);
 }
 
 function parseDay(day) {
@@ -52,8 +51,16 @@ function addDays(day, n) {
   return toDay(date);
 }
 
+function daysBetween(from, to) {
+  return Math.round((parseDay(to) - parseDay(from)) / 86400000);
+}
+
 function monthStart(day) {
   return `${day.slice(0, 7)}-01`;
+}
+
+function monthEnd(day) {
+  return `${day.slice(0, 7)}-${String(daysInMonth(day)).padStart(2, '0')}`;
 }
 
 function prevMonthStart(day) {
@@ -71,6 +78,27 @@ function weekday(day) {
   return parseDay(day).getUTCDay();
 }
 
+// ── Сроки регулярных платежей ──
+const PERIOD_MONTHS = { month: 1, quarter: 3, year: 12 };
+const PERIODS = ['week', ...Object.keys(PERIOD_MONTHS)];
+
+// dueDay — число, на которое назначен платёж: после короткого месяца срок возвращается на него
+function nextDue(day, period, dueDay) {
+  if (period === 'week') return addDays(day, 7);
+  const date = parseDay(monthStart(day));
+  date.setUTCMonth(date.getUTCMonth() + PERIOD_MONTHS[period]);
+  const start = toDay(date);
+  return `${start.slice(0, 7)}-${String(Math.min(dueDay, daysInMonth(start))).padStart(2, '0')}`;
+}
+
+function dueLabel(day, today) {
+  const left = daysBetween(today, day);
+  if (left === 0) return 'сегодня';
+  if (left === 1) return 'завтра';
+  if (left < 0) return `просрочен на ${-left} ${plural(left, ['день', 'дня', 'дней'])}`;
+  return formatDay(day);
+}
+
 function formatDay(day) {
   const date = parseDay(day);
   return `${date.getUTCDate()} ${MONTHS_GEN[date.getUTCMonth()]}`;
@@ -78,6 +106,14 @@ function formatDay(day) {
 
 function monthName(day) {
   return MONTHS_NOM[parseDay(day).getUTCMonth()];
+}
+
+function isValidTimezone(timezone) {
+  try {
+    return Boolean(timezone && new Intl.DateTimeFormat('en', { timeZone: timezone }));
+  } catch {
+    return false;
+  }
 }
 
 function isValidDay(day) {
@@ -106,7 +142,9 @@ function extractAmount(chunk) {
     const intPart = match[2].replace(/[  ]/g, '');
     const value = Number(`${intPart}${match[3] ? `.${match[3]}` : ''}`) * multiplierFor(match[4]);
     if (!Number.isFinite(value) || value <= 0) continue;
-    if (!best || value > best.value) best = { value: Math.round(value), sign: match[1] || '', raw: match[0] };
+    // «зарплата - 3 млн»: тире посреди строки — это не минус
+    const sign = match[1] === '-' && match.index > 0 ? '' : match[1] || '';
+    if (!best || value > best.value) best = { value: Math.round(value), sign, raw: match[0] };
   }
   if (!best) return null;
   const note = text.replace(best.raw, ' ').replace(/[\s,.;:—-]+/g, ' ').trim();
@@ -130,8 +168,20 @@ function parseEntries(text) {
 }
 
 // ── Автоопределение категории по ключевым словам ──
+const STOP_WORDS = new Set(['для', 'на', 'за', 'из', 'от', 'до', 'по', 'со', 'во', 'про', 'под', 'или']);
+
 function wordsOf(text = '') {
-  return String(text).toLowerCase().split(/[^a-zа-яё0-9ʻ']+/i).filter(Boolean);
+  return String(text)
+    .toLowerCase()
+    .split(/[^a-zа-яё0-9ʻ']+/i)
+    .filter((word) => word.length > 1 && !STOP_WORDS.has(word));
+}
+
+// Одно слово в разных падежах: аренда — аренду, дом — дома
+function sameWord(a, b) {
+  let same = 0;
+  while (same < a.length && a[same] === b[same]) same += 1;
+  return same >= 3 && same >= Math.max(a.length, b.length) - 2;
 }
 
 function keywordsOf(category) {
@@ -147,20 +197,19 @@ function fallbackCategory(categories, type) {
   return ofType.find((c) => keywordsOf(c).includes('другое')) || ofType[ofType.length - 1] || null;
 }
 
-function detectCategory(note, categories, type = null) {
+// Побеждает категория, где совпало больше слов, при равенстве — та, чьё слово стоит раньше:
+// «обед дома» — это еда, а «школа дочери» — школа
+function detectCategory(note, categories) {
   const words = wordsOf(note);
-  const pool = categories.filter((c) => c.isActive !== false && (!type || c.type === type));
   let best = null;
-  let bestScore = 0;
-  for (const category of pool) {
-    const keys = [...keywordsOf(category), ...wordsOf(category.name)];
-    const score = words.filter((w) => keys.some((k) => k.length > 1 && w.startsWith(k))).length;
-    if (score > bestScore) {
-      best = category;
-      bestScore = score;
-    }
+  for (const category of categories) {
+    const keys = keywordsOf(category).filter((k) => k.length > 1);
+    const name = wordsOf(category.name);
+    const hits = words.flatMap((w, i) => (keys.some((k) => w.startsWith(k)) || name.some((n) => sameWord(w, n)) ? [i] : []));
+    if (!hits.length) continue;
+    if (!best || hits.length > best.hits.length || (hits.length === best.hits.length && hits[0] < best.hits[0])) best = { category, hits };
   }
-  return best;
+  return best?.category || null;
 }
 
 module.exports = {
@@ -171,16 +220,24 @@ module.exports = {
   todayStr,
   nowHM,
   addDays,
+  daysBetween,
   monthStart,
+  monthEnd,
   prevMonthStart,
   daysInMonth,
   weekday,
+  PERIODS,
+  nextDue,
+  dueLabel,
   formatDay,
   monthName,
+  isValidTimezone,
   isValidDay,
-  WEEKDAYS,
   parseAmount,
   parseEntries,
+  wordsOf,
+  sameWord,
+  keywordsOf,
   detectCategory,
   fallbackCategory,
 };

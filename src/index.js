@@ -1,37 +1,10 @@
-const crypto = require('crypto');
 const config = require('./config/default');
-const express = require('express');
-const { webhookCallback } = require('grammy');
 const bot = require('./core/bot');
+const { app, WEBHOOK_PATH, webhookSecret } = require('./app');
 const { connectDatabase, disconnectDatabase } = require('./database/connection');
 const { registerBotRoutes, COMMANDS } = require('./routes/bot.routes');
-const clientRoutes = require('./routes/client.routes');
-const adminRoutes = require('./routes/admin.routes');
 const { startScheduler } = require('./core/scheduler');
 const { startWebAppWatcher } = require('./core/webapp');
-
-BigInt.prototype.toJSON = function toJSON() {
-  return this.toString();
-};
-
-const WEBHOOK_PATH = '/api/bot/webhook';
-const webhookSecret = crypto.createHash('sha256').update(`webhook:${config.botToken}`).digest('hex');
-
-const app = express();
-app.use(express.json({ limit: '1mb' }));
-
-app.get('/api/health', (req, res) => res.json({ ok: true }));
-if (config.serverUrl) {
-  app.post(WEBHOOK_PATH, webhookCallback(bot, 'express', { secretToken: webhookSecret, onTimeout: 'return' }));
-}
-app.use('/api/client', clientRoutes);
-app.use('/api/admin', adminRoutes);
-
-app.use((req, res) => res.status(404).json({ error: 'Не найдено' }));
-app.use((error, req, res, next) => {
-  console.error('❌ API:', error.message);
-  res.status(500).json({ error: 'Ошибка сервера, попробуйте ещё раз' });
-});
 
 // На сервере Telegram сам присылает сообщения (webhook), на компьютере бот забирает их сам (polling)
 async function launchBot() {

@@ -2,8 +2,12 @@ const { prisma } = require('../database/connection');
 
 const ORDER = [{ sortOrder: 'asc' }, { id: 'asc' }];
 
-function listActive() {
-  return prisma.category.findMany({ where: { isActive: true }, orderBy: ORDER });
+// Свои категории идут первыми: их пользователь завёл сам, значит, они нужнее
+function listFor(userId) {
+  return prisma.category.findMany({
+    where: { isActive: true, OR: [{ userId: null }, { userId }] },
+    orderBy: [{ userId: { sort: 'asc', nulls: 'last' } }, ...ORDER],
+  });
 }
 
 function listAll() {
@@ -21,12 +25,8 @@ function create(data) {
   return prisma.category.create({ data });
 }
 
-function update(id, data) {
-  return prisma.category.update({ where: { id }, data });
-}
-
 function remove(id) {
   return prisma.category.delete({ where: { id } });
 }
 
-module.exports = { listActive, listAll, findById, create, update, remove };
+module.exports = { listFor, listAll, findById, create, remove };

@@ -41,7 +41,7 @@ async function telegramAuth(req, res, next) {
   if (!tgUser?.id) {
     return res.status(401).json({ error: 'Откройте приложение через Telegram-бота' });
   }
-  req.user = await User.findOrCreate(tgUser);
+  req.user = await User.findOrCreate(tgUser, req.get('x-timezone'));
   next();
 }
 

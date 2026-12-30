@@ -3,11 +3,16 @@ const User = require('../models/User');
 const Category = require('../models/Category');
 const Transaction = require('../models/Transaction');
 const { checkAdminPassword } = require('../middlewares/auth.middleware');
+const ledger = require('../core/ledger');
+const { KINDS, FALLBACK, kindOf, titleOf } = require('../core/kinds');
 const config = require('../config/default');
 const h = require('../core/helpers');
 
 const TYPES = ['INCOME', 'EXPENSE', 'SAVING'];
-const KINDS = ['need', 'want'];
+
+function toRow(tx) {
+  return { ...tx, title: titleOf(tx), group: KINDS[kindOf(tx)].label };
+}
 
 function login(req, res) {
   const token = checkAdminPassword(req.body?.password);
@@ -25,9 +30,9 @@ async function dashboard(req, res) {
   const prevTo = h.addDays(from, -1);
 
   const [rows, prevRows, categories, users] = await Promise.all([
-    prisma.transaction.findMany({ where: { date: { gte: from, lte: to } }, include: { category: true } }),
+    prisma.transaction.findMany({ where: { date: { gte: from, lte: to } }, include: { category: true, payment: true, goal: true } }),
     prisma.transaction.findMany({ where: { date: { gte: prevFrom, lte: prevTo } }, select: { type: true, amount: true } }),
-    Category.listActive(),
+    prisma.category.findMany({ where: { isActive: true, monthlyLimit: { gt: 0 } } }),
     prisma.user.count(),
   ]);
 
@@ -38,17 +43,14 @@ async function dashboard(req, res) {
     return { date, income: total(dayRows, 'INCOME'), expense: total(dayRows, 'EXPENSE') };
   });
 
-  const byCategory = categories
-    .filter((c) => c.type === 'EXPENSE')
-    .map((c) => ({
-      id: c.id,
-      name: c.name,
-      emoji: c.emoji,
-      limit: c.monthlyLimit,
-      amount: rows.filter((r) => r.categoryId === c.id && r.type === 'EXPENSE').reduce((s, r) => s + r.amount, 0),
-    }))
-    .filter((c) => c.amount > 0 || c.limit > 0)
-    .sort((a, b) => b.amount - a.amount);
+  // Категории с лимитом видны всегда, остальные расходы — если по ним что-то потрачено
+  const expenses = new Map(categories.map((c) => [c.name, { name: c.name, limit: c.monthlyLimit, amount: 0 }]));
+  for (const row of rows.filter((r) => r.type === 'EXPENSE')) {
+    const name = titleOf(row);
+    if (!expenses.has(name)) expenses.set(name, { name, limit: 0, amount: 0 });
+    expenses.get(name).amount += row.amount;
+  }
+  const byCategory = [...expenses.values()].sort((a, b) => b.amount - a.amount);
 
   const income = total(rows, 'INCOME');
   const expense = total(rows, 'EXPENSE');
@@ -85,16 +87,18 @@ function txFilters(query) {
 
 async function listTransactions(req, res) {
   const [transactions, last] = await Promise.all([Transaction.listForAdmin(txFilters(req.query)), Transaction.lastId()]);
-  res.json({ transactions, lastId: last?.id || 0 });
+  res.json({ transactions: transactions.map(toRow), lastId: last?.id || 0 });
 }
 
+// У оплаты платежа и пополнения цели категории нет: без неё меняем только сумму, дату и комментарий
 async function transactionPayload(body, { partial = false } = {}) {
   const data = {};
-  if (body.categoryId !== undefined || !partial) {
-    const category = await Category.findById(Number(body.categoryId));
+  if (body.categoryId || !partial) {
+    const category = await Category.findById(Number(body.categoryId) || 0);
     if (!category) throw new Error('Выберите категорию');
     data.categoryId = category.id;
     data.type = category.type;
+    data.kind = KINDS[category.kind] ? category.kind : FALLBACK[category.type];
   }
   if (body.amount !== undefined || !partial) {
     const amount = Math.round(Number(body.amount));
@@ -124,15 +128,18 @@ async function createTransaction(req, res) {
 async function updateTransaction(req, res) {
   try {
     const data = await transactionPayload(req.body || {}, { partial: true });
-    const tx = await Transaction.update(Number(req.params.id), data);
-    res.json({ transaction: tx });
+    const id = Number(req.params.id);
+    if (data.categoryId) Object.assign(data, { paymentId: null, paymentDue: null, goalId: null });
+    res.json({ transaction: toRow(await Transaction.update(id, data)) });
   } catch (error) {
     res.status(400).json({ error: error.message });
   }
 }
 
+// Через ledger, чтобы удалённая оплата снова открыла срок платежа
 async function deleteTransaction(req, res) {
-  await Transaction.remove(Number(req.params.id));
+  const tx = await Transaction.findById(Number(req.params.id) || 0);
+  if (tx) await ledger.remove({ id: tx.userId }, tx.id);
   res.json({ ok: true });
 }
 
@@ -143,13 +150,12 @@ function csvCell(value) {
 
 async function exportCsv(req, res) {
   const rows = await Transaction.listForAdmin({ ...txFilters(req.query), limit: 100000 });
-  const typeLabel = { INCOME: 'Доход', EXPENSE: 'Расход', SAVING: 'Копилка' };
-  const lines = [['Дата', 'Тип', 'Категория', 'Сумма', 'Комментарий', 'Пользователь', 'Источник'].join(';')];
-  for (const r of rows) {
+  const lines = [['Дата', 'Группа', 'Название', 'Сумма', 'Комментарий', 'Пользователь', 'Источник'].join(';')];
+  for (const r of rows.map(toRow)) {
     lines.push([
       r.date,
-      typeLabel[r.type],
-      r.category ? r.category.name : '',
+      r.group,
+      r.title,
       Math.round(r.amount),
       r.note || '',
       r.user?.firstName || r.user?.username || '',
@@ -174,7 +180,7 @@ function categoryPayload(body) {
     imageUrl: String(body.imageUrl || '').trim().slice(0, 500) || null,
     description: String(body.description || '').trim().slice(0, 200) || null,
     type: body.type,
-    kind: body.type === 'EXPENSE' && KINDS.includes(body.kind) ? body.kind : null,
+    kind: KINDS[body.kind]?.type === body.type ? body.kind : FALLBACK[body.type],
     monthlyLimit: body.type === 'EXPENSE' ? limit : 0,
     color: /^#[0-9a-f]{6}$/i.test(body.color || '') ? body.color : '#F3F4F6',
     keywords: String(body.keywords || '').trim().slice(0, 500),
@@ -195,9 +201,16 @@ async function createCategory(req, res) {
   }
 }
 
+// Вместе с категорией в новую группу переезжают и её записи, иначе она оказалась бы сразу в двух
 async function updateCategory(req, res) {
   try {
-    res.json({ category: await Category.update(Number(req.params.id), categoryPayload(req.body || {})) });
+    const id = Number(req.params.id);
+    const data = categoryPayload(req.body || {});
+    const [category] = await prisma.$transaction([
+      prisma.category.update({ where: { id }, data }),
+      prisma.transaction.updateMany({ where: { categoryId: id }, data: { kind: data.kind, type: data.type } }),
+    ]);
+    res.json({ category });
   } catch (error) {
     res.status(400).json({ error: error.message });
   }

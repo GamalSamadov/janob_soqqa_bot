@@ -1,76 +1,78 @@
-export const CURRENCY = 'сум';
+const MONTHS_OF = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+const NBSP = '\u00a0';
+const MAX_AMOUNT = 1e12;
 
+// ── Деньги ──
 export function num(value) {
   const rounded = Math.round(Number(value) || 0);
-  return String(Math.abs(rounded)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const digits = String(Math.abs(rounded)).replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
+  return rounded < 0 ? `−${digits}` : digits;
 }
 
-export function money(value) {
-  const sign = Number(value) < 0 ? '−' : '';
-  return `${sign}${num(value)} ${CURRENCY}`;
+export function parseAmount(text) {
+  return Math.min(Number(String(text).replace(/\D/g, '')), MAX_AMOUNT);
 }
 
-export function compact(value) {
-  const abs = Math.abs(Number(value) || 0);
-  if (abs >= 1e9) return `${(abs / 1e9).toFixed(1).replace('.0', '').replace('.', ',')} млрд`;
-  if (abs >= 1e6) return `${(abs / 1e6).toFixed(1).replace('.0', '').replace('.', ',')} млн`;
-  if (abs >= 1e3) return `${Math.round(abs / 1e3)} тыс`;
-  return String(Math.round(abs));
+export function percent(share) {
+  const value = Math.round(share * 100);
+  return value === 0 && share > 0 ? '<1%' : `${value}%`;
 }
 
-export function signedMoney(value, type) {
-  if (type === 'INCOME') return `+${num(value)}`;
-  if (type === 'EXPENSE') return `−${num(value)}`;
-  return `→ ${num(value)}`;
-}
-
-const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
-const WEEKDAYS = ['Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'];
-const WEEKDAYS_SHORT = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
-
+// ── Даты: дни и месяцы хранятся строками YYYY-MM-DD и YYYY-MM ──
 function parse(day) {
-  const [y, m, d] = day.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d));
+  const [year, month, date = 1] = day.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, date));
+}
+
+function daysBetween(from, to) {
+  return Math.round((parse(to) - parse(from)) / 86400000);
+}
+
+export function addDays(day, count) {
+  const date = parse(day);
+  date.setUTCDate(date.getUTCDate() + count);
+  return date.toISOString().slice(0, 10);
+}
+
+export function monthOf(day) {
+  return day.slice(0, 7);
+}
+
+export function shiftMonth(month, count) {
+  const date = parse(month);
+  date.setUTCMonth(date.getUTCMonth() + count);
+  return date.toISOString().slice(0, 7);
+}
+
+export function monthTitle(month, today) {
+  const date = parse(month);
+  const name = MONTHS[date.getUTCMonth()];
+  return month.slice(0, 4) === today.slice(0, 4) ? name : `${name} ${date.getUTCFullYear()}`;
 }
 
 export function dayLabel(day) {
   const date = parse(day);
-  return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
+  return `${date.getUTCDate()} ${MONTHS_OF[date.getUTCMonth()]}`;
 }
 
-export function weekdayLabel(day) {
-  return WEEKDAYS[parse(day).getUTCDay()];
+export function dayTitle(day, today) {
+  const ago = daysBetween(day, today);
+  if (ago === 0) return 'Сегодня';
+  return ago === 1 ? 'Вчера' : dayLabel(day);
 }
 
-export function weekdayShort(day) {
-  return WEEKDAYS_SHORT[parse(day).getUTCDay()];
+function plural(count, [one, few, many]) {
+  const tens = count % 100;
+  const last = count % 10;
+  if (tens > 10 && tens < 20) return many;
+  if (last === 1) return one;
+  return last > 1 && last < 5 ? few : many;
 }
 
-export function relativeDay(day, today) {
-  if (day === today) return 'Сегодня';
-  const diff = Math.round((parse(today) - parse(day)) / 86400000);
-  if (diff === 1) return 'Вчера';
-  return `${weekdayLabel(day)}, ${dayLabel(day)}`;
+export function dueLabel(day, today) {
+  const left = daysBetween(today, day);
+  if (left === 0) return 'сегодня';
+  if (left === 1) return 'завтра';
+  return left < 0 ? `просрочен на ${-left} ${plural(-left, ['день', 'дня', 'дней'])}` : dayLabel(day);
 }
-
-export function plural(n, forms) {
-  const abs = Math.abs(n) % 100;
-  const last = abs % 10;
-  if (abs > 10 && abs < 20) return forms[2];
-  if (last > 1 && last < 5) return forms[1];
-  if (last === 1) return forms[0];
-  return forms[2];
-}
-
-export function parseInputAmount(text) {
-  const digits = String(text).replace(/[^\d]/g, '');
-  return digits ? Math.min(Number(digits), 1e12) : 0;
-}
-
-export function piggyAmount(draftIncome, percent) {
-  if (draftIncome > 0) return Math.max(1000, Math.round((draftIncome * percent) / 100 / 1000) * 1000);
-  return 10000;
-}
-
-export const TYPE_LABEL = { INCOME: 'Доход', EXPENSE: 'Расход', SAVING: 'Копилка' };
-export const KIND_LABEL = { need: 'нужды', want: 'желания' };

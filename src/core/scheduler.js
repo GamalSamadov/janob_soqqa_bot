@@ -1,9 +1,12 @@
+// Всё, о чём бот пишет сам: вечерний вопрос, платежи и отчёты
 const config = require('../config/default');
 const User = require('../models/User');
+const Payment = require('../models/Payment');
 const botController = require('../controllers/botController');
+const ledger = require('./ledger');
 const h = require('./helpers');
 
-const REMINDER_WINDOW_MIN = 180;
+const QUESTION_WINDOW_MIN = 180;
 // Список пользователей берём из базы раз в 30 минут, а каждую минуту сверяемся с памятью:
 // так Neon успевает заснуть и не тратит лимит бесплатного тарифа
 const USERS_REFRESH_MS = 30 * 60 * 1000;
@@ -17,39 +20,69 @@ function minutes(hm) {
   return hours * 60 + mins;
 }
 
-function dueTasks(user) {
-  const today = h.todayStr(user.timezone);
-  const now = h.nowHM(user.timezone);
+// Что пора сделать для пользователя прямо сейчас
+function dueTasks(user, date = new Date()) {
+  const today = h.todayStr(user.timezone, date);
+  const now = h.nowHM(user.timezone, date);
   const late = minutes(now) - minutes(user.reminderTime);
-  const reportDue = now >= config.reportTime;
+  const morning = now >= config.morningTime;
+  const soon = h.addDays(today, 1);
   return {
     today,
-    reminder: late >= 0 && late <= REMINDER_WINDOW_MIN && user.lastReminderDate !== today,
-    weekly: reportDue && h.weekday(today) === 1 && user.lastWeeklyReport !== today,
-    monthly: reportDue && today.endsWith('-01') && user.lastMonthlyReport !== today,
+    settle: user.payments.some((p) => p.auto && p.nextDue <= today),
+    // напоминаем накануне, в срок и каждый день после, пока платёж не отмечен
+    payments: morning && now < config.quietTime
+      ? user.payments.filter((p) => !p.auto && p.nextDue <= soon && p.remindedOn !== today)
+      : [],
+    question: user.remindersOn && late >= 0 && late <= QUESTION_WINDOW_MIN && user.lastReminderDate !== today,
+    weekly: user.remindersOn && morning && h.weekday(today) === 1 && user.lastWeeklyReport !== today,
+    monthly: user.remindersOn && morning && today.endsWith('-01') && user.lastMonthlyReport !== today,
   };
 }
 
 function isDue(user) {
-  const { reminder, weekly, monthly } = dueTasks(user);
-  return reminder || weekly || monthly;
+  const { settle, payments, question, weekly, monthly } = dueTasks(user);
+  return settle || payments.length > 0 || question || weekly || monthly;
+}
+
+// Сначала отмечаем, потом отправляем: лучше один раз промолчать, чем прислать одно и то же дважды.
+// Если Telegram недоступен, отметку снимаем и пробуем снова через минуту
+async function sendOnce(mark, unmark, send) {
+  await mark();
+  try {
+    await send();
+  } catch (error) {
+    const refused = error?.error_code >= 400 && error.error_code < 500 && error.error_code !== 429;
+    if (!refused) await unmark();
+    throw error;
+  }
+}
+
+function sendDated(user, field, today, send) {
+  return sendOnce(
+    () => User.update(user.id, { [field]: today }),
+    () => User.update(user.id, { [field]: user[field] }),
+    () => send(user),
+  );
 }
 
 async function processUser(user) {
-  const { today, reminder, weekly, monthly } = dueTasks(user);
-  const checkins = Array.isArray(user.checkins) ? user.checkins : [];
+  const { today, settle, payments, question, weekly, monthly } = dueTasks(user);
 
-  if (reminder) {
-    await User.update(user.id, { lastReminderDate: today });
-    if (!checkins.includes(today)) await botController.sendDailyReminder(user);
+  if (settle) await ledger.settleAuto(user);
+  if (payments.length) {
+    const ids = payments.map((p) => p.id);
+    await sendOnce(
+      () => Payment.markReminded(ids, today),
+      () => Payment.markReminded(ids, null),
+      () => botController.sendPaymentReminder(user),
+    );
   }
-  if (weekly) {
-    await User.update(user.id, { lastWeeklyReport: today });
-    await botController.sendWeeklyReport(user);
-  }
-  if (monthly) {
-    await User.update(user.id, { lastMonthlyReport: today });
-    await botController.sendMonthlyReport(user);
+  if (weekly) await sendDated(user, 'lastWeeklyReport', today, botController.sendWeeklyReport);
+  if (monthly) await sendDated(user, 'lastMonthlyReport', today, botController.sendMonthlyReport);
+  if (question) {
+    const recorded = Array.isArray(user.checkins) && user.checkins.includes(today);
+    await sendDated(user, 'lastReminderDate', today, recorded ? async () => {} : botController.sendDailyQuestion);
   }
 }
 
@@ -58,30 +91,34 @@ async function tick() {
   running = true;
   try {
     if (Date.now() - usersLoadedAt > USERS_REFRESH_MS) {
-      users = await User.listWithReminders();
       usersLoadedAt = Date.now();
+      users = await User.listForScheduler();
     }
-    const due = users.filter(isDue);
+    const due = users.filter((user) => isDue(user));
     // после рассылки перечитаем список на следующей минуте, чтобы не отправить повторно
     if (due.length) usersLoadedAt = 0;
     for (const cached of due) {
       try {
-        // свежие данные: пользователь мог уже подвести итог дня или выключить напоминания
-        const user = await User.findById(cached.id);
-        if (user?.remindersOn) await processUser(user);
+        // свежие данные: пользователь мог уже записать день или оплатить
+        const user = await User.findForScheduler(cached.id);
+        if (user) await processUser(user);
       } catch (error) {
-        if (error?.error_code === 403) {
-          await User.update(cached.id, { remindersOn: false });
-        } else {
-          console.error(`⚠️  Рассылка для пользователя ${cached.id}:`, error.message);
-        }
+        // бота заблокировали: больше не пишем, пока человек сам не включит вопрос снова
+        if (error?.error_code === 403) await User.update(cached.id, { remindersOn: false });
+        else console.error(`⚠️  Рассылка для пользователя ${cached.id}:`, error.message);
       }
     }
   } catch (error) {
+    usersLoadedAt = 0;
     console.error('⚠️  Планировщик:', error.message);
   } finally {
     running = false;
   }
+}
+
+// Пользователь изменил платёж или время вопроса: не ждать полчаса до следующего обновления
+function refreshSchedule() {
+  usersLoadedAt = 0;
 }
 
 function startScheduler() {
@@ -90,4 +127,4 @@ function startScheduler() {
   console.log('⏰ Планировщик напоминаний запущен');
 }
 
-module.exports = { startScheduler };
+module.exports = { startScheduler, refreshSchedule, dueTasks, tick };

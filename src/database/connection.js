@@ -1,6 +1,7 @@
 const { PrismaClient } = require('@prisma/client');
 
-const prisma = new PrismaClient();
+// Neon засыпает без запросов: на первую транзакцию даём время проснуться
+const prisma = new PrismaClient({ transactionOptions: { maxWait: 10000, timeout: 15000 } });
 
 async function connectDatabase() {
   await prisma.$connect();

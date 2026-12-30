@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import '@fontsource-variable/manrope';
 import App from './App';
 import { initTelegram } from './telegram';
 import './styles.css';

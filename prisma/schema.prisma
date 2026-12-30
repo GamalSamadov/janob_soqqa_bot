@@ -22,31 +22,41 @@ model User {
   username          String?
   phone             String?
   timezone          String        @default("Asia/Tashkent")
-  reminderTime      String        @default("21:00")
+  reminderTime      String        @default("20:00")
   remindersOn       Boolean       @default(true)
-  monthlyBudget     Float         @default(0)
-  savingsPercent    Int           @default(10)
-  goalTitle         String?
-  goalAmount        Float         @default(0)
+  // Сколько денег было на руках (balance) в момент balanceAt; null — пользователь ещё не указал
+  balance           Float?
+  balanceAt         DateTime      @default(now())
   checkins          Json          @default("[]")
   botState          String?
   lastReminderDate  String?
   lastWeeklyReport  String?
   lastMonthlyReport String?
-  onboarded         Boolean       @default(false)
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   transactions      Transaction[]
+  categories        Category[]
+  payments          Payment[]
+  goals             Goal[]
+
+  // Поля первой версии: новый код их не читает. Удалить отдельной миграцией, когда откат уже не понадобится
+  monthlyBudget  Float   @default(0)
+  savingsPercent Int     @default(10)
+  goalTitle      String?
+  goalAmount     Float   @default(0)
+  onboarded      Boolean @default(false)
 }
 
 model Category {
   id           Int           @id @default(autoincrement())
+  userId       Int? // null — общая категория, иначе своя у пользователя
+  user         User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
   name         String
   emoji        String        @default("💸")
   imageUrl     String?
   description  String?
   type         TxType        @default(EXPENSE)
-  kind         String?
+  kind         String? // группа, см. src/core/kinds.js
   monthlyLimit Float         @default(0)
   color        String        @default("#F3F4F6")
   keywords     String        @default("")
@@ -55,6 +65,43 @@ model Category {
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   transactions Transaction[]
+
+  @@index([userId])
+}
+
+// Регулярный платёж: аренда, школа, подписки
+model Payment {
+  id           Int           @id @default(autoincrement())
+  userId       Int
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title        String
+  amount       Float
+  period       String        @default("month") // week | month | quarter | year
+  dueDay       Int // число месяца: 31-е в феврале станет 28-м, а в марте снова 31-м
+  nextDue      String // YYYY-MM-DD
+  auto         Boolean       @default(false) // списывается само: записываем расход без напоминаний
+  remindedOn   String? // день, когда бот напоминал в последний раз
+  isActive     Boolean       @default(true)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  transactions Transaction[]
+
+  @@index([userId, isActive])
+}
+
+// Цель: то, на что пользователь копит
+model Goal {
+  id           Int           @id @default(autoincrement())
+  userId       Int
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title        String
+  amount       Float
+  doneAt       DateTime? // куплено
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  transactions Transaction[]
+
+  @@index([userId])
 }
 
 model Transaction {
@@ -64,6 +111,12 @@ model Transaction {
   categoryId Int?
   category   Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   type       TxType
+  kind       String? // группа, см. src/core/kinds.js
+  paymentId  Int?
+  payment    Payment?  @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  paymentDue String? // за какой срок заплатили
+  goalId     Int?
+  goal       Goal?     @relation(fields: [goalId], references: [id], onDelete: Cascade)
   amount     Float
   note       String?
   source     String    @default("app")
@@ -72,4 +125,6 @@ model Transaction {
 
   @@index([userId, date])
   @@index([categoryId])
+  @@index([paymentId])
+  @@index([goalId])
 }

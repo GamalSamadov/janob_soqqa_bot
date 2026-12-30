@@ -1,0 +1,132 @@
+// Логика без базы: сроки, разбор сообщений, расписание
+require('./env');
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const h = require('../src/core/helpers');
+const { classifyAll } = require('../src/core/classify');
+const { dueTasks } = require('../src/core/scheduler');
+
+// Сравниваем только перечисленные поля
+function has(actual, expected) {
+  assert.equal(actual.length, expected.length);
+  expected.forEach((fields, i) => {
+    for (const [key, value] of Object.entries(fields)) assert.equal(actual[i][key], value, `${key}: ${JSON.stringify(actual[i])}`);
+  });
+}
+
+test('срок платежа: 31-е число переживает короткий месяц', () => {
+  assert.equal(h.nextDue('2027-01-31', 'month', 31), '2027-02-28');
+  assert.equal(h.nextDue('2027-02-28', 'month', 31), '2027-03-31');
+  assert.equal(h.nextDue('2026-11-30', 'quarter', 30), '2027-02-28');
+  assert.equal(h.nextDue('2028-02-29', 'year', 29), '2029-02-28');
+  assert.equal(h.nextDue('2026-12-28', 'week', 28), '2027-01-04');
+});
+
+test('подпись срока', () => {
+  assert.equal(h.dueLabel('2026-12-30', '2026-12-30'), 'сегодня');
+  assert.equal(h.dueLabel('2026-12-31', '2026-12-30'), 'завтра');
+  assert.equal(h.dueLabel('2026-12-28', '2026-12-30'), 'просрочен на 2 дня');
+  assert.equal(h.dueLabel('2027-01-05', '2026-12-30'), '5 января');
+});
+
+test('разбор сумм', () => {
+  const parse = (text) => h.parseEntries(text).map(({ amount, sign, note }) => [amount, sign, note]);
+  assert.deepEqual(parse('бензин 120к, маме 500к'), [[120000, '', 'бензин'], [500000, '', 'маме']]);
+  assert.deepEqual(parse('+3 млн зарплата'), [[3000000, '+', 'зарплата']]);
+  assert.deepEqual(parse('зарплата - 3 млн'), [[3000000, '', 'зарплата']]);
+  assert.deepEqual(parse('-50к такси'), [[50000, '-', 'такси']]);
+  assert.deepEqual(parse('2,5 млн фриланс'), [[2500000, '', 'фриланс']]);
+  assert.deepEqual(parse('привет'), []);
+});
+
+// ── Куда бот относит запись ──
+const category = (id, name, kind, type, keywords = '') => ({ id, name, kind, type, keywords, isActive: true });
+const book = {
+  categories: [
+    category(1, 'Семья', 'vital', 'EXPENSE', 'мам, жен, дочер'),
+    category(2, 'Бензин', 'vital', 'EXPENSE', 'бензин'),
+    category(3, 'Дом и счета', 'fixed', 'EXPENSE', 'аренд, свет'),
+    category(4, 'Кафе и рестораны', 'extra', 'EXPENSE', 'обед, кофе'),
+    category(5, 'Транспорт', 'vital', 'EXPENSE', 'такси, машин'),
+    category(6, 'Другое', 'extra', 'EXPENSE', 'другое'),
+    category(7, 'Зарплата', 'income', 'INCOME', 'зарплат'),
+    category(8, 'Другие доходы', 'income', 'INCOME', 'другое'),
+    category(9, 'Копилка', 'goal', 'SAVING', 'отложил'),
+    category(10, 'Инвестиции', 'invest', 'SAVING', 'инвест, акци'),
+  ],
+  payments: [
+    { id: 1, title: 'Аренда дома', amount: 3000000, nextDue: '2027-01-05' },
+    { id: 2, title: 'Аренда машины', amount: 2000000, nextDue: '2027-01-10' },
+    { id: 3, title: 'Школа', amount: 1500000, nextDue: '2027-01-15' },
+  ],
+  goals: [{ id: 1, title: 'MacBook' }, { id: 2, title: 'Машина' }],
+};
+const sort = (text, expected) => classifyAll(h.parseEntries(text), book, expected);
+
+test('платёж узнаём по названию и сумме', () => {
+  has(sort('аренда дома 3 млн'), [{ kind: 'fixed', paymentId: 1, due: '2027-01-05', note: '' }]);
+  has(sort('школу 1,5 млн'), [{ kind: 'fixed', paymentId: 3 }]);
+  // одного слова хватает, только если сходится и сумма
+  has(sort('аренда 2 млн'), [{ paymentId: 2 }]);
+  has(sort('обед дома 45к'), [{ kind: 'extra', categoryId: 4, note: 'обед дома' }]);
+  has(sort('аренда дома 300к'), [{ kind: 'fixed', categoryId: 3 }]);
+  has(sort('такси домой 30к'), [{ kind: 'vital', categoryId: 5 }]);
+});
+
+test('один платёж не закрывается дважды из одного сообщения', () => {
+  const [first, second] = sort('школа 1,5 млн, школа 1,5 млн');
+  assert.equal(first.paymentId, 3);
+  assert.equal(second.paymentId, undefined);
+});
+
+test('цель узнаём по названию, но не путаем с расходом', () => {
+  has(sort('отложил 500к на macbook'), [{ kind: 'goal', goalId: 1, note: '' }]);
+  has(sort('на машину 1 млн'), [{ kind: 'goal', goalId: 2 }]);
+  has(sort('мойка машины 50к'), [{ kind: 'vital', categoryId: 5 }]);
+  // целей две, название не указано
+  has(sort('отложил 500к'), [{ kind: 'goal', categoryId: 9 }]);
+});
+
+test('доход и расход: по знаку, по словам, по вопросу бота', () => {
+  has(sort('зарплата 3 млн'), [{ kind: 'income', categoryId: 7, note: '' }]);
+  has(sort('+500к'), [{ kind: 'income', categoryId: 8 }]);
+  has(sort('250к', true), [{ kind: 'income' }]);
+  has(sort('250к', false), [{ kind: 'extra', categoryId: 6 }]);
+  has(sort('бензин 120к, маме 500к', false), [{ kind: 'vital', categoryId: 2, note: '' }, { categoryId: 1, note: 'маме' }]);
+  has(sort('акции 1 млн'), [{ kind: 'invest', categoryId: 10 }]);
+});
+
+// ── Когда бот пишет сам ──
+const at = (time) => new Date(`${time}+05:00`);
+const user = (fields) => ({
+  timezone: 'Asia/Tashkent', reminderTime: '20:00', remindersOn: true, lastReminderDate: null,
+  lastWeeklyReport: '2026-12-28', lastMonthlyReport: '2026-12-01', payments: [], ...fields,
+});
+
+test('вечерний вопрос: в своё время, раз в день, только если включён', () => {
+  assert.equal(dueTasks(user(), at('2026-12-30T19:59')).question, false);
+  assert.equal(dueTasks(user(), at('2026-12-30T20:00')).question, true);
+  assert.equal(dueTasks(user(), at('2026-12-30T23:01')).question, false);
+  assert.equal(dueTasks(user({ lastReminderDate: '2026-12-30' }), at('2026-12-30T20:05')).question, false);
+  assert.equal(dueTasks(user({ remindersOn: false }), at('2026-12-30T20:00')).question, false);
+  assert.equal(dueTasks(user({ reminderTime: '21:30' }), at('2026-12-30T21:30')).question, true);
+});
+
+test('платежи: накануне, в срок и после, раз в день, не ночью', () => {
+  const remind = (payment, time = '2026-12-30T10:00') => dueTasks(user({ payments: [{ auto: false, remindedOn: null, ...payment }] }), at(time)).payments.length > 0;
+  assert.equal(remind({ nextDue: '2027-01-01' }), false);
+  assert.equal(remind({ nextDue: '2026-12-31' }), true);
+  assert.equal(remind({ nextDue: '2026-12-30' }), true);
+  assert.equal(remind({ nextDue: '2026-12-20', remindedOn: '2026-12-29' }), true);
+  assert.equal(remind({ nextDue: '2026-12-20', remindedOn: '2026-12-30' }), false);
+  assert.equal(remind({ nextDue: '2026-12-30' }, '2026-12-30T09:59'), false);
+  assert.equal(remind({ nextDue: '2026-12-30' }, '2026-12-30T22:00'), false);
+  assert.equal(remind({ nextDue: '2026-12-30', auto: true }), false);
+});
+
+test('автосписание записываем в день срока', () => {
+  const payments = [{ auto: true, nextDue: '2026-12-30' }];
+  assert.equal(dueTasks(user({ payments }), at('2026-12-29T23:59')).settle, false);
+  assert.equal(dueTasks(user({ payments }), at('2026-12-30T00:00')).settle, true);
+});

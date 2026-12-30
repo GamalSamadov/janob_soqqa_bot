@@ -7,7 +7,7 @@ const TYPES = [
   { id: '', label: 'Все' },
   { id: 'INCOME', label: 'Доходы' },
   { id: 'EXPENSE', label: 'Расходы' },
-  { id: 'SAVING', label: 'Копилка' },
+  { id: 'SAVING', label: 'Накопления' },
 ];
 
 function todayLocal() {
@@ -16,7 +16,7 @@ function todayLocal() {
 
 function TransactionForm({ initial, categories, users, onClose, onSaved }) {
   const [form, setForm] = useState(() => ({
-    categoryId: initial?.categoryId || categories.find((c) => c.type === 'EXPENSE')?.id || '',
+    categoryId: initial ? initial.categoryId || '' : categories.find((c) => c.type === 'EXPENSE')?.id || '',
     amount: initial?.amount || 0,
     date: initial?.date || todayLocal(),
     note: initial?.note || '',
@@ -48,6 +48,7 @@ function TransactionForm({ initial, categories, users, onClose, onSaved }) {
           <label className="form-field full">
             Категория
             <select className="select" value={form.categoryId} onChange={set('categoryId')}>
+              {initial && !initial.categoryId && <option value="">{initial.title}</option>}
               {['EXPENSE', 'INCOME', 'SAVING'].map((type) => (
                 <optgroup key={type} label={TYPE_LABEL[type]}>
                   {categories.filter((c) => c.type === type).map((c) => (
@@ -189,7 +190,7 @@ export default function Transactions({ onToast }) {
             <tr>
               <th>Дата</th>
               <th>Категория</th>
-              <th>Тип</th>
+              <th>Группа</th>
               <th>Комментарий</th>
               <th>Источник</th>
               {users.length > 1 && <th>Пользователь</th>}
@@ -204,10 +205,10 @@ export default function Transactions({ onToast }) {
                 <td>
                   <div className="cell-cat">
                     <span className="emoji-box" style={{ background: tx.category?.color || '#f3f4f6' }}>{tx.category?.emoji || '📦'}</span>
-                    {tx.category?.name || 'Без категории'}
+                    {tx.title}
                   </div>
                 </td>
-                <td><span className={`pill ${TYPE_CLASS[tx.type]}`}>{TYPE_LABEL[tx.type]}</span></td>
+                <td><span className={`pill ${TYPE_CLASS[tx.type]}`}>{tx.group}</span></td>
                 <td className="muted">{tx.note || '—'}</td>
                 <td className="muted">{SOURCE_LABEL[tx.source] || tx.source}</td>
                 {users.length > 1 && <td>{tx.user?.firstName || tx.user?.username || '—'}</td>}
@@ -230,7 +231,7 @@ export default function Transactions({ onToast }) {
           <div className="table-foot">
             <span>{list.length} операций</span>
             <span>
-              <span className="income">+{money(sum('INCOME'))}</span> · <span className="expense">−{money(sum('EXPENSE'))}</span> · <span className="saving">🐷 {money(sum('SAVING'))}</span>
+              <span className="income">+{money(sum('INCOME'))}</span> · <span className="expense">−{money(sum('EXPENSE'))}</span> · <span className="saving">отложено {money(sum('SAVING'))}</span>
             </span>
           </div>
         )}

@@ -1,59 +1,44 @@
 const { prisma } = require('../database/connection');
 
-const WITH_CATEGORY = { category: true };
+const RELATIONS = { category: true, payment: true, goal: true };
+const NEWEST_FIRST = [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }];
 
 function create(data) {
-  return prisma.transaction.create({ data, include: WITH_CATEGORY });
-}
-
-function createMany(items) {
-  return prisma.transaction.createManyAndReturn({ data: items, include: WITH_CATEGORY });
-}
-
-function findById(id) {
-  return prisma.transaction.findUnique({ where: { id }, include: WITH_CATEGORY });
+  return prisma.transaction.create({ data, include: RELATIONS });
 }
 
 function update(id, data) {
-  return prisma.transaction.update({ where: { id }, data, include: WITH_CATEGORY });
+  return prisma.transaction.update({ where: { id }, data, include: RELATIONS });
 }
 
-function remove(id) {
-  return prisma.transaction.delete({ where: { id } });
+function findById(id) {
+  return prisma.transaction.findUnique({ where: { id }, include: RELATIONS });
 }
 
-function listByUser(userId, { from, to, limit } = {}) {
-  const date = {};
-  if (from) date.gte = from;
-  if (to) date.lte = to;
+function listByUser(userId, { from, to }) {
   return prisma.transaction.findMany({
-    where: { userId, ...(from || to ? { date } : {}) },
-    include: WITH_CATEGORY,
-    orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
-    ...(limit ? { take: limit } : {}),
+    where: { userId, date: { gte: from, lte: to } },
+    include: RELATIONS,
+    orderBy: NEWEST_FIRST,
   });
 }
 
-async function savingsTotal(userId) {
-  const result = await prisma.transaction.aggregate({
-    where: { userId, type: 'SAVING' },
-    _sum: { amount: true },
-  });
-  return result._sum.amount || 0;
+async function sumByType(where) {
+  const rows = await prisma.transaction.groupBy({ by: ['type'], where, _sum: { amount: true } });
+  return Object.fromEntries(rows.map((r) => [r.type, r._sum.amount || 0]));
 }
 
-function listForAdmin({ from, to, type, categoryId, userId, search, afterId, limit = 500 } = {}) {
+function listForAdmin({ from, to, type, categoryId, userId, search, limit = 500 } = {}) {
   const where = {};
   if (from || to) where.date = { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) };
   if (type) where.type = type;
   if (categoryId) where.categoryId = categoryId;
   if (userId) where.userId = userId;
-  if (afterId) where.id = { gt: afterId };
   if (search) where.note = { contains: search, mode: 'insensitive' };
   return prisma.transaction.findMany({
     where,
-    include: { category: true, user: true },
-    orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+    include: { ...RELATIONS, user: true },
+    orderBy: NEWEST_FIRST,
     take: limit,
   });
 }
@@ -62,14 +47,4 @@ function lastId() {
   return prisma.transaction.findFirst({ orderBy: { id: 'desc' }, select: { id: true } });
 }
 
-module.exports = {
-  create,
-  createMany,
-  findById,
-  update,
-  remove,
-  listByUser,
-  savingsTotal,
-  listForAdmin,
-  lastId,
-};
+module.exports = { create, update, findById, listByUser, sumByType, listForAdmin, lastId };

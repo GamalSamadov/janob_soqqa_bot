@@ -1,48 +1,39 @@
-export const tg = window.Telegram?.WebApp;
+const tg = window.Telegram?.WebApp;
+const BACKGROUND = '#202124';
 
-export const insideTelegram = Boolean(tg?.initData);
+export const initData = tg?.initData || '';
+export const insideTelegram = Boolean(initData);
+// В старых версиях Telegram своей кнопки «Назад» нет, тогда рисуем её сами
+export const hasBackButton = insideTelegram && Boolean(tg.isVersionAtLeast?.('6.1'));
 
 export function initTelegram() {
   if (!tg) return;
   tg.ready();
   tg.expand();
   try {
-    tg.setHeaderColor('#ffffff');
-    tg.setBackgroundColor('#ffffff');
-    tg.setBottomBarColor?.('#ffffff');
+    tg.setHeaderColor(BACKGROUND);
+    tg.setBackgroundColor(BACKGROUND);
+    tg.setBottomBarColor?.(BACKGROUND);
     tg.disableVerticalSwipes?.();
   } catch {
     // старые версии Telegram не поддерживают эти методы
   }
 }
 
-export function haptic(type = 'light') {
-  try {
-    if (type === 'success' || type === 'error' || type === 'warning') tg?.HapticFeedback?.notificationOccurred(type);
-    else if (type === 'select') tg?.HapticFeedback?.selectionChanged();
-    else tg?.HapticFeedback?.impactOccurred(type);
-  } catch {
-    // вибрация недоступна
-  }
-}
-
-export function confirmDialog(message) {
-  return new Promise((resolve) => {
-    if (tg?.showConfirm && tg.isVersionAtLeast?.('6.2')) tg.showConfirm(message, (ok) => resolve(Boolean(ok)));
-    else resolve(window.confirm(message));
-  });
-}
-
-export function closeApp() {
-  if (tg?.close) tg.close();
-}
-
 export function onBackButton(handler) {
-  if (!tg?.BackButton || !tg.isVersionAtLeast?.('6.1')) return () => {};
-  tg.BackButton.show();
+  if (!hasBackButton) return undefined;
   tg.BackButton.onClick(handler);
+  tg.BackButton.show();
   return () => {
     tg.BackButton.offClick(handler);
     tg.BackButton.hide();
   };
+}
+
+export function vibrate(type) {
+  try {
+    tg?.HapticFeedback?.notificationOccurred(type);
+  } catch {
+    // вибрация недоступна
+  }
 }
