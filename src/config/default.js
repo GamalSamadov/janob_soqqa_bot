@@ -6,9 +6,9 @@ const fs = require('fs');
 const tokenFile = '/data/bot-token';
 const botToken = process.env.BOT_TOKEN || (fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, 'utf8').trim() : '');
 // Номер бота, первая часть токена. С ним сервер запускается и без токена: Mini App работает, а бот пока молчит
-const botId = process.env.BOT_ID || '';
+const botId = process.env.BOT_ID || botToken.split(':')[0];
 
-for (const [key, value] of [['DATABASE_URL', process.env.DATABASE_URL], ['BOT_TOKEN', botToken || botId]]) {
+for (const [key, value] of [['DATABASE_URL', process.env.DATABASE_URL], ['BOT_TOKEN', botId]]) {
   if (!value) {
     console.error(`❌ Не указан ${key} — добавь его в .env (на сервере: Dokploy → Environment)`);
     process.exit(1);
@@ -17,9 +17,11 @@ for (const [key, value] of [['DATABASE_URL', process.env.DATABASE_URL], ['BOT_TO
 
 module.exports = {
   port: Number(process.env.PORT) || 4000,
+  // Становится пустым, если Telegram перестал принимать токен (см. core/bot.js)
   botToken,
   botId,
-  tokenFile,
+  // Токен из BOT_TOKEN важнее сохранённого, на странице его не поменять
+  tokenFile: process.env.BOT_TOKEN ? null : tokenFile,
   // Открытый ключ Telegram, один для всех: https://core.telegram.org/bots/webapps#validating-data-for-third-party-use
   telegramKey: crypto.createPublicKey({
     format: 'jwk',

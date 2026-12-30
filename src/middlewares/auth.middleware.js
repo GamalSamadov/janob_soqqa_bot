@@ -10,21 +10,16 @@ function safeEqual(a, b) {
   return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
-// Данные пришли от Telegram и для нашего бота? С токеном сверяем hash, без токена проверяем подпись Telegram
+// Данные пришли от Telegram и для нашего бота? Проверяем подпись самого Telegram, а не hash по токену:
+// вход работает и после смены токена, а с утёкшим токеном за другого не войти
 function isGenuine(params) {
-  const withoutKeys = (...keys) => [...params.entries()]
-    .filter(([key]) => !keys.includes(key))
+  const lines = [...params.entries()]
+    .filter(([key]) => key !== 'hash' && key !== 'signature')
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, value]) => `${key}=${value}`)
     .join('\n');
-
-  if (config.botToken) {
-    const secret = crypto.createHmac('sha256', 'WebAppData').update(config.botToken).digest();
-    const expected = crypto.createHmac('sha256', secret).update(withoutKeys('hash')).digest('hex');
-    return safeEqual(expected, params.get('hash') || '');
-  }
-  const signed = Buffer.from(`${config.botId}:WebAppData\n${withoutKeys('hash', 'signature')}`);
-  return crypto.verify(null, signed, config.telegramKey, Buffer.from(params.get('signature') || '', 'base64url'));
+  const signature = Buffer.from(params.get('signature') || '', 'base64url');
+  return crypto.verify(null, Buffer.from(`${config.botId}:WebAppData\n${lines}`), config.telegramKey, signature);
 }
 
 function verifyInitData(initData) {
@@ -53,7 +48,7 @@ async function telegramAuth(req, res, next) {
 }
 
 function adminToken() {
-  return crypto.createHmac('sha256', config.adminPassword).update(`admin:${config.botToken}`).digest('hex');
+  return crypto.createHmac('sha256', config.adminPassword).update('admin').digest('hex');
 }
 
 function checkAdminPassword(password) {

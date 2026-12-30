@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const path = require('path');
 const compression = require('compression');
 const express = require('express');
-const { webhookCallback } = require('grammy');
+const { webhookCallback, GrammyError, HttpError } = require('grammy');
 const config = require('./config/default');
 const bot = require('./core/bot');
 const { InputError } = require('./core/input');
@@ -34,10 +34,19 @@ app.use(compression());
 app.use(express.json({ limit: '1mb' }));
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
-if (!config.botToken) {
+if (config.serverUrl) {
   app.use('/token', tokenRoutes);
-} else if (config.serverUrl) {
-  app.post(WEBHOOK_PATH, webhookCallback(bot, 'express', { secretToken: webhookSecret, onTimeout: 'return' }));
+}
+if (config.serverUrl && config.botToken) {
+  const receive = webhookCallback(bot, 'express', { secretToken: webhookSecret, onTimeout: 'return' });
+  app.post(WEBHOOK_PATH, (req, res, next) => receive(req, res).catch((error) => {
+    // Не ушёл только ответ, а запись уже в базе. Если сообщить об ошибке, Telegram пришлёт то же сообщение
+    // снова, и деньги запишутся дважды
+    const cause = error.error;
+    if (!(cause instanceof GrammyError || cause instanceof HttpError)) return next(error);
+    console.error('⚠️  Ответ бота не отправлен:', cause.message);
+    res.sendStatus(200);
+  }));
 }
 app.use('/api/client', clientRoutes);
 app.use('/api/admin', adminRoutes);

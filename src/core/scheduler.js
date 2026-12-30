@@ -52,7 +52,7 @@ async function sendOnce(mark, unmark, send) {
   try {
     await send();
   } catch (error) {
-    const refused = error?.error_code >= 400 && error.error_code < 500 && error.error_code !== 429;
+    const refused = error?.error_code >= 400 && error.error_code < 500 && ![401, 429].includes(error.error_code);
     if (!refused) await unmark();
     throw error;
   }
@@ -87,7 +87,7 @@ async function processUser(user) {
 }
 
 async function tick() {
-  if (running) return;
+  if (running || !config.botToken) return;
   running = true;
   try {
     if (Date.now() - usersLoadedAt > USERS_REFRESH_MS) {

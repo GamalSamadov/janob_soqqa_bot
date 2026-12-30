@@ -4,7 +4,6 @@ require('./env');
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const path = require('node:path');
 const { execSync } = require('node:child_process');
 
@@ -13,6 +12,7 @@ if (!process.env.TEST_DATABASE_URL) {
   return;
 }
 
+const { initData } = require('./telegram');
 const { prisma } = require('../src/database/connection');
 const { app, WEBHOOK_PATH, webhookSecret } = require('../src/app');
 const bot = require('../src/core/bot');
@@ -30,14 +30,6 @@ let sent = [];
 let failWith = null;
 
 // ── Помощники ──
-function initData(id, token = process.env.BOT_TOKEN) {
-  const params = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id, first_name: 'Тест' }) });
-  const check = [...params].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('\n');
-  const secret = crypto.createHmac('sha256', 'WebAppData').update(token).digest();
-  params.set('hash', crypto.createHmac('sha256', secret).update(check).digest('hex'));
-  return params.toString();
-}
-
 function person() {
   nextId += 1;
   const id = nextId;
@@ -108,7 +100,7 @@ test.after(async () => {
 test('без подписи Telegram данные не отдаём', async () => {
   const me = person();
   assert.equal((await me.get('/state', { Authorization: '' })).status, 401);
-  assert.equal((await me.get('/state', { Authorization: `tma ${initData(me.id, '1:чужой')}` })).status, 401);
+  assert.equal((await me.get('/state', { Authorization: `tma ${initData(me.id, { botId: '1' })}` })).status, 401);
   assert.equal((await me.get('/state', { Authorization: `tma ${initData(me.id).replace('auth_date=1', 'auth_date=2')}` })).status, 401);
 });
 
@@ -332,6 +324,20 @@ test('бот: сообщения принимаются только от Telegr
   });
   assert.equal((await send('wrong')).status, 401);
   assert.equal((await send(webhookSecret)).status, 200);
+});
+
+test('бот: ответ не ушёл, а запись одна: Telegram не должен присылать сообщение снова', async () => {
+  const me = person();
+  const deliver = () => fetch(`${base}${WEBHOOK_PATH}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': webhookSecret },
+    body: JSON.stringify({ update_id: updateId++, message: { message_id: 1, date: 1, from: from(me.id), chat: chat(me.id), text: 'бензин 120к' } }),
+  });
+  failWith = { error_code: 500, description: 'Internal Server Error' };
+  const { status } = await deliver();
+  failWith = null;
+  assert.equal(status, 200);
+  assert.equal((await me.state()).month.sums.vital, 120000);
 });
 
 test('бот: приветствие убирает старые кнопки', async () => {

@@ -8,6 +8,7 @@ const { startWebAppWatcher } = require('./core/webapp');
 
 // На сервере Telegram сам присылает сообщения (webhook), на компьютере бот забирает их сам (polling)
 async function launchBot() {
+  await bot.api.setMyCommands(COMMANDS);
   if (config.serverUrl) {
     await bot.api.setWebhook(`${config.serverUrl}${WEBHOOK_PATH}`, { secret_token: webhookSecret });
     await bot.init();
@@ -27,20 +28,21 @@ async function launchBot() {
 
 async function main() {
   await connectDatabase();
-
-  if (config.botToken) {
-    registerBotRoutes();
-    await bot.api.setMyCommands(COMMANDS);
-  }
-
+  registerBotRoutes();
   app.listen(config.port, () => console.log(`🚀 API запущен: ${config.serverUrl || `http://localhost:${config.port}`}`));
   if (!config.adminPassword) console.log('🔒 Админка закрыта: не указан ADMIN_PASSWORD');
 
+  try {
+    if (config.botToken && (await launchBot())) {
+      startWebAppWatcher();
+      startScheduler();
+    }
+  } catch (error) {
+    // Токен не подошёл: это не повод останавливать приложение
+    if (config.botToken) throw error;
+  }
   if (!config.botToken) {
-    console.log(`🔑 Бот пока молчит: вставь его токен на странице ${config.serverUrl}/token`);
-  } else if (await launchBot()) {
-    startWebAppWatcher();
-    startScheduler();
+    console.log(`🔑 Бот пока молчит: ${config.tokenFile ? `вставь его токен на странице ${config.serverUrl}/token` : 'проверь BOT_TOKEN'}`);
   }
 }
 

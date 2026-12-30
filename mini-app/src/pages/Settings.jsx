@@ -27,7 +27,7 @@ export default function Settings() {
     <>
       <Header title="Настройки" />
       <form className="stack" onSubmit={submit}>
-        {state.botOff && <p className="hint">Бот ещё не подключён: вопросы и напоминания не придут. <a href="/token">Подключить</a></p>}
+        {state.botOff && <p className="hint">Бот не подключён: вопросы и напоминания не придут. <a href="/token">Подключить</a></p>}
         <Toggle label="Вечерний вопрос" hint="Бот спросит, сколько заработано и потрачено" value={remindersOn} onChange={setRemindersOn} />
         {remindersOn && (
           <Field label="Во сколько">

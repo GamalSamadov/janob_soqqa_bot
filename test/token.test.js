@@ -1,4 +1,4 @@
-// Сервер без токена: Mini App узнаёт людей по подписи Telegram, а токен можно вставить на странице /token
+// Токен бота: вход в Mini App от него не зависит, а вставить или поменять его можно на странице /token
 require('./env');
 
 const test = require('node:test');
@@ -8,67 +8,79 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const express = require('express');
+const { initData } = require('./telegram');
 const config = require('../src/config/default');
+const bot = require('../src/core/bot');
 const tokenRoutes = require('../src/routes/token.routes');
 const { adminAuth, checkAdminPassword, verifyInitData } = require('../src/middlewares/auth.middleware');
 
-const OWN = `111111:${'a'.repeat(35)}`;
-const REVOKED = `111111:${'b'.repeat(35)}`;
+const OWN = `123456:${'a'.repeat(35)}`;
+const REVOKED = `123456:${'b'.repeat(35)}`;
 const OTHER = `222222:${'c'.repeat(35)}`;
 const HTTPS = { 'X-Forwarded-Proto': 'https' };
 
-const telegram = crypto.generateKeyPairSync('ed25519');
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'soqqa-token-'));
-const before = { ...config };
+const tokenFile = path.join(folder, 'bot-token');
 const realFetch = global.fetch;
 let asked = [];
 let offline = false;
 let server;
 let base;
 
-const open = (headers = HTTPS) => fetch(`${base}/token`, { headers, redirect: 'manual' });
+const open = async (headers = HTTPS) => {
+  const res = await fetch(`${base}/token`, { headers, redirect: 'manual' });
+  return { status: res.status, headers: res.headers, text: await res.text() };
+};
 const send = async (token, headers = HTTPS) => {
   const res = await fetch(`${base}/token`, { method: 'POST', headers, body: new URLSearchParams({ token }), redirect: 'manual' });
   return { status: res.status, text: await res.text() };
 };
-
-// Данные, которые Mini App получает от Telegram: подпись зависит от номера бота
-function signed(botId, authDate = Math.floor(Date.now() / 1000)) {
-  const params = new URLSearchParams({ auth_date: String(authDate), chat_type: 'private', user: JSON.stringify({ id: 5, first_name: 'Тест' }) });
-  const lines = [...params].map(([k, v]) => `${k}=${v}`).join('\n');
-  params.set('signature', crypto.sign(null, Buffer.from(`${botId}:WebAppData\n${lines}`), telegram.privateKey).toString('base64url'));
-  params.set('hash', 'не проверяем без токена');
-  return params.toString();
-}
+const accepts = (token) => (token === OWN ? { ok: true, result: { id: 123456 } } : { ok: false, error_code: 401, description: 'Unauthorized' });
 
 test.before(async () => {
-  Object.assign(config, { botToken: '', botId: '111111', telegramKey: telegram.publicKey, tokenFile: path.join(folder, 'bot-token') });
   global.fetch = async (url, options) => {
     if (!String(url).startsWith('https://api.telegram.org/')) return realFetch(url, options);
     asked.push(String(url).match(/\/bot(.+)\/getMe$/)[1]);
     if (offline) throw new Error('fetch failed');
-    return asked.at(-1) === OWN ? Response.json({ ok: true }) : Response.json({ ok: false }, { status: 401 });
+    const reply = accepts(asked.at(-1));
+    return Response.json(reply, { status: reply.error_code || 200 });
   };
+  // Вместо сети — ответ Telegram на токен, с которым сервер работает сейчас. Дальше его разбирает core/bot.js
+  const [watch] = bot.api.config.installedTransformers();
+  bot.api.config.use((call, ...request) => watch(async () => accepts(config.botToken), ...request));
   server = express().use('/token', tokenRoutes).listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   base = `http://127.0.0.1:${server.address().port}`;
 });
 
+test.beforeEach(() => {
+  asked = [];
+  Object.assign(config, { botToken: '', tokenFile });
+});
+
 test.after(() => {
-  Object.assign(config, before);
   global.fetch = realFetch;
   server.close();
   fs.rmSync(folder, { recursive: true });
 });
 
-test('без токена: верим только подписи Telegram для нашего бота', () => {
-  assert.equal(verifyInitData(signed('111111')).id, 5);
-  assert.equal(verifyInitData(signed('222222')), null);
-  assert.equal(verifyInitData(signed('111111').replace('%3A5%2C', '%3A6%2C')), null);
-  assert.equal(verifyInitData(signed('111111', 1)), null);
-  assert.equal(verifyInitData('user=%7B%22id%22%3A5%7D&auth_date=1&hash=x'), null);
-  assert.equal(verifyInitData('user=%7B%22id%22%3A5%7D&auth_date=1&signature='), null);
+test('вход: верим только подписи Telegram для нашего бота, токен не важен', () => {
+  for (const token of ['', OWN, REVOKED]) {
+    config.botToken = token;
+    assert.equal(verifyInitData(initData(5)).id, 5);
+  }
+  assert.equal(verifyInitData(initData(5, { botId: '222222' })), null);
+  assert.equal(verifyInitData(initData(5, { authDate: 1 })), null);
+  assert.equal(verifyInitData(initData(5).replace('%3A5%2C', '%3A6%2C')), null);
   assert.equal(verifyInitData(''), null);
+});
+
+test('вход: с утёкшим токеном за другого не войти', () => {
+  config.botToken = OWN;
+  const params = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: '{"id":5}' });
+  const secret = crypto.createHmac('sha256', 'WebAppData').update(OWN).digest();
+  params.set('hash', crypto.createHmac('sha256', secret).update([...params].map(([k, v]) => `${k}=${v}`).join('\n')).digest('hex'));
+  assert.equal(verifyInitData(params.toString()), null);
 });
 
 test('без пароля админка закрыта', () => {
@@ -81,8 +93,8 @@ test('без пароля админка закрыта', () => {
   config.adminPassword = '';
   assert.equal(checkAdminPassword(''), null);
   assert.equal(checkAdminPassword(undefined), null);
-  assert.equal(enter(crypto.createHmac('sha256', '').update('admin:').digest('hex')), 401);
-  config.adminPassword = before.adminPassword;
+  assert.equal(enter(crypto.createHmac('sha256', '').update('admin').digest('hex')), 401);
+  config.adminPassword = 'test';
 });
 
 test('страница токена: только по HTTPS', async () => {
@@ -92,7 +104,7 @@ test('страница токена: только по HTTPS', async () => {
   assert.equal((await send(OWN, {})).status, 302);
   assert.deepEqual(asked, []);
   const page = await open();
-  assert.equal(page.status, 200);
+  assert.match(page.text, /<form/);
   assert.equal(page.headers.get('cache-control'), 'no-store');
 });
 
@@ -105,7 +117,7 @@ test('страница токена: чужой, отозванный и мус�
   offline = true;
   assert.equal((await send(OWN)).status, 502);
   offline = false;
-  assert.equal(fs.existsSync(config.tokenFile), false);
+  assert.equal(fs.existsSync(tokenFile), false);
   assert.equal(exit.mock.callCount(), 0);
 });
 
@@ -114,7 +126,33 @@ test('страница токена: свой токен сохраняем в �
   const { status, text } = await send(` ${OWN}\n`);
   assert.equal(status, 200);
   assert.equal(text.includes(OWN), false);
-  assert.equal(fs.readFileSync(config.tokenFile, 'utf8'), OWN);
-  assert.equal(fs.statSync(config.tokenFile).mode & 0o777, 0o600);
+  assert.equal(fs.readFileSync(tokenFile, 'utf8'), OWN);
+  assert.equal(fs.statSync(tokenFile).mode & 0o777, 0o600);
   assert.equal(exit.mock.callCount(), 1);
+  fs.rmSync(tokenFile);
+});
+
+test('страница токена: пока токен работает, поле закрыто, а после отзыва в @BotFather открывается', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 60_000 });
+  t.mock.method(process, 'exit', () => {});
+  t.mock.method(console, 'error', () => {});
+  config.botToken = OWN;
+  assert.match((await open()).text, /Бот подключён/);
+  await send(OWN);
+  assert.equal(fs.existsSync(tokenFile), false);
+  assert.deepEqual(asked, []);
+
+  config.botToken = REVOKED;
+  t.mock.timers.tick(6000);
+  assert.match((await open()).text, /<form/);
+  assert.equal(config.botToken, '');
+  await send(OWN);
+  assert.equal(fs.readFileSync(tokenFile, 'utf8'), OWN);
+});
+
+test('страница токена: токен из BOT_TOKEN меняют там же, где он задан', async () => {
+  config.tokenFile = null;
+  assert.match((await open()).text, /Поменяй BOT_TOKEN/);
+  assert.match((await send(OWN)).text, /Поменяй BOT_TOKEN/);
+  assert.deepEqual(asked, []);
 });

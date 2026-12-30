@@ -1,8 +1,9 @@
-// Страница /token: владелец один раз вставляет токен бота с телефона, доступ к серверу не нужен.
-// Открыта, только пока токена нет. Подходит лишь токен бота BOT_ID, у посторонних его нет
+// Страница /token: владелец вставляет токен бота с телефона, доступ к серверу не нужен.
+// Поле открыто, только пока рабочего токена нет. Подходит лишь токен бота BOT_ID, у посторонних его нет
 const fs = require('fs');
 const express = require('express');
 const config = require('../config/default');
+const bot = require('../core/bot');
 
 const STYLE = `
   :root { color-scheme: dark; font: 500 16px/1.45 system-ui, sans-serif; color: #f4f4f1; background: #202124; -webkit-text-size-adjust: 100% }
@@ -38,11 +39,19 @@ const form = (error) => page(`
 ${error ? `<p class="error" role="alert">${error}</p>` : ''}
 <button>Подключить</button>
 </form>
-<p>Другой бот не подойдёт. После подключения эта страница закроется.</p>`);
+<p>Другой бот не подойдёт. После подключения поле закроется.</p>`);
 
 const done = page(`
 <h1>Готово</h1>
 <p>Бот включится в течение минуты: начнёт отвечать, задавать вечерний вопрос и напоминать о платежах. Эту страницу можно закрыть.</p>`);
+
+const connected = page(`
+<h1>Бот подключён</h1>
+<p>Чтобы поменять токен, выпусти новый в @BotFather и снова открой эту страницу.</p>`);
+
+const fixed = page(`
+<h1>Telegram не принимает токен</h1>
+<p>Он задан в настройках сервера. Поменяй BOT_TOKEN в Dokploy, вкладка Environment, и нажми Deploy.</p>`);
 
 // Принимает ли Telegram этот токен
 async function isAccepted(token) {
@@ -52,9 +61,19 @@ async function isAccepted(token) {
   return true;
 }
 
+// Токен могли отозвать в @BotFather только что. Спрашиваем Telegram не чаще раза в 5 секунд, ответ учтёт core/bot.js
+let checkedAt = 0;
+async function isConnected() {
+  if (config.botToken && Date.now() - checkedAt > 5000) {
+    checkedAt = Date.now();
+    await bot.api.getMe().catch(() => {});
+  }
+  return Boolean(config.botToken);
+}
+
 const router = express.Router();
 
-router.use((req, res, next) => {
+router.use(async (req, res, next) => {
   // Traefik перед контейнером сообщает, как открыли страницу: токен принимаем только по HTTPS
   if (req.get('x-forwarded-proto') !== 'https') return res.redirect(`${config.serverUrl}/token`);
   res.set({
@@ -62,6 +81,8 @@ router.use((req, res, next) => {
     'Referrer-Policy': 'no-referrer',
     'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors https://web.telegram.org",
   });
+  if (await isConnected()) return res.send(connected);
+  if (!config.tokenFile) return res.send(fixed);
   next();
 });
 
