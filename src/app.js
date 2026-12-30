@@ -1,5 +1,7 @@
 // Express-приложение без запуска: его используют и сервер, и тесты
 const crypto = require('crypto');
+const path = require('path');
+const compression = require('compression');
 const express = require('express');
 const { webhookCallback } = require('grammy');
 const config = require('./config/default');
@@ -15,7 +17,19 @@ BigInt.prototype.toJSON = function toJSON() {
 const WEBHOOK_PATH = '/api/bot/webhook';
 const webhookSecret = crypto.createHash('sha256').update(`webhook:${config.botToken}`).digest('hex');
 
+// Собранные Mini App и админка. При разработке их показывает vite, и этих папок может не быть
+function website(folder) {
+  return express.static(path.join(__dirname, '..', folder, 'dist'), {
+    // Имена файлов в assets меняются с каждой сборкой, их можно хранить долго, а страницу всегда сверяем с сервером
+    setHeaders: (res, file) => {
+      const hashed = path.basename(path.dirname(file)) === 'assets';
+      res.set('Cache-Control', hashed ? 'public, max-age=31536000, immutable' : 'no-cache');
+    },
+  });
+}
+
 const app = express();
+app.use(compression());
 app.use(express.json({ limit: '1mb' }));
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
@@ -24,6 +38,8 @@ if (config.serverUrl) {
 }
 app.use('/api/client', clientRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/admin', website('admin-panel'));
+app.use(website('mini-app'));
 
 app.use((req, res) => res.status(404).json({ error: 'Не найдено' }));
 app.use((error, req, res, next) => {

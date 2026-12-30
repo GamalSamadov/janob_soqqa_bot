@@ -111,14 +111,11 @@ const categories = [
   },
 ];
 
+// Заполняем только пустую базу: иначе вернулись бы категории, которые удалили или переименовали в админке
 async function main() {
-  for (const [index, data] of categories.entries()) {
-    const existing = await prisma.category.findFirst({ where: { name: data.name, userId: null } });
-    if (existing) continue;
-    await prisma.category.create({ data: { ...data, sortOrder: index + 1 } });
-  }
-  const total = await prisma.category.count({ where: { userId: null } });
-  console.log(`✅ Seed готов: в базе ${total} категорий`);
+  if (await prisma.category.count()) return;
+  await prisma.category.createMany({ data: categories.map((data, index) => ({ ...data, sortOrder: index + 1 })) });
+  console.log(`✅ Категории добавлены: ${categories.length}`);
 }
 
 main()

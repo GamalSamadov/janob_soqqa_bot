@@ -36,6 +36,7 @@ janobSoqqa/
 ├── mini-app/            ← React Mini App (для тебя в Telegram)
 ├── admin-panel/         ← React админ-панель (в браузере)
 ├── test/                ← тесты
+├── Dockerfile, start.sh ← сборка и запуск на сервере
 └── .env                 ← токены и пароли (никому не показывай)
 ```
 
@@ -70,9 +71,25 @@ npm run tunnel
 
 ## Сервер в интернете
 
-API и бот работают на Render, Mini App и админка — на Vercel (папки `mini-app` и `admin-panel`). Изменения в API и Mini App выкладывай вместе: они рассчитаны друг на друга.
+Бот, API, Mini App и админка работают в одном контейнере (`Dockerfile`) на своём сервере с [Dokploy](https://docs.dokploy.com/docs/core/applications). Mini App открывается по адресу `https://soqqa.janob.io`, админка по адресу `https://soqqa.janob.io/admin/`.
 
-Бот пишет первым, только пока сервер запущен, а на бесплатном тарифе Render он [засыпает через 15 минут без запросов](https://render.com/docs/free). Поэтому сервер сам открывает свой `/api/health` каждые 10 минут. Render даёт 750 бесплатных часов в месяц на все сервисы вместе: этого хватает на один круглосуточный, а второй такой же остановит оба до конца месяца.
+Настройки приложения в Dokploy:
+
+- **General**: провайдер GitHub, репозиторий `janob_soqqa_bot`, Build Type: Dockerfile. С включённым Autodeploy новая версия выкладывается после каждого push.
+- **Domains**: `soqqa.janob.io`, Container Port 4000, HTTPS с сертификатом Let's Encrypt.
+- **Environment**:
+
+| Переменная | Что это |
+|---|---|
+| `BOT_TOKEN` | токен бота из @BotFather |
+| `ADMIN_PASSWORD` | пароль админки |
+| `DATABASE_URL` | адрес базы PostgreSQL |
+| `DIRECT_URL` | прямой адрес базы, нужен только для Neon |
+| `SERVER_URL` | `https://soqqa.janob.io` |
+
+При каждом запуске контейнер сам обновляет таблицы, пустую базу заполняет категориями и подключает бота и кнопку «Открыть» к `SERVER_URL`.
+
+Пока бот работает на сервере, `npm run dev` на компьютере запускает только API, Mini App и админку: сообщения из Telegram приходят на сервер.
 
 ## ngrok (один раз)
 

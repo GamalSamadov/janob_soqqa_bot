@@ -1,7 +1,7 @@
 const config = require('../config/default');
 const bot = require('./bot');
 
-let currentUrl = config.webAppUrl || '';
+let currentUrl = config.serverUrl;
 let lastAppliedUrl = null;
 
 function getWebAppUrl() {
@@ -9,7 +9,7 @@ function getWebAppUrl() {
 }
 
 async function applyMenuButton(url) {
-  if (!url || url === lastAppliedUrl) return;
+  if (url === lastAppliedUrl) return;
   try {
     await bot.api.setChatMenuButton({
       menu_button: { type: 'web_app', text: 'Открыть', web_app: { url } },
@@ -34,22 +34,15 @@ async function detectNgrokUrl() {
   }
 }
 
+// Адрес Mini App на сервере известен заранее, при разработке его выдаёт ngrok
 function startWebAppWatcher() {
-  if (config.webAppUrl) {
-    applyMenuButton(config.webAppUrl);
-    return;
-  }
-  if (config.serverUrl) {
-    console.log('⚠️  Не указан WEBAPP_URL — кнопка Mini App не подключена к боту');
-    return;
-  }
   let warned = false;
   const check = async () => {
-    const url = await detectNgrokUrl();
-    if (url && url !== currentUrl) {
+    const url = config.serverUrl || (await detectNgrokUrl());
+    if (url) {
       currentUrl = url;
       await applyMenuButton(url);
-    } else if (!url && !currentUrl && !warned) {
+    } else if (!currentUrl && !warned) {
       warned = true;
       console.log('⏳ Жду ngrok… Запусти в отдельном окне терминала: npm run tunnel');
     }

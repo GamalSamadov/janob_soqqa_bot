@@ -128,7 +128,7 @@ export default function App() {
       </Message>
     );
   }
-  if (!state) return <Loading />;
+  if (!state) return <div className="message"><p>Загружаю</p></div>;
 
   // На iPhone клавиатура сама не закрывается, если нажать мимо поля
   const closeKeyboard = ({ target }) => {
@@ -173,14 +173,4 @@ function Message({ title, text, children }) {
       {children}
     </div>
   );
-}
-
-// Бесплатный сервер засыпает без запросов, и первый ответ идёт долго: объясняем, чего ждём
-function Loading() {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setSlow(true), 4000);
-    return () => clearTimeout(timer);
-  }, []);
-  return <div className="message"><p>{slow ? 'Сервер просыпается, это займёт до минуты' : 'Загружаю'}</p></div>;
 }

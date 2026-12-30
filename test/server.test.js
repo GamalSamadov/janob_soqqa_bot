@@ -14,7 +14,7 @@ if (!process.env.TEST_DATABASE_URL) {
 }
 
 const { prisma } = require('../src/database/connection');
-const { app } = require('../src/app');
+const { app, WEBHOOK_PATH, webhookSecret } = require('../src/app');
 const bot = require('../src/core/bot');
 const { registerBotRoutes } = require('../src/routes/bot.routes');
 const { tick, refreshSchedule } = require('../src/core/scheduler');
@@ -324,6 +324,16 @@ test('чужое не видно и не меняется', async () => {
 });
 
 // ── Бот ──
+test('бот: сообщения принимаются только от Telegram', async () => {
+  const send = (secret) => fetch(`${base}${WEBHOOK_PATH}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': secret },
+    body: JSON.stringify({ update_id: updateId++ }),
+  });
+  assert.equal((await send('wrong')).status, 401);
+  assert.equal((await send(webhookSecret)).status, 200);
+});
+
 test('бот: приветствие убирает старые кнопки', async () => {
   const me = person();
   const [hello, open] = await say(me.id, '/start');

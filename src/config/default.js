@@ -2,7 +2,7 @@ require('dotenv').config({ quiet: true });
 
 for (const key of ['DATABASE_URL', 'BOT_TOKEN', 'ADMIN_PASSWORD']) {
   if (!process.env[key]) {
-    console.error(`❌ Не указан ${key} — добавь его в .env (на Render — в Environment)`);
+    console.error(`❌ Не указан ${key} — добавь его в .env (на сервере: Dokploy → Environment)`);
     process.exit(1);
   }
 }
@@ -10,9 +10,9 @@ for (const key of ['DATABASE_URL', 'BOT_TOKEN', 'ADMIN_PASSWORD']) {
 module.exports = {
   port: Number(process.env.PORT) || 4000,
   botToken: process.env.BOT_TOKEN,
-  webAppUrl: (process.env.WEBAPP_URL || '').trim().replace(/\/+$/, ''),
-  // Адрес сервера в интернете: Render подставляет его сам, и тогда бот работает через webhook
-  serverUrl: (process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, ''),
+  // Адрес в интернете, например https://soqqa.janob.io. Задан только на сервере: по нему открывается
+  // Mini App, и на него Telegram присылает сообщения (webhook)
+  serverUrl: (process.env.SERVER_URL || '').trim().replace(/\/+$/, ''),
   adminPassword: process.env.ADMIN_PASSWORD,
   timezone: process.env.TIMEZONE || 'Asia/Tashkent',
   currency: process.env.CURRENCY || 'сум',
