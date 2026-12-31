@@ -4,7 +4,6 @@ const ledger = require('../core/ledger');
 const openai = require('../core/openai');
 const plans = require('../core/plans');
 const { saveSettings } = require('../core/settings');
-const { InputError } = require('../core/input');
 const { refreshSchedule } = require('../core/scheduler');
 const { stateOf } = require('../core/overview');
 const config = require('../config/default');
@@ -16,13 +15,13 @@ function reply(change = async () => {}) {
     req.body ||= {};
     const extra = await change(req);
     await ledger.settleAuto(req.user);
-    res.json({ ...(await stateOf(req.user, req.query.month)), botOff: !config.botToken, ...voiceOf(req.user), ...extra });
+    res.json({ ...(await stateOf(req.user, req.query.month)), botOff: !config.botToken, voice: voiceOf(), ...extra });
   };
 }
 
-// Подключить голосовые может только владелец, остальным о них не говорим. fixed — ключ задан на сервере
-function voiceOf({ isOwner }) {
-  return isOwner ? { voice: { on: Boolean(config.openaiKey), fixed: !config.openaiKeyFile } } : {};
+// fixed — ключ задан на сервере, в приложении его не поменять
+function voiceOf() {
+  return { on: Boolean(config.openaiKey), fixed: !config.openaiKeyFile };
 }
 
 // ── Записи ─────────────────────────────────────────────────────
@@ -145,13 +144,11 @@ async function updateSettings(req) {
 }
 
 // ── Голосовые ──────────────────────────────────────────────────
-async function connectVoice({ user, body }) {
-  if (!user.isOwner) throw new InputError('owner', 403);
+async function connectVoice({ body }) {
   await openai.connect(String(body.key || '').trim());
 }
 
-async function disconnectVoice({ user }) {
-  if (!user.isOwner) throw new InputError('owner', 403);
+async function disconnectVoice() {
   openai.disconnect();
 }
 

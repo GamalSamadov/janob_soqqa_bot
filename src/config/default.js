@@ -32,6 +32,9 @@ module.exports = {
   // Адрес в интернете, например https://soqqa.janob.io. Задан только на сервере: по нему открывается
   // Mini App, и на него Telegram присылает сообщения (webhook)
   serverUrl: (process.env.SERVER_URL || '').trim().replace(/\/+$/, ''),
+  // Бот личный: он открыт только этим ID в Telegram, их перечисляют через запятую.
+  // Пока список пуст, пускаем владельца из базы (User.isOwner)
+  allowedIds: (process.env.ALLOWED_TELEGRAM_IDS || '').match(/\d+/g) || [],
   // Без пароля админка закрыта
   adminPassword: process.env.ADMIN_PASSWORD || '',
   // Пока ключа нет, голосовые не разбираем, а сообщения понимаем по простым правилам

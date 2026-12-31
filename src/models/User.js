@@ -9,9 +9,19 @@ function serialize(user) {
   return { ...rest, telegramId: telegramId.toString() };
 }
 
+// Кому открыт бот, см. allowedIds в config/default.js
+const allowed = () => (config.allowedIds.length ? { telegramId: { in: config.allowedIds.map(BigInt) } } : { isOwner: true });
+
+async function isAllowed(telegramId) {
+  if (config.allowedIds.length) return config.allowedIds.includes(String(telegramId));
+  return (await prisma.user.count({ where: { telegramId, ...allowed() } })) > 0;
+}
+
+// Вернёт null, если человеку сюда нельзя: чужих в базе не заводим.
 // timezone присылает приложение: «сегодня» и время напоминаний считаем по часам телефона
-async function findOrCreate(tgUser, timezone) {
+async function signIn(tgUser, timezone) {
   const telegramId = BigInt(tgUser.id);
+  if (!(await isAllowed(telegramId))) return null;
   const profile = {
     firstName: tgUser.first_name || null,
     lastName: tgUser.last_name || null,
@@ -51,7 +61,7 @@ const WITH_DUES = { payments: { where: { isActive: true } }, debts: { where: OPE
 // Все, кому бот может написать сам: вечерний вопрос, отчёты, платежи или долги
 function listForScheduler() {
   return prisma.user.findMany({
-    where: { OR: [{ remindersOn: true }, { payments: { some: { isActive: true } } }, { debts: { some: OPEN_DEBTS } }] },
+    where: { ...allowed(), OR: [{ remindersOn: true }, { payments: { some: { isActive: true } } }, { debts: { some: OPEN_DEBTS } }] },
     include: WITH_DUES,
   });
 }
@@ -69,7 +79,7 @@ function listAll() {
 
 module.exports = {
   serialize,
-  findOrCreate,
+  signIn,
   findById,
   update,
   addCheckin,

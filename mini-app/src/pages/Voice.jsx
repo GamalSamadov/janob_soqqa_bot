@@ -16,7 +16,7 @@ export default function Voice() {
   return (
     <>
       <Header title={t.voice} />
-      {state.voice?.on ? <Connected fixed={state.voice.fixed} /> : <Connect />}
+      {state.voice.on ? <Connected fixed={state.voice.fixed} /> : <Connect />}
     </>
   );
 }

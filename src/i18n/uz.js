@@ -94,6 +94,7 @@ module.exports = {
   },
 
   // ── Знакомство ──
+  closed: (id) => `Bu shaxsiy bot, undan boshqalar foydalana olmaydi. Shu akkauntning ID raqami: ${id}`,
   hello: (name) => (name ? `Assalomu alaykum, ${name}.` : 'Assalomu alaykum.'),
   everyEvening: (time) => `Har kuni soat ${time} da qancha topganingiz va sarflaganingizni so‘rayman.`,
   eveningOff: 'Kechki savol hozir o‘chirilgan, uni ilova sozlamalarida yoqish mumkin.',
@@ -120,7 +121,6 @@ module.exports = {
     notDone: 'Bo‘lmadi:',
     simple: 'Oddiy qoidalar bo‘yicha yozyapman, natijani tekshiring.',
     again: 'Hech narsa yozilmadi. Ovozli xabarni keyinroq yana yuboring yoki yozib yuboring.',
-    ownerOnly: 'Ovozli xabarlarni faqat bot egasidan qabul qilaman. Yozib yuboring, kiritib qo‘yaman.',
     noKey: 'Ovozli xabarlarni tushunishim uchun sun’iy intellekt kerak. U ilovada bir marta ulanadi.',
     tooLong: 'Yozuv juda uzun. 10 daqiqagacha bo‘lgan ovozli xabar yuboring.',
     notHeard: 'So‘zlar eshitilmadi. Yana bir marta ayting yoki yozing.',
@@ -205,7 +205,6 @@ module.exports = {
     goal: 'Maqsad topilmadi',
     goalTitle: 'Nimaga yig‘ayotganingizni yozing',
     time: 'Vaqtni SS:DD shaklida yozing',
-    owner: 'Buni faqat bot egasi qila oladi',
     keyFormat: 'Bu OpenAI kalitiga o‘xshamaydi, u sk- bilan boshlanadi',
     aiKey: 'OpenAI kalitni qabul qilmayapti: uni to‘liq nusxalang yoki yangisini yarating',
     aiMoney: 'OpenAI hisobida pul yo‘q',

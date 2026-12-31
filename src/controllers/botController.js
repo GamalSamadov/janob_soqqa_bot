@@ -24,7 +24,7 @@ const {
 const { saveSettings } = require('../core/settings');
 const { applyLanguage } = require('../core/webapp');
 const assistant = require('./assistantController');
-const { LANGUAGES, textsFor } = require('../i18n');
+const { LANGUAGES, textsFor, languageOf } = require('../i18n');
 const h = require('../core/helpers');
 
 const SKIP_WORDS = ['0', 'нет', 'ноль', 'ничего', 'не было', 'пропустить', "yo'q", 'yoq', 'nol', 'hech narsa', "bo'lmadi"];
@@ -42,8 +42,8 @@ function languageButtons() {
 }
 
 // Как рассказывать боту: с ИИ — любыми словами, без него — короткими сообщениями
-function howTo(user, t) {
-  return assistant.canTalk(user) ? [t.ai.help] : [t.writeHere, examples(t)];
+function howTo(t) {
+  return assistant.canTalk() ? [t.ai.help] : [t.writeHere, examples(t)];
 }
 
 async function start(ctx) {
@@ -55,7 +55,7 @@ async function start(ctx) {
     '',
     `${user.remindersOn ? t.everyEvening(user.reminderTime) : t.eveningOff} ${t.aboutPayments}`,
     '',
-    ...howTo(user, t),
+    ...howTo(t),
   ].join('\n');
   await ctx.reply(text, { ...HTML, ...NO_KEYBOARD });
   await ctx.reply(t.inApp, keyboard(appButton(t.buttons.open), languageButtons()));
@@ -69,14 +69,14 @@ async function setLanguage(ctx, language) {
   if (!Object.hasOwn(LANGUAGES, language)) return;
   const t = textsFor(language);
   await saveSettings(ctx.user, { language });
-  await ctx.reply([t.languageSet, '', ...howTo(ctx.user, t)].join('\n'), { ...HTML, ...keyboard(appButton(t.buttons.open)) });
+  await ctx.reply([t.languageSet, '', ...howTo(t)].join('\n'), { ...HTML, ...keyboard(appButton(t.buttons.open)) });
 }
 
 async function help(ctx) {
   const { t } = ctx;
   await clearState(ctx);
   const text = [
-    ...(assistant.canTalk(ctx.user) ? [t.ai.help, ''] : []),
+    ...(assistant.canTalk() ? [t.ai.help, ''] : []),
     t.help.write,
     examples(t),
     '',
@@ -149,7 +149,7 @@ function stepOf(user) {
 async function ask(ctx, step, day) {
   const { user, t } = ctx;
   // с ИИ хватает одного вопроса: доходы и расходы он разберёт сам
-  if (assistant.canTalk(user)) return sendDailyQuestion(user);
+  if (assistant.canTalk()) return sendDailyQuestion(user);
   const { sums } = await periodOf(user, day, day);
   await User.update(user.id, { botState: `${step}:${day}:${Date.now()}` });
 
@@ -360,7 +360,7 @@ async function onText(ctx) {
   const text = ctx.message.text.trim();
   if (Object.hasOwn(OLD_MENU, text)) return onOldMenu(ctx, OLD_MENU[text]);
   if (text.startsWith('/')) return help(ctx);
-  return assistant.canTalk(ctx.user) ? assistant.onText(ctx, text, onWords) : onWords(ctx, text);
+  return assistant.canTalk() ? assistant.onText(ctx, text, onWords) : onWords(ctx, text);
 }
 
 // Без ИИ понимаем сообщение по словам и суммам
@@ -372,7 +372,11 @@ function onWords(ctx, text) {
 
 async function loadUser(ctx, next) {
   if (ctx.chat?.type !== 'private' || !ctx.from || ctx.from.is_bot) return;
-  ctx.user = await User.findOrCreate(ctx.from);
+  ctx.user = await User.signIn(ctx.from);
+  if (!ctx.user) {
+    if (ctx.msg) await ctx.reply(textsFor(languageOf(ctx.from.language_code)).closed(ctx.from.id));
+    return;
+  }
   ctx.t = textsFor(ctx.user.language);
   // всё, что записано из этого сообщения, можно отменить вместе
   ctx.batch = ctx.update.update_id;
@@ -429,7 +433,7 @@ async function sendDailyQuestion(user) {
   const t = textsFor(user.language);
   const day = h.todayStr(user.timezone);
   const [{ sums, rows }, unpaid] = await Promise.all([periodOf(user, day, day), unpaidOf(user, day, t)]);
-  const talks = assistant.canTalk(user);
+  const talks = assistant.canTalk();
   const lines = [`<b>${t.evening}</b>`, ...(talks ? [t.ai.evening] : [])];
   if (rows.length) lines.push('', t.eveningAlready(t.money(sums.income), t.money(spentOf(sums))));
   if (unpaid.length) lines.push('', t.unpaid, ...unpaid.map(({ line }) => line));

@@ -11,7 +11,8 @@ if (!process.env.TEST_DATABASE_URL) {
 }
 
 const { initData } = require('./telegram');
-const { TZ, today, telegram, urlOf, person, open, balances, message, say, press, buttons, button, edited, runAt } = require('./app');
+const { TZ, today, telegram, urlOf, person, open, balances, message, block, say, press, buttons, button, edited, runAt } = require('./app');
+const config = require('../src/config/default');
 const { prisma } = require('../src/database/connection');
 const { WEBHOOK_PATH, webhookSecret } = require('../src/app');
 const { LANGUAGES } = require('../src/i18n');
@@ -28,6 +29,39 @@ test('без подписи Telegram данные не отдаём', async () =
   assert.equal((await me.get('/state', { Authorization: '' })).status, 401);
   assert.equal((await me.get('/state', { Authorization: `tma ${initData(me.id, { botId: '1' })}` })).status, 401);
   assert.equal((await me.get('/state', { Authorization: `tma ${initData(me.id).replace('auth_date=1', 'auth_date=2')}` })).status, 401);
+});
+
+test('бот личный: чужие не попадают ни в приложение, ни в бот, ни в базу', async () => {
+  const stranger = person({ stranger: true });
+  const { status, body } = await stranger.get('/state');
+  assert.deepEqual([status, body], [403, { error: LANGUAGES.ru.closed(stranger.id) }]);
+  assert.equal((await stranger.post('/records', { kind: 'extra', amount: 1 })).status, 403);
+  for (const text of ['/start', 'бензин 120к']) {
+    const [refusal, ...rest] = await say(stranger.id, text, 'uz');
+    assert.deepEqual([refusal.text, refusal.reply_markup, rest], [LANGUAGES.uz.closed(stranger.id), undefined, []]);
+  }
+  assert.deepEqual(await block(stranger.id), []);
+  assert.equal(await stranger.row(), null);
+});
+
+test('список ID пуст: пускаем только владельца из базы. Убрали из списка: бот больше не пишет', async () => {
+  const [me, other] = [person(), person()];
+  for (const { state } of [me, other]) await state();
+  await prisma.user.update({ where: { telegramId: BigInt(me.id) }, data: { isOwner: true } });
+  const asks = (id) => runAt({ reminderTime: h.nowHM(TZ), lastReminderDate: null }, id);
+  assert.deepEqual([(await asks(me.id)).length, (await asks(other.id)).length], [1, 1]);
+
+  const { allowedIds } = config;
+  config.allowedIds = [];
+  try {
+    assert.deepEqual([(await me.get('/state')).status, (await other.get('/state')).status], [200, 403]);
+    assert.deepEqual([(await asks(me.id)).length, (await asks(other.id)).length], [1, 0]);
+    config.allowedIds = [String(other.id)];
+    assert.deepEqual([(await me.get('/state')).status, (await other.get('/state')).status], [403, 200]);
+    assert.deepEqual([(await asks(me.id)).length, (await asks(other.id)).length], [0, 1]);
+  } finally {
+    config.allowedIds = allowedIds;
+  }
 });
 
 test('новый пользователь: пусто, вопрос в 20:00, часовой пояс из телефона', async () => {

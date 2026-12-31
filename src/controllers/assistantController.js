@@ -1,4 +1,4 @@
-// Разговор с ИИ: голосовые и обычные сообщения владельца. ИИ понимает, actions.js записывает, бот отвечает
+// Разговор с ИИ: голосовые и обычные сообщения. ИИ понимает, actions.js записывает, бот отвечает
 const path = require('path');
 const config = require('../config/default');
 const assistant = require('../core/assistant');
@@ -15,8 +15,7 @@ const MAX_SECONDS = 10 * 60;
 const TYPING_MS = 4500;
 const BILLING = 'https://platform.openai.com/settings/organization/billing/overview';
 
-// ИИ платный, поэтому он только для владельца
-const canTalk = (user) => user.isOwner && Boolean(config.openaiKey);
+const canTalk = () => Boolean(config.openaiKey);
 
 // ── По очереди ─────────────────────────────────────────────────
 // «Нет, не 50, а 60» должно прийти после самих 50, поэтому сообщения одного человека разбираем по одному.
@@ -117,7 +116,6 @@ async function download(ctx) {
 
 async function onVoice(ctx) {
   const { user, t, message } = ctx;
-  if (!user.isOwner) return ctx.reply(t.ai.ownerOnly);
   if (!config.openaiKey) return ctx.reply(t.ai.noKey, keyboard(appButton(t.buttons.voice, '/?page=voice')));
   const { duration, file_size: size } = message.voice || message.audio || message.video_note;
   if (duration > MAX_SECONDS || size > MAX_BYTES) return ctx.reply(t.ai.tooLong);

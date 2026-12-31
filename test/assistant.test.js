@@ -37,9 +37,7 @@ const voice = (id, fields) => deliver(id, { voice: { file_id: 'f1', file_unique_
 
 async function owner(...accounts) {
   const me = person();
-  const ids = await open(me, ...accounts);
-  await prisma.user.update({ where: { telegramId: BigInt(me.id) }, data: { isOwner: true } });
-  return Object.assign(me, { ids });
+  return Object.assign(me, { ids: await open(me, ...accounts) });
 }
 
 test.before(() => {
@@ -259,12 +257,7 @@ test('ИИ не отвечает: текст понимаем по словам,
   assert.equal((await me.state()).month.items.length, 1);
 });
 
-test('голосовые только у владельца и только с ключом', async () => {
-  const stranger = person();
-  assert.match((await voice(stranger.id))[0].text, /только у владельца/);
-  assert.match((await say(stranger.id, 'бензин 120к'))[0].text, /Бензин: −120 000 сум/);
-  assert.equal((await stranger.state()).voice, undefined);
-
+test('голосовые только с ключом', async () => {
   const me = await owner();
   assert.match((await voice(me.id, { duration: 601 }))[0].text, /до 10 минут/);
   config.openaiKey = '';
@@ -346,13 +339,13 @@ test('после полуночи: записано новым днём, ост�
   assert.deepEqual(balances(await me.state()), { Ziraat: 9500 });
 });
 
-test('ключ OpenAI: подключить и отключить может только владелец', async () => {
+test('ключ OpenAI: подключить и отключить в приложении', async () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'soqqa-key-'));
   const usual = config.openaiKeyFile;
   config.openaiKeyFile = path.join(folder, 'openai-key');
   config.openaiKey = '';
   try {
-    const stranger = person();
+    const stranger = person({ stranger: true });
     assert.equal((await stranger.post('/voice', { key: KEY })).status, 403);
     assert.equal((await stranger.del('/voice')).status, 403);
 

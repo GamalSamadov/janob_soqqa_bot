@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const { execSync } = require('node:child_process');
 const { initData } = require('./telegram');
+const config = require('../src/config/default');
 const { prisma } = require('../src/database/connection');
 const { app } = require('../src/app');
 const bot = require('../src/core/bot');
@@ -24,9 +25,11 @@ let server;
 
 const urlOf = (path) => `http://127.0.0.1:${server.address().port}${path}`;
 
-function person() {
+// ID человека попадает в список тех, кому бот открыт. Посторонний (stranger) в нём не появляется
+function person({ stranger = false } = {}) {
   nextId += 1;
   const id = nextId;
+  if (!stranger) config.allowedIds.push(String(id));
   const call = async (method, path, body, headers = {}) => {
     const res = await fetch(urlOf(`/api/client${path}`), {
       method,
@@ -62,10 +65,17 @@ const chat = (id) => ({ id, type: 'private', first_name: 'Тест' });
 const message = (id, fields, language) => update({ message: { message_id: 1, date: 1, from: from(id, language), chat: chat(id), ...fields } });
 
 // Возвращает то, что бот ответил
-async function deliver(id, fields, language) {
+async function handle(incoming) {
   telegram.sent = [];
-  await bot.handleUpdate(message(id, fields, language));
+  await bot.handleUpdate(incoming);
   return telegram.sent.filter((call) => call.method === 'sendMessage').map((call) => call.payload);
+}
+const deliver = (id, fields, language) => handle(message(id, fields, language));
+
+// Человек заблокировал бота
+function block(id) {
+  const member = (status) => ({ user: bot.botInfo, status });
+  return handle(update({ my_chat_member: { chat: chat(id), from: from(id), date: 1, old_chat_member: member('member'), new_chat_member: member('kicked') } }));
 }
 
 function say(id, text, language) {
@@ -121,4 +131,4 @@ test.after(async () => {
   server.close();
 });
 
-module.exports = { TZ, today, telegram, urlOf, person, open, balances, message, deliver, say, press, buttons, button, edited, runAt };
+module.exports = { TZ, today, telegram, urlOf, person, open, balances, message, deliver, block, say, press, buttons, button, edited, runAt };

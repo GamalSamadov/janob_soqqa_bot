@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const config = require('../config/default');
 const User = require('../models/User');
+const { textsFor, languageOf } = require('../i18n');
 
 const INIT_DATA_MAX_AGE_SEC = 7 * 24 * 60 * 60;
 
@@ -43,7 +44,8 @@ async function telegramAuth(req, res, next) {
   if (!tgUser?.id) {
     return res.status(401).json({ error: 'Откройте приложение через Telegram-бота' });
   }
-  req.user = await User.findOrCreate(tgUser, req.get('x-timezone'));
+  req.user = await User.signIn(tgUser, req.get('x-timezone'));
+  if (!req.user) return res.status(403).json({ error: textsFor(languageOf(tgUser.language_code)).closed(tgUser.id) });
   next();
 }
 

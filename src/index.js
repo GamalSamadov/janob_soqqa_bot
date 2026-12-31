@@ -33,6 +33,7 @@ async function main() {
   startRates();
   registerBotRoutes();
   app.listen(config.port, () => console.log(`🚀 API запущен: ${config.serverUrl || `http://localhost:${config.port}`}`));
+  console.log(`🔐 Бот открыт ${config.allowedIds.length ? `только ID из ALLOWED_TELEGRAM_IDS: ${config.allowedIds.length}` : 'только владельцу из базы: не указан ALLOWED_TELEGRAM_IDS'}`);
   if (!config.adminPassword) console.log('🔒 Админка закрыта: не указан ADMIN_PASSWORD');
 
   try {
