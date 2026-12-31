@@ -2,8 +2,8 @@
 export const SPENDING = ['fixed', 'debt', 'vital', 'extra', 'goal', 'invest'];
 export const KINDS = ['income', ...SPENDING];
 
-// Деньги пришли, а не ушли. loan — взято в долг: остаток вырос, но это не доход
-export const isIncoming = (kind) => kind === 'income' || kind === 'loan';
+// Деньги пришли, а не ушли. loan — взято в долг, returned — вернули данное: остаток вырос, но это не доход
+export const isIncoming = (kind) => ['income', 'loan', 'returned'].includes(kind);
 
 export function spentOf(sums) {
   return SPENDING.reduce((total, kind) => total + sums[kind], 0);

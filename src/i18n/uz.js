@@ -30,14 +30,13 @@ module.exports = {
     if (left === 1) return 'ertaga';
     return left < 0 ? `${-left} kun kechikdi` : day(date);
   },
-  payBack(date, today) {
-    return date < today ? this.due(date, today) : `qaytarish: ${this.due(date, today)}`;
-  },
 
   // ── Названия ──
   kinds: {
     income: 'Daromad',
     loan: 'Qarzga olindi',
+    lent: 'Qarzga berildi',
+    returned: 'Qarz qaytdi',
     fixed: 'To‘lovlar',
     debt: 'Qarzlar',
     vital: 'Muhim',
@@ -45,8 +44,32 @@ module.exports = {
     goal: 'Maqsadlar',
     invest: 'Investitsiya',
   },
-  lent: 'Qarzga berdim',
-  debtRecords: { loan: (who) => `Qarzga olindi (${who})`, debt: (who) => `Qarz (${who})` },
+  debtRecords: {
+    loan: (who) => `Qarzga olindi (${who})`,
+    debt: (who) => `Qarz (${who})`,
+    lent: (who) => `Qarzga berildi (${who})`,
+    returned: (who) => `Qarz qaytdi (${who})`,
+  },
+  debts: {
+    mine: {
+      title: 'Qarzlar',
+      name: (who) => `Qarz (${who})`,
+      what: (who) => `Qarz (${who})`,
+      due: (when) => `qaytarish: ${when}`,
+      left: (who, money) => `${who}: yana ${money} qaytarish kerak`,
+      closed: (who) => `${who}: qarz to‘liq qaytarildi`,
+      button: (who) => `Qaytarildi: ${who}`,
+    },
+    lent: {
+      title: 'Sizdan qarzdorlar',
+      name: (who) => `Sizdan qarzdor (${who})`,
+      what: (who) => `Qarzni qaytarib olish (${who})`,
+      due: (when) => `qaytaradi: ${when}`,
+      left: (who, money) => `${who}: yana ${money} qaytarishi kerak`,
+      closed: (who) => `${who}: qarz to‘liq qaytdi`,
+      button: (who) => `Qaytardi: ${who}`,
+    },
+  },
   names: {
     'Семья': 'Oila',
     'Бензин': 'Benzin',
@@ -72,7 +95,7 @@ module.exports = {
   commands: {
     checkin: 'Kunni yozish',
     accounts: 'Hisoblarda qancha pul bor',
-    debts: 'Kimga qancha qarz bor',
+    debts: 'Kimga qarzsiz va kim sizdan qarzdor',
     today: 'Bugun nima yozilgan',
     week: 'Oxirgi 7 kun',
     language: 'Til / Язык',
@@ -90,7 +113,7 @@ module.exports = {
     other: 'Boshqa',
     back: 'Orqaga',
     paid: (title) => `To‘landi: ${title}`,
-    repaid: (who) => `Qaytarildi: ${who}`,
+    later: 'Muddatni surish',
     voice: 'Ulash',
     topUp: 'To‘ldirish',
   },
@@ -118,7 +141,7 @@ module.exports = {
 
   // ── Голосовые и ИИ ──
   ai: {
-    help: 'Qancha topganingiz, sarflaganingiz, qarzga olganingiz yoki o‘tkazganingizni ovozli xabarda ayting yoki yozing, hammasini o‘zim ajratib, hisoblab chiqaman. Yozuvni tuzatish, hisob, to‘lov yoki qarz qo‘shish va bir oyda qancha ketganini so‘rash ham mumkin. O‘zbekcha, ruscha yoki aralash gapiravering.',
+    help: 'Qancha topganingiz, sarflaganingiz, o‘tkazganingiz, qarzga olganingiz yoki berganingizni ovozli xabarda ayting yoki yozing, hammasini o‘zim ajratib, hisoblab chiqaman. Yozuvni tuzatish, hisob, to‘lov yoki qarz qo‘shish va bir oyda qancha ketganini so‘rash ham mumkin. O‘zbekcha, ruscha yoki aralash gapiravering.',
     evening: 'Ovozli xabarda ayting yoki yozing, hammasini yozib qo‘yaman.',
     nothing: 'Bu yerda yoziladigan narsa yo‘q. Masalan, shunday ayting:',
     notDone: 'Bo‘lmadi:',
@@ -155,10 +178,13 @@ module.exports = {
   accounts: 'Hisoblar',
   noAccounts: 'Hozircha hisob yo‘q. Ilovada kartalaringiz va naqd pulingizni qo‘shing, shunda qayerda qancha pul borligini bilib turaman.',
   debtWas: (money) => `jami ${money} edi`,
-  debtLeft: (who, money) => `${who}: yana ${money} qaytarish kerak`,
-  debtClosed: (who) => `${who}: qarz to‘liq qaytarildi`,
-  noDebts: 'Qarz yo‘q. Yangi qarz ilovada, «To‘lovlar» bo‘limida qo‘shiladi.',
-  newDebt: 'Yangi qarz ilovada qo‘shiladi: kim berdi, qancha va qachon qaytarish kerak. Bu xabardan hech narsa yozilmadi.',
+  noDebts: 'Qarz yo‘q. Olingan qarz ilovada, «To‘lovlar» bo‘limida, berilgan qarz esa asosiy ekranda, kartalar yonida qo‘shiladi.',
+  inAppOnly: {
+    debt: 'Yangi qarz ilovada qo‘shiladi: kim berdi, qancha va qachon qaytarish kerak. Bu xabardan hech narsa yozilmadi.',
+    lent: 'Qarzga berilgan pul ilovada qo‘shiladi: kimga, qancha va qachon qaytaradi. Bu xabardan hech narsa yozilmadi.',
+  },
+  postpone: 'Qancha muddatga suramiz?',
+  postponeFor: { 3: '3 kunga', 7: 'Bir haftaga', 30: '30 kunga' },
   todayTitle: (date) => `Bugun, ${day(date)}`,
   nothing: 'Hech narsa yozilmagan.',
   more: (count) => `…va yana ${count} ta`,
@@ -177,7 +203,7 @@ module.exports = {
   evening: 'Bugun qancha topdingiz va qancha sarfladingiz?',
   eveningAlready: (income, spent) => `Yozib qo‘yilgan: daromad ${income}, xarajat ${spent}`,
   reminder: 'Eslatma',
-  unpaid: 'To‘lanmagan:',
+  unpaid: 'Hali belgilanmagan:',
   allPaid: 'Hammasi belgilandi.',
   weekTitle: (from, to) => `Hafta: ${day(from)} — ${day(to)}`,
 
@@ -204,8 +230,8 @@ module.exports = {
     autoPast: 'Bu sana o‘tib ketgan, keyingi yechilish kunini tanlang',
     tooOld: 'Bu sana juda eski',
     debt: 'Qarz topilmadi',
-    debtTitle: 'Kim qarz berganini yozing',
-    repaid: 'Bu qarz allaqachon qaytarilgan',
+    debtTitle: 'Ism yoki nomini yozing',
+    repaid: 'Bu qarz allaqachon yopilgan',
     goal: 'Maqsad topilmadi',
     goalTitle: 'Nimaga yig‘ayotganingizni yozing',
     time: 'Vaqtni SS:DD shaklida yozing',

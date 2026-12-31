@@ -56,8 +56,8 @@ async function allTimeOf(user, t) {
 async function debtsOf(user, t) {
   const [debts, found, rates] = await Promise.all([Debt.listByUser(user.id), Transaction.listForDebts(user.id), ratesOf()]);
   const rows = priced(found, user, rates);
-  return debts.map(({ id, title, currency, due, amount, left, before, closedAt }) => ({
-    id, title, currency, due, amount, left, before, done: Boolean(closedAt),
+  return debts.map(({ id, title, lent, currency, due, amount, left, before, closedAt }) => ({
+    id, title, lent, currency, due, amount, left, before, done: Boolean(closedAt),
     items: rows.filter((tx) => tx.debtId === id).map((tx) => toItem(tx, t)),
   }));
 }
@@ -84,7 +84,7 @@ async function stateOf(user, month) {
     rates,
     month: monthData,
     total,
-    // доход или долг записан, но пользователь ещё не сказал, на какой счёт пришли деньги
+    // деньги записаны, но пользователь ещё не сказал, на какой счёт они пришли
     unassigned: priced(lost, user, rates).map((tx) => toItem(tx, t)),
     // категорию, которая называется так же, как вся группа, выбирать незачем
     categories: categories

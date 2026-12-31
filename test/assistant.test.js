@@ -124,7 +124,7 @@ test('завести всё сразу, на другом языке, и отм�
       act('transfer', { from: idOf(data.accounts, 'Uzcard'), to: 'new1', sent: 1230385, date: today }),
       // взятое сейчас записано дважды: новым долгом и ещё приходом
       act('record', { kind: 'loan', target: 'new4', amount: 100, currency: 'USD', account: 'new1', date: today }),
-      act('new_debt', { ref: 'new4', title: 'Саид', amount: 100, currency: 'USD', received: false, due: h.addDays(today, 30), date: today }),
+      act('new_debt', { ref: 'new4', title: 'Саид', lent: false, amount: 100, currency: 'USD', moved: false, due: h.addDays(today, 30), date: today }),
       act('new_goal', { ref: 'new3', title: 'Отпуск', amount: 2000, currency: 'USD' }),
       act('new_payment', { ref: 'new2', title: 'Интернет', amount: 150000, currency: 'UZS', account: 'new1', period: 'month', next_due: h.addDays(today, 3), auto: false }),
       act('record', { kind: 'fixed', target: 'new2', date: today, currency: 'UZS' }),
@@ -200,6 +200,39 @@ test('исправить, доплатить и удалить то, что уж
   assert.equal(state.month.transfers.length, 0);
 });
 
+test('дано в долг: деньги ушли, но не потрачены, а возврат не доход', async () => {
+  const me = await owner({ title: 'Uzcard', balance: 5000000 });
+  await me.post('/debts', { title: 'Акмаль', amount: 300, currency: 'USD' });
+  // модель записала выдачу дважды, а возврат от того, кто должен, назвала доходом по долгу
+  brain = () => ({
+    actions: [
+      act('new_debt', { ref: 'new1', title: 'Жасур', lent: true, amount: 1000000, currency: 'UZS', moved: true, due: h.addDays(today, 10), date: today }),
+      act('record', { kind: 'lent', target: 'new1', amount: 1000000, currency: 'UZS', date: today }),
+    ],
+  });
+  const [given] = await say(me.id, 'дал Жасуру миллион в долг до десятого');
+  assert.match(given.text, /^<b>Записано<\/b>\nТебе должны \(Жасур\): <b>1 000 000 сум<\/b>, вернут .*\nДано в долг \(Жасур\): −1 000 000 сум\n\nОсталось: <b>4 000 000 сум<\/b>/);
+  let state = await me.state();
+  assert.deepEqual(state.debts.map(({ title, lent, left, items }) => [title, lent, left, items.length]).sort(), [['Акмаль', false, 300, 0], ['Жасур', true, 1000000, 1]]);
+
+  let known;
+  brain = (data) => {
+    known = data;
+    return {
+      actions: [
+        act('record', { kind: 'debt', target: idOf(data.lent, 'Жасур'), amount: 400000, currency: 'UZS', date: today }),
+        act('change_debt', { id: idOf(data.lent, 'Жасур'), due: h.addDays(today, 40) }),
+      ],
+    };
+  };
+  const [back] = await say(me.id, 'Жасур вернул 400, остальное через месяц');
+  assert.deepEqual([known.debts, known.lent].map((list) => list.map(({ title }) => title)), [['Акмаль'], ['Жасур']]);
+  assert.match(back.text, /Вернули долг \(Жасур\): \+400 000 сум/);
+  assert.match(back.text, /<b>Исправлено<\/b>\nТебе должны \(Жасур\): <b>600 000 сум<\/b> \(всего было 1 000 000 сум\), вернут .*\n\nЖасур: осталось получить 600 000 сум/);
+  state = await me.state();
+  assert.deepEqual([state.debts.find(({ lent }) => lent).due, state.month.sums.income, state.month.sums.returned, balances(state).Uzcard], [h.addDays(today, 40), 0, 400000, 4400000]);
+});
+
 test('валюта: общие суммы и отчёт в той, о которой просят', async () => {
   const me = await owner({ title: 'Uzcard', balance: 12303850 }, { title: 'Ziraat', currency: 'TRY', balance: 0 });
   await me.post('/records', { kind: 'extra', title: 'Кофе', amount: 123038.5 });
@@ -222,13 +255,13 @@ test('одно не получилось — остальное записано
       act('record', { kind: 'extra', title: 'Кофе', amount: 25000, currency: 'UZS', account: 'a1', date: today }),
       act('record', { kind: 'extra', title: 'Кофе', amount: 25000, currency: 'UZS', account: categoryOf(data, 'extra', 'Кафе'), date: today }),
       act('record', { kind: 'extra', title: 'Обед', amount: 45000, currency: 'UZS', date: h.addDays(today, 1) }),
-      act('new_debt', { ref: 'new1', title: '', amount: 5, currency: 'USD', received: false, date: today }),
+      act('new_debt', { ref: 'new1', title: '', lent: false, amount: 5, currency: 'USD', moved: false, date: today }),
       act('record', { kind: 'extra', title: 'Чай', amount: 5000, currency: 'UZS', date: h.addDays(today, -1) }),
     ],
   });
   const [saved, notes] = await say(me.id, 'кофе и чай');
   assert.match(saved.text, new RegExp(`Чай, ${require('../src/i18n').textsFor('ru').day(h.addDays(today, -1))}: −5 000 сум`));
-  assert.match(notes.text, /^Не получилось: Напиши, кто одолжил\. Счёт не найден\. Счёт не найден\. Эта дата ещё не наступила\.$/);
+  assert.match(notes.text, /^Не получилось: Напиши имя или название\. Счёт не найден\. Счёт не найден\. Эта дата ещё не наступила\.$/);
 });
 
 test('вопрос, непонятное и сбой', async () => {

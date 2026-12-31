@@ -34,7 +34,7 @@ const ACTIONS = {
   new_account: { ref: string, title: string, kind: oneOf(['card', 'cash']), currency, digits: maybe(string), balance: maybe(number), main: flag },
   new_payment: { ref: string, title: string, amount: number, currency, account: maybe(string), period, next_due: date, auto: flag },
   new_goal: { ref: string, title: string, amount: number, currency },
-  new_debt: { ref: string, title: string, amount: number, currency, received: flag, account: maybe(string), due: maybe(date), date },
+  new_debt: { ref: string, title: string, lent: flag, amount: number, currency, moved: flag, account: maybe(string), due: maybe(date), date },
   change_record: {
     id: string, kind: maybe(kind), target: maybe(string), title: maybe(string), amount: maybe(number), currency: maybe(currency),
     account: maybe(string), note: maybe(string), date: maybe(date),
@@ -59,7 +59,7 @@ const SCHEMA = object({
 });
 
 // ── Правила ────────────────────────────────────────────────────
-const rules = (language) => `Ты ведёшь личные деньги одного человека в Telegram. Он голосом или текстом рассказывает, что заработал, потратил, взял в долг и вернул. Ты превращаешь его слова в действия (actions), программа выполняет их и сама показывает человеку, что записано.
+const rules = (language) => `Ты ведёшь личные деньги одного человека в Telegram. Он голосом или текстом рассказывает, что заработал, потратил, взял или дал в долг и вернул. Ты превращаешь его слова в действия (actions), программа выполняет их и сама показывает человеку, что записано.
 
 Говорят по-русски, по-узбекски или вперемешку. Голос распознан с ошибками: восстанавливай смысл, а имена и названия сверяй со списками в data. Списки и id — только из data, свои id не придумывай.
 
@@ -76,9 +76,10 @@ kind:
 - extra — можно было не тратить: кафе, развлечения, покупки, мелочи, подарки;
 - fixed — оплата регулярного платежа или счёта: аренда, школа, подписка, коммуналка, связь;
 - goal — отложил на крупную покупку; invest — вложил;
-- debt — вернул долг тому, кто одолжил; loan — ещё раз взял у того, кто уже есть в debts.
-target — id из data: платёж для fixed, цель для goal, долг для debt и loan, для остальных категория этого kind. В скобках у категории — слова, по которым её узнают. Если ничего не подходит, target null, а title — короткое название, одно-два слова.
-amount — null только тогда, когда оплатили платёж из payments или вернули весь долг и сумму не назвали. В остальных случаях без суммы не записывай, а спроси.
+- debt — человек вернул долг тому, кто одолжил ему; loan — ещё раз взял у того, кто уже есть в debts;
+- returned — ему самому вернули то, что он давал в долг: это не income; lent — ещё раз дал тому, кто уже есть в lent. Не путай: «вернул Акмалю» — это debt, «Акмаль вернул» — returned.
+target — id из data: платёж для fixed, цель для goal, долг из debts для debt и loan, из lent для returned и lent, для остальных категория этого kind. В скобках у категории — слова, по которым её узнают. Если ничего не подходит, target null, а title — короткое название, одно-два слова.
+amount — null только тогда, когда оплатили платёж из payments или долг вернули весь, а сумму не назвали. В остальных случаях без суммы не записывай, а спроси.
 account — id счёта, если сказали, с какого заплатили или на какой пришло; иначе null: программа выберет сама, а про доход спросит.
 note — подробность, которой нет в названии, несколько слов; иначе null.
 records в data — то, что уже записано. Если за тот же день там есть такая же трата или доход с той же суммой, второй раз не записывай, а скажи в answer, что это уже записано: если это другая, пусть скажет.
@@ -87,19 +88,18 @@ records в data — то, что уже записано. Если за тот �
 - transfer — перевод между своими счетами, обмен валюты, снятие или внесение наличных. Это не расход и не доход. sent — в валюте from, received — в валюте to; чего не назвали, то null.
 - new_account, new_payment, new_goal, new_debt — завести новое. ref — «new1», «new2»: на него можно сослаться в других действиях этого же ответа.
 - new_payment — то, что платится регулярно. next_due — ближайший срок. Если за этот срок уже заплачено, добавь ещё record с target на этот платёж. auto — списывается само (подписки). account — откуда спишется, только для auto: остальное каждый раз платят с разных счетов, для них null. Не назвали число или как часто — не заводи, а спроси.
-- new_debt — человек должен. title — кто одолжил, имя в именительном падеже. received true — взял сейчас или на днях и деньги пришли: их приход программа запишет сама, record для этого не нужен. received false — давний долг. due — когда вернуть.
+- new_debt — новый долг. lent false — человек взял в долг, lent true — он сам дал кому-то в долг, это не расход. title — с кем долг, имя в именительном падеже. moved true — деньги взяты или даны сейчас или на днях: их приход или уход программа запишет сама, record для этого не нужен. moved false — давний долг, счета он не меняет. account — куда пришли или откуда ушли. due — когда вернуть.
 - change_… — исправить то, что уже есть в data: заполни только то, что меняется, остальное null. «Нет, не 50, а 60» — это change_record последней записи. «На карту», «на ФОП» после дохода без счёта (waits_for_account) — change_record с account. Если назвали новую сумму дохода, это новый record.
-- change_account balance — сколько на счёте денег сейчас, если это сказали. change_goal done — цель куплена. change_debt done — долг простили или он закрыт без денег со счетов.
+- change_account balance — сколько на счёте денег сейчас, если это сказали. change_goal done — цель куплена. change_debt done — долг простили или он закрыт без денег со счетов, due — новый срок.
 - remove — удалить запись или перевод, только если человек сам просит удалить или отменить. Счета, платежи, цели и долги удаляются только в приложении.
 - settings — язык, валюта, в которой показывать все деньги (currency), время вечернего вопроса, включить или выключить его.
 - report — человек спрашивает, сколько потратил или заработал: период, при необходимости kind или target. currency — только если просит посчитать в другой валюте. Программа посчитает и ответит сама.
 
-Если человек сам дал кому-то в долг: record extra, title «${textsFor(language).lent}», note — кому.
 Дни: «вчера», «в понедельник» бери из data.days. Не сказали — сегодня. Будущую трату не записывай.
 dialog — о чём вы уже говорили, это уже выполнено: не записывай второй раз, но учитывай, если человек отвечает на вопрос или поправляет.
 
 ANSWER — что сказать человеку, на языке: ${textsFor(language).language}. Коротко, без разметки, по-русски на «ты», по-узбекски на «siz». null, если всё понятно: о записанном программа скажет сама. Нужен, чтобы:
-- ответить на вопрос о счетах, платежах, целях и долгах по data. all_money — все деньги на счетах, посчитанные в каждой валюте: отвечай в той, о которой спросили, иначе в shown_in;
+- ответить на вопрос о счетах, платежах, целях и долгах по data. debts — кому должен человек, lent — кто должен ему. all_money — все деньги на счетах, посчитанные в каждой валюте: отвечай в той, о которой спросили, иначе в shown_in;
 - спросить, если непонятно, сколько или за что. Всё понятное при этом всё равно запиши;
 - сказать, что этого ты не умеешь.
 Не пиши в answer, что ты что-то записал или посчитал траты. Советов, куда вложить деньги, не давай.
@@ -115,6 +115,8 @@ const TARGETS = [['payment', 'paymentId'], ['goal', 'goalId'], ['debt', 'debtId'
 const targetOf = (tx) => TARGETS.map(([name, field]) => refTo(name, tx[field])).find(Boolean);
 
 const hinted = (name, words) => (words ? `${name} (${words})` : name);
+
+const debtData = ({ id, title, left, amount, currency: code, due }) => compact({ id: refTo('debt', id), title, left, total: amount, currency: code, due });
 
 function daysOf(today, t) {
   return Array.from({ length: 8 }, (_, ago) => h.addDays(today, -ago)).map((day) => `${day} ${t.weekdays[h.weekday(day)]}`);
@@ -139,7 +141,8 @@ async function dataOf(user, t) {
     ])),
     payments: payments.map((p) => compact({ id: refTo('payment', p.id), title: p.title, amount: p.amount, currency: p.currency, period: p.period, next_due: p.nextDue, auto: p.auto, account: refTo('account', p.accountId) })),
     goals: goals.filter((goal) => !goal.doneAt).map((g) => ({ id: refTo('goal', g.id), title: g.title, amount: g.amount, currency: g.currency, saved: g.saved })),
-    debts: debts.map((d) => compact({ id: refTo('debt', d.id), title: d.title, left: d.left, total: d.amount, currency: d.currency, due: d.due })),
+    debts: debts.mine.map(debtData),
+    lent: debts.lent.map(debtData),
     // сначала последние: чаще всего поправляют то, что только что сказали
     records: records.sort((a, b) => b.id - a.id).slice(0, RECENT_RECORDS).map((tx) => compact({
       id: refTo('record', tx.id), date: tx.date, kind: kindOf(tx), target: targetOf(tx), title: titleOf(tx, t), amount: tx.value ?? tx.amount,
@@ -175,8 +178,8 @@ async function understand(user, text, options) {
 
 // Подсказка для распознавания: о чём речь и как пишутся имена, которые человек уже завёл
 async function hear(user, audio, options) {
-  const lists = await Promise.all([accountsOf(user), Payment.listActive(user.id), Goal.listByUser(user.id), Debt.listOpen(user.id)]);
-  const names = [...new Set(lists.flat().map(({ title }) => title))].slice(0, 40);
+  const [debts, ...lists] = await Promise.all([Debt.listOpen(user.id), accountsOf(user), Payment.listActive(user.id), Goal.listByUser(user.id)]);
+  const names = [...new Set([...lists, debts.mine, debts.lent].flat().map(({ title }) => title))].slice(0, 40);
   const prompt = `Голосовая заметка о личных деньгах: доходы, расходы, карты, долги. Говорят по-узбекски (латиницей), по-русски или вперемешку. O'zbekcha yoki ruscha gapiriladi: bugun ming so'm, million so'm, dollar sarfladim, ishlab topdim.${names.length ? ` Названия и имена: ${names.join(', ')}.` : ''}`;
   return openai.transcribe(audio, { prompt, ...options });
 }

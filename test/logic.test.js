@@ -4,7 +4,7 @@ require('./env');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const h = require('../src/core/helpers');
-const { classifyAll, isBorrowing } = require('../src/core/classify');
+const { classifyAll, isBorrowing, isLending } = require('../src/core/classify');
 const { dueTasks } = require('../src/core/scheduler');
 const { convert } = require('../src/core/currency');
 
@@ -78,6 +78,7 @@ const book = {
     { id: 4, title: 'Хостинг', amount: 10, currency: 'USD', nextDue: '2027-01-15' },
   ],
   debts: [{ id: 1, title: 'Акмаль сосед' }, { id: 2, title: 'Акмаль' }, { id: 3, title: 'Kapitalbank' }],
+  lent: [{ id: 11, title: 'Жасур' }, { id: 12, title: 'Акмаль' }],
   goals: [{ id: 1, title: 'MacBook' }, { id: 2, title: 'Машина' }],
   accounts: [
     { id: 1, title: 'Uzcard', kind: 'card', currency: 'UZS' },
@@ -138,9 +139,29 @@ test('возврат долга узнаём по имени', () => {
   has(classifyAll(h.parseEntries('отдал долг 500к'), { ...book, debts: [{ id: 7, title: 'Банк' }] }), [{ kind: 'debt', debtId: 7 }]);
 });
 
+test('вернули нам: по имени того, кто должен', () => {
+  has(sort('Жасур вернул 50$'), [{ kind: 'returned', debtId: 11, amount: 50, currency: 'USD' }]);
+  has(sort('+200к Жасур'), [{ kind: 'returned', debtId: 11 }]);
+  has(sort('Жасур 200к', true), [{ kind: 'returned', debtId: 11 }]);
+  // имя есть в обоих списках, и кто кому вернул, видно по падежу
+  has(sort('вернул Акмалю 200$'), [{ kind: 'debt', debtId: 2 }]);
+  has(sort('Акмаль вернул 200$'), [{ kind: 'returned', debtId: 12 }]);
+  has(sort('+200$ Акмаль'), [{ kind: 'returned', debtId: 12 }]);
+  has(sort('Жасуру на такси 30к'), [{ debtId: undefined }]);
+  has(sort('+3 млн зарплата'), [{ kind: 'income' }]);
+  // имени нет: только если должен один человек, а своих долгов нет
+  const alone = (text) => classifyAll(h.parseEntries(text), { ...book, debts: [], lent: [{ id: 13, title: 'Jasur' }] });
+  has(alone('вернули долг 500к'), [{ kind: 'returned', debtId: 13 }]);
+  has(alone('отдал долг 500к'), [{ kind: 'extra' }]);
+  has(alone('Jasur 500 ming qaytardi'), [{ kind: 'returned', debtId: 13 }]);
+  has(alone('Jasurga 500 ming qaytardim'), [{ kind: 'extra' }]);
+});
+
 test('новый долг не путаем с расходом', () => {
   for (const text of ['занял у Акмаля 2 млн', 'Вчера заняла у сестры 300$', 'взял в долг 500к', 'у брата в долг взял 1 млн', 'Akmaldan qarzga 500 ming oldim', 'qarz oldim 1 mln']) assert.ok(isBorrowing(text), text);
   for (const text of ['отдал долг 500к', 'занял место в кафе 50к', 'одолжил Акмалю 200к', 'qarzimni qaytardim 1 mln', 'взял такси 30к']) assert.ok(!isBorrowing(text), text);
+  for (const text of ['дал в долг Жасуру 1 млн', 'одолжил Акмалю 200к', 'Занял Акмалю 200к', 'Взаймы дала сестре 300$', 'Jasurga qarzga 1 mln berdim', 'qarz berdim 500 ming']) assert.ok(isLending(text), text);
+  for (const text of ['занял у Акмаля 2 млн', 'одолжил у брата 1 млн', 'занял место в кафе 50к', 'отдал долг 500к', 'взял в долг 500к', 'qarzni berdim 1 mln', 'qarzga oldim 500 ming', 'дал маме 200к']) assert.ok(!isLending(text), text);
 });
 
 test('доход и расход: по знаку, по словам, по вопросу бота', () => {

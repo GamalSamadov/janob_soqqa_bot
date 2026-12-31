@@ -1,4 +1,4 @@
-// Всё, что меняет деньги: записи, оплата регулярных платежей, цели, взятое и отданное в долг.
+// Всё, что меняет деньги: записи, оплата регулярных платежей, цели, долги.
 // Счета и переводы — в accounts.js, сами долги — в debts.js
 const { prisma } = require('../database/connection');
 const Account = require('../models/Account');
@@ -8,7 +8,7 @@ const { RELATIONS } = require('../models/Transaction');
 const { textsFor } = require('../i18n');
 const { BASE, isCurrency, roundTo, convert } = require('./currency');
 const { ratesOf } = require('./rates');
-const { KINDS, isIncoming, kindOf } = require('./kinds');
+const { KINDS, isIncoming, isAboutDebt, debtKinds, kindOf } = require('./kinds');
 const { InputError, readAmount, readText, readDay } = require('./input');
 const h = require('./helpers');
 
@@ -47,7 +47,7 @@ async function closePayment(db, payment, due) {
 async function settleDebt(db, user, id) {
   const debt = id && (await Debt.find(user.id, id, db));
   if (!debt) return;
-  // удалили запись «взято в долг», и от долга ничего не осталось
+  // удалили запись о том, что взяли или дали, и от долга ничего не осталось
   if (!debt.before && !debt.records) await db.debt.delete({ where: { id } });
   else if (Boolean(debt.closedAt) !== !debt.left) await db.debt.update({ where: { id }, data: { closedAt: debt.left ? null : new Date() } });
 }
@@ -87,9 +87,9 @@ async function targetOf(db, user, input, old) {
     if (!payment || !(payment.isActive || payment.id === old.paymentId)) throw new InputError('payment', 404);
     return { target: { ...target, paymentId: payment.id }, payment };
   }
-  if (kind === 'debt' || kind === 'loan') {
+  if (isAboutDebt(kind)) {
     const debt = await Debt.lock(user.id, Number(input.debtId) || 0, db);
-    if (!debt) throw new InputError('debt', 404);
+    if (!debt || !Object.values(debtKinds(debt)).includes(kind)) throw new InputError('debt', 404);
     if (debt.closedAt && debt.id !== old.debtId) throw new InputError('repaid', 409);
     return { target: { ...target, debtId: debt.id }, debt };
   }
@@ -155,9 +155,9 @@ async function findOwn(db, user, id) {
   return tx;
 }
 
-// Сумму долга можно не называть: тогда отдали всё, что оставалось. Без валюты это валюта долга
-function debtInput({ left, currency }, { kind, amount, ...input }) {
-  if (kind === 'debt' && !amount) return { ...input, kind, amount: left, currency };
+// Сумму долга можно не называть: тогда вернули всё, что оставалось. Без валюты это валюта долга
+function debtInput({ lent, left, currency }, { kind, amount, ...input }) {
+  if (kind === debtKinds({ lent }).less && !amount) return { ...input, kind, amount: left, currency };
   return { ...input, kind, amount, currency: input.currency || (amount >= SURELY_BASE ? BASE : currency) };
 }
 

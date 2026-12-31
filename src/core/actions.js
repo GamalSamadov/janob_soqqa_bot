@@ -2,6 +2,7 @@
 // Каждое сохраняется отдельно: если одно не получилось, остальные всё равно записаны
 const { prisma } = require('../database/connection');
 const Category = require('../models/Category');
+const Debt = require('../models/Debt');
 const { RELATIONS } = require('../models/Transaction');
 const { textsFor } = require('../i18n');
 const { LETTERS } = require('./assistant');
@@ -11,7 +12,7 @@ const ledger = require('./ledger');
 const plans = require('./plans');
 const { saveSettings } = require('./settings');
 const { InputError } = require('./input');
-const { kindOf, titleOf } = require('./kinds');
+const { debtKinds, kindOf, titleOf } = require('./kinds');
 
 const FIELDS = { c: 'categoryId', p: 'paymentId', g: 'goalId', d: 'debtId' };
 // Сначала то, на что могут сослаться остальные действия
@@ -21,14 +22,14 @@ const orderOf = ({ type }) => (FIRST.includes(type) ? FIRST.indexOf(type) : FIRS
 const isNamed = (value) => value !== null && value !== undefined;
 const named = (fields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => isNamed(value)));
 
-// Взятое сейчас модель бывает записывает дважды: новым долгом и ещё приходом по нему. Оставляем долг, деньги по нему придут сами
+// Взятое или данное сейчас модель бывает записывает дважды: новым долгом и ещё записью о нём. Оставляем долг, деньги по нему запишутся сами
 function withoutTwins(actions) {
   const twins = new Map(actions.filter(({ type }) => type === 'new_debt').map((debt) => [
     debt,
-    actions.find(({ type, kind, target, amount }) => type === 'record' && kind === 'loan' && target === debt.ref && (amount ?? debt.amount) === debt.amount),
+    actions.find(({ type, kind, target, amount }) => type === 'record' && kind === debtKinds(debt).more && target === debt.ref && (amount ?? debt.amount) === debt.amount),
   ]));
   return actions.filter((action) => ![...twins.values()].includes(action))
-    .map((action) => (twins.get(action) ? { ...action, received: true, account: action.account ?? twins.get(action).account } : action));
+    .map((action) => (twins.get(action) ? { ...action, moved: true, account: action.account ?? twins.get(action).account } : action));
 }
 
 // options: source и batch, как в ledger.js. Возвращает пользователя с новыми настройками и то, чего не найти по batch:
@@ -65,7 +66,8 @@ async function perform(user, actions, options) {
     }
     if (letter === 'p') return { kind: 'fixed', paymentId: id, due: (await plans.findPayment(user, id)).nextDue };
     if (letter === 'g') return { kind: 'goal', goalId: id };
-    return { kind: kind === 'loan' ? 'loan' : 'debt', debtId: id };
+    const { more, less } = debtKinds((await Debt.find(user.id, id)) || {});
+    return { kind: kind === more ? more : less, debtId: id };
   };
   const findRecord = async (id) => {
     const tx = await prisma.transaction.findFirst({ where: { id, userId: user.id }, include: RELATIONS });

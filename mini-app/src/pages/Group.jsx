@@ -19,7 +19,7 @@ export default function Group({ kind, allTime }) {
     <>
       <Header title={t.kinds[kind]} />
       {debts.length > 0 && <DebtList debts={debts} />}
-      {kind === 'debt' && <h2>{t.repaid}</h2>}
+      {kind === 'debt' && <h2>{t.debts.mine.less}</h2>}
       <p className="total"><Total value={sum} /> <small>{allTime ? t.forAllTime : monthTitle(month.month, today).toLowerCase()}</small></p>
       {(allTime || parts.length > 1) && (
         <section className="card">

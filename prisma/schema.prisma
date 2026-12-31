@@ -12,7 +12,8 @@ enum TxType {
   INCOME
   EXPENSE
   SAVING // отложено
-  LOAN // взято в долг: деньги пришли, но это не доход
+  LOAN // взято в долг или вернули данное: деньги пришли, но это не доход
+  LENT // дано в долг: деньги ушли, но это не расход
 }
 
 model User {
@@ -171,19 +172,20 @@ model Goal {
   @@index([userId])
 }
 
-// Долг: кто одолжил и сколько осталось отдать
+// Долг: с кем и сколько осталось отдать или, если lent, получить
 model Debt {
   id           Int           @id @default(autoincrement())
   userId       Int
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   title        String // человек или банк
+  lent         Boolean       @default(false) // false — должен пользователь, true — должны ему
   currency     String        @default("UZS")
-  // Сколько был должен до того, как завёл долг здесь: на счета эти деньги не приходили.
-  // Взятое позже и отданное — записи, остаток долга складывается из них (src/models/Debt.js)
+  // Сколько было до того, как долг завели здесь: счетов эти деньги не касались.
+  // Взятое или данное позже и отданное — записи, остаток долга складывается из них (src/models/Debt.js)
   amount       Float         @default(0)
-  due          String? // YYYY-MM-DD, когда отдать
+  due          String? // YYYY-MM-DD, когда отдать или получить
   remindedOn   String? // день, когда бот напоминал в последний раз
-  closedAt     DateTime? // отдан
+  closedAt     DateTime? // отдан или возвращён
   batch        Int? // как в Transaction
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt

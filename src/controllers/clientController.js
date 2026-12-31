@@ -113,7 +113,7 @@ async function reopenGoal({ user, params }) {
 // ── Долги ──────────────────────────────────────────────────────
 // Бот напоминает о сроке, поэтому после любой правки перечитываем расписание
 async function createDebt({ user, body }) {
-  await debts.createDebt(user, { ...body, received: Boolean(body.accountId) });
+  await debts.createDebt(user, { ...body, moved: Boolean(body.accountId) });
   refreshSchedule();
 }
 

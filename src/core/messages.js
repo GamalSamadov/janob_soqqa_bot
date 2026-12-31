@@ -2,7 +2,7 @@
 const Debt = require('../models/Debt');
 const { accountsOf } = require('./accounts');
 const { BASE, roundTo } = require('./currency');
-const { SPENDING, isIncoming, titleOf, spentOf } = require('./kinds');
+const { SPENDING, isIncoming, kindOf, titleOf, spentOf } = require('./kinds');
 const { periodOf, totalOf } = require('./overview');
 const { getWebAppUrl } = require('./webapp');
 const h = require('./helpers');
@@ -55,9 +55,13 @@ function transferLine({ from, to, sent, received, date }, t, today) {
   return `${e(from.title)} → ${e(to.title)}${when({ date }, t, today)}: ${t.money(sent, from.currency)}${got}`;
 }
 
-function debtLine({ title, amount, left, currency, due }, today, t) {
+// Слова зависят от того, чей это долг
+const aboutDebt = ({ lent }, t) => t.debts[lent ? 'lent' : 'mine'];
+
+function debtLine({ title, lent, amount, left, currency, due }, today, t) {
   const part = left < amount ? ` (${t.debtWas(t.money(amount, currency))})` : '';
-  return `${e(title)}: <b>${t.money(left, currency)}</b>${part}${due ? `, ${t.payBack(due, today)}` : ''}`;
+  const when = due && (due < today ? t.due(due, today) : aboutDebt({ lent }, t).due(t.due(due, today)));
+  return `${e(title)}: <b>${t.money(left, currency)}</b>${part}${when ? `, ${when}` : ''}`;
 }
 
 function accountName({ title, digits }) {
@@ -73,7 +77,10 @@ const LINES = {
   account: (account, t) => t.lines.account(e(accountName(account))),
   payment: ({ title, amount, currency, period, nextDue }, t, today) => t.lines.payment(e(title), t.money(amount, currency), t.periods[period], t.due(nextDue, today)),
   goal: ({ title, amount, currency, doneAt }, t) => (doneAt ? t.lines.bought(e(title)) : t.lines.goal(e(title), t.money(amount, currency))),
-  debt: ({ title, closedAt, ...debt }, t, today) => (closedAt ? t.debtClosed(e(title)) : debtLine({ ...debt, title: t.debtRecords.debt(title) }, today, t)),
+  debt: (debt, t, today) => {
+    const words = aboutDebt(debt, t);
+    return debt.closedAt ? words.closed(e(debt.title)) : debtLine({ ...debt, title: words.name(debt.title) }, today, t);
+  },
   record: entryLine,
   transfer: transferLine,
 };
@@ -144,11 +151,11 @@ async function reportText(user, { from, to, match, currency: asked }, t) {
   if (!rows.length) return `<b>${title}</b>\n${t.nothing}`;
 
   const total = (list) => t.money(roundTo(list.reduce((sum, { worth }) => sum + worth, 0), currency), currency);
+  const income = rows.filter(({ type }) => type === 'INCOME');
+  const spent = rows.filter((tx) => SPENDING.includes(kindOf(tx)));
   const lines = match
     ? rows.map((tx) => entryLine(tx, t, today))
-    : sumByTitle(rows.filter((tx) => !isIncoming(tx)), t).map(([name, sum]) => `${e(name)}: ${t.money(sum, currency)}`);
-  const income = rows.filter(({ type }) => type === 'INCOME');
-  const spent = rows.filter((tx) => !isIncoming(tx));
+    : sumByTitle(spent, t).map(([name, sum]) => `${e(name)}: ${t.money(sum, currency)}`);
   return joinBlocks([
     [`<b>${title}</b>`],
     [...(income.length || !match ? [`${t.income}: <b>${total(income)}</b>`] : []), ...(spent.length || !match ? [`${t.spent}: <b>${total(spent)}</b>`] : [])],
@@ -160,11 +167,13 @@ async function reportText(user, { from, to, match, currency: asked }, t) {
 // Деньги пришли, но пользователь не сказал, на какой счёт
 const isWaiting = (tx) => isIncoming(tx) && !tx.accountId;
 
-// Сколько ещё отдавать тем, чей долг изменила запись
+// Сколько ещё осталось по долгам, которые изменила запись
 function debtsLeft(debts, records, t) {
   const ids = new Set(records.map((tx) => tx.debtId).filter(Boolean));
-  return debts.filter(({ id }) => ids.has(id))
-    .map(({ title, left, currency }) => (left ? t.debtLeft(e(title), t.money(left, currency)) : t.debtClosed(e(title))));
+  return debts.filter(({ id }) => ids.has(id)).map((debt) => {
+    const words = aboutDebt(debt, t);
+    return debt.left ? words.left(e(debt.title), t.money(debt.left, debt.currency)) : words.closed(e(debt.title));
+  });
 }
 
 // made — всё, что появилось из одного сообщения, по видам, как в batch.js.
@@ -206,13 +215,13 @@ async function savedMessage({ user, t }, made, { changed = [], removed = [] } = 
 
 async function cancelledText({ user, t }, removed) {
   const today = h.todayStr(user.timezone);
-  // взятое в долг через это сообщение видно по самой записи
+  // взятое или данное в долг через это сообщение видно по самой записи
   const debt = removed.debt.filter(({ amount }) => amount).map((row) => ({ ...row, left: row.amount }));
   const lines = Object.entries(LINES).flatMap(([name, line]) => ({ ...removed, debt })[name].map((row) => line(row, t, today)));
   return lines.length ? [`<b>${t.cancelled}</b>`, ...lines].join('\n') : t.gone;
 }
 
 module.exports = {
-  e, HTML, keyboard, pairs, appButton, accountButtons, examples, entryLine, debtLine, accountLine, totalText,
+  e, HTML, keyboard, pairs, appButton, accountButtons, examples, entryLine, aboutDebt, debtLine, accountLine, totalText,
   quoted, dayText, periodText, reportText, isWaiting, savedMessage, cancelledText,
 };

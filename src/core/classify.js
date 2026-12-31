@@ -58,7 +58,7 @@ function withoutAccount(note, { title }) {
 }
 
 // ── Долги: «отдал Акмалю 200$», «Akmalga qarz 500 ming» ──
-const REPAID = /^(долг[а-я]*|верн[а-я]*|возврат[а-я]*|отда[а-я]*|погас[а-я]*|qarz[a-z]*|qaytar[a-z]*|berdim|to'ladim)$/;
+const REPAID = /^(долг[а-я]*|верн[а-я]*|возврат[а-я]*|отда[а-я]*|погас[а-я]*|qarz[a-z]*|qaytar[a-z]*|berdi[a-z]*|berishdi|to'ladim)$/;
 
 // Кроме слов о возврате в сообщении должно быть только имя: «Акмалю на день рождения» — это не долг
 function pickDebt(debts, note) {
@@ -72,10 +72,30 @@ function pickDebt(debts, note) {
   return hits.sort((a, b) => a.parts.length - b.parts.length)[0]?.debt || null;
 }
 
-// «занял у Акмаля 2 млн» — это новый долг, а не расход. По правилам его не завести: имя стоит не в том падеже
+// ── «Жасур вернул 50$»: отдали нам ──
+const THEY = /^(вернули|отдали|qaytardi(lar)?|qaytarishdi|berdi(lar)?|berishdi)$/;
+const GAVE_BACK = /^(вернула?|отдала?)$/;
+
+// Без плюса у суммы имя должно стоять как в названии: «вернул Жасуру» — это уже наш долг
+function pickDebtor({ debts, lent }, note, income) {
+  const debtor = pickDebt(lent, note);
+  if (!debtor || income) return debtor;
+  const words = h.wordsOf(note);
+  if (h.wordsOf(debtor.title).some((part) => words.includes(part))) return words.some((word) => THEY.test(word) || GAVE_BACK.test(word)) ? debtor : null;
+  return !debts.length && words.some((word) => THEY.test(word)) && words.every((word) => REPAID.test(word)) ? debtor : null;
+}
+
+// «занял у Акмаля 2 млн», «дал Акмалю в долг» — это новый долг, а не расход. По правилам его не завести: имя стоит не в том падеже
+const has = (text, ...patterns) => patterns.every((pattern) => pattern.test(h.sameQuotes(text).toLowerCase()));
+
 function isBorrowing(text) {
-  const said = h.sameQuotes(text).toLowerCase();
-  return /(^|\s)(занял|одолжил)[аи]?\s+у\s/.test(said) || (/(^|\s)в долг/.test(said) && /взял/.test(said)) || (/(^|\s)qarz/.test(said) && /(^|\s)oldim/.test(said));
+  return has(text, /(^|\s)(занял|одолжил)[аи]?\s+у\s/) || has(text, /(^|\s)(в долг|взаймы)/, /взял/) || has(text, /(^|\s)qarz/, /(^|\s)oldim/);
+}
+
+// «занял место» — не долг, а «qarzni berdim» — возврат своего
+function isLending(text) {
+  return has(text, /(^|\s)одолжил[аи]?\s+(?!у\s)/) || /(^|\s)[Зз]анял[аи]?\s+[А-ЯЁA-Z]/.test(text)
+    || has(text, /(^|\s)(в долг|взаймы)/, /(^|\s)дал[аи]?(\s|$)/) || has(text, /(^|\s)(qarz|qarzga(\s.*)?)\s+ber/);
 }
 
 // Слова, которых нет в названии: «бензин» для категории «Бензин» повторять незачем
@@ -84,7 +104,7 @@ function extraWords(note, title, keywords = []) {
   return h.wordsOf(note).filter((word) => !parts.some((part) => h.sameWord(word, part)) && !keywords.some((k) => word.startsWith(k)));
 }
 
-// book — { accounts, categories, payments, debts, goals } пользователя: только открытые долги и цели.
+// book — { accounts, categories, payments, debts, lent, goals } пользователя: только открытые долги и цели.
 // expected: true — ждём доход, false — расход, undefined — решаем по словам
 function classify({ amount, currency, note: text, sign }, book, expected) {
   const account = pickAccount(book.accounts, text, currency);
@@ -100,6 +120,8 @@ function classify({ amount, currency, note: text, sign }, book, expected) {
     ...fields,
   });
 
+  const debtor = income !== false && pickDebtor(book, note, income);
+  if (debtor) return { kind: 'returned', debtId: debtor.id, amount, currency, accountId: account?.id };
   if (!income) {
     const payment = pickOnly(book.payments, note, looksLikePayment(amount, currency));
     if (payment) return entry('fixed', payment.title, { paymentId: payment.id, due: payment.nextDue, currency: payment.currency });
@@ -133,4 +155,4 @@ function classifyAll(entries, book, expected) {
   });
 }
 
-module.exports = { classifyAll, pickAccount, isBorrowing };
+module.exports = { classifyAll, pickAccount, isBorrowing, isLending };

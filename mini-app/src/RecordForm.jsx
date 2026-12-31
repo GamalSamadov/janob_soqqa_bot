@@ -23,9 +23,12 @@ function optionsOf({ payments, debts, goals, categories, accounts }, kind, initi
     });
   }
   if (kind === 'debt') {
-    options = debts.filter((debt) => !debt.done || debt.id === initial.debtId).map(({ id, title, left, currency }) => (
-      { ...toOption({ debtId: id, title }), amount: left, currency, accountId: accounts.find((account) => account.currency === currency)?.id }
-    ));
+    options = debts.filter((debt) => !debt.done || debt.id === initial.debtId).map(({ id, title, lent, left, currency }) => {
+      const same = accounts.filter((account) => account.currency === currency);
+      const plan = { amount: left, currency, accountId: lent && same.length > 1 ? undefined : same[0]?.id };
+      if (!lent) return { ...toOption({ debtId: id, title }), ...plan };
+      return { ...toOption({ debtId: id, title: t.returnedBy(title) }), ...plan, fields: { debtId: id, kind: 'returned' } };
+    });
   }
   if (kind === 'goal') options = goals.filter((goal) => !goal.done).map(({ id, title }) => toOption({ goalId: id, title }));
   // общая «Копилка» нужна, только пока нет ни одной цели
@@ -56,8 +59,9 @@ export default function RecordForm({ initial = {}, submitLabel, onSubmit, childr
   // у платежа своя сумма и валюта, но у прошлой оплаты они уже записаны
   const planned = chosen?.id === toOption(initial)?.id ? null : chosen;
 
-  // ── Счёт: расход по умолчанию с основного. Куда пришёл доход и с какого счёта платёж, спрашиваем ──
-  const asks = (isIncoming(kind) || Boolean(planned?.due)) && accounts.length > 1;
+  // ── Счёт: расход по умолчанию с основного. Куда пришли деньги и с какого счёта платёж, спрашиваем ──
+  const incoming = isIncoming(chosen?.fields.kind || kind);
+  const asks = (incoming || Boolean(planned?.due)) && accounts.length > 1;
   const accountId = picked || planned?.accountId || (asks ? null : accounts[0]?.id) || null;
   const currencyOf = (id) => accounts.find((account) => account.id === id)?.currency;
   const currencyWith = (id) => own || planned?.currency || currencyOf(id) || initial.currency || (initial.id ? BASE : shown);
@@ -117,9 +121,9 @@ export default function RecordForm({ initial = {}, submitLabel, onSubmit, childr
   return (
     <form className="stack" onSubmit={submit}>
       <AmountField value={amount} currency={currency} into={currencyOf(accountId)} onChange={setAmount} onCurrency={pickCurrency} />
-      {/* взятое в долг остаётся в своём долге: меняются только сумма, счёт и дата */}
-      {kind !== 'loan' && <Chips label={t.whatIsIt} options={KINDS.map((id) => ({ id, text: t.kinds[id] }))} value={kind} onPick={pickKind} />}
-      {kind && kind !== 'loan' && (
+      {/* взятое, данное и возвращённое остаётся в своём долге: меняются только сумма, счёт и дата */}
+      {(!kind || KINDS.includes(kind)) && <Chips label={t.whatIsIt} options={KINDS.map((id) => ({ id, text: t.kinds[id] }))} value={kind} onPick={pickKind} />}
+      {KINDS.includes(kind) && (
         <div className="choice">
           <Chips label={t.whatFor} options={options} value={choice} onPick={pickOption}>
             {ownName === null
@@ -130,7 +134,7 @@ export default function RecordForm({ initial = {}, submitLabel, onSubmit, childr
         </div>
       )}
       {kind && accountChoice.length > 1 && (
-        <Choice label={isIncoming(kind) ? t.cameTo : t.paidFrom} options={accountChoice} value={accountId} onPick={pickAccount} />
+        <Choice label={incoming ? t.cameTo : t.paidFrom} options={accountChoice} value={accountId} onPick={pickAccount} />
       )}
       {kind && (
         <input className="line" aria-label={t.note} placeholder={t.note} maxLength={120} value={note} onChange={(event) => setNote(event.target.value)} />

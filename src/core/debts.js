@@ -1,8 +1,9 @@
-// Долги: кто одолжил, сколько и когда отдать. Сами деньги — взятые и отданные — записывает ledger.js
+// Долги: кому должны мы и кто должен нам (lent), сколько и до какого дня. Сами деньги, взятые, данные и возвращённые, записывает ledger.js
 const { prisma } = require('../database/connection');
 const Debt = require('../models/Debt');
 const ledger = require('./ledger');
 const { isCurrency } = require('./currency');
+const { debtKinds } = require('./kinds');
 const { InputError, readAmount, readText } = require('./input');
 const h = require('./helpers');
 
@@ -21,21 +22,22 @@ function readDebt(user, body, old) {
   return { title, due, ...(due === old?.due ? {} : { remindedOn: h.todayStr(user.timezone) }) };
 }
 
-// Деньги пришли сейчас (received) — это ещё и запись, она меняет остаток счёта. Давний долг остатки не меняет
+// Деньги взяли или дали сейчас (moved) — это ещё и запись, она меняет остаток счёта. Давний долг остатки не меняет
 function createDebt(user, body, { db, ...options } = {}) {
   if (!isCurrency(body.currency)) throw new InputError('currency');
-  const { currency, received, accountId, date, note } = body;
+  const { currency, moved, accountId, date, note } = body;
+  const lent = Boolean(body.lent);
   const amount = readAmount(body.amount, currency);
-  const data = { ...readDebt(user, body), currency, amount: received ? 0 : amount, userId: user.id, batch: options.batch ?? null };
+  const data = { ...readDebt(user, body), lent, currency, amount: moved ? 0 : amount, userId: user.id, batch: options.batch ?? null };
   const work = async (tx) => {
     const debt = await tx.debt.create({ data });
-    const record = received && (await ledger.record(user, { kind: 'loan', debtId: debt.id, amount, currency, accountId, date, note }, { ...options, db: tx }));
+    const record = moved && (await ledger.record(user, { kind: debtKinds(debt).more, debtId: debt.id, amount, currency, accountId, date, note }, { ...options, db: tx }));
     return { debt, record: record || null };
   };
   return db ? work(db) : prisma.$transaction(work);
 }
 
-// amount — сколько теперь всего. Взятое через приложение правят в самих записях, поэтому меняется только прежняя часть
+// amount — сколько теперь всего. Взятое и данное со счёта правят в самих записях, поэтому меняется только прежняя часть
 async function updateDebt(user, id, body, db = prisma) {
   const debt = await findDebt(user, id, db);
   const currency = !debt.records && isCurrency(body.currency) ? body.currency : debt.currency;
@@ -44,7 +46,7 @@ async function updateDebt(user, id, body, db = prisma) {
   await ledger.settleDebt(db, user, debt.id);
 }
 
-// Долг отдан, но деньги ушли не со счетов или остаток простили: остатки счетов не меняются
+// Долг закрыт, но деньги прошли мимо счетов или остаток простили: остатки счетов не меняются
 async function closeDebt(user, id) {
   const { count } = await prisma.debt.updateMany({ where: { id: Number(id) || 0, userId: user.id, closedAt: null }, data: { closedAt: new Date() } });
   if (!count) throw new InputError('debt', 404);

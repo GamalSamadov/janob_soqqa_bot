@@ -1,7 +1,7 @@
 import { Fragment } from 'react';
 import { Check, Plus, Repeat } from 'lucide-react';
 import { useApp } from '../context';
-import { DebtList, openDebts, owed } from '../debts';
+import { DebtList, openDebts, owed, wordsFor } from '../debts';
 import { convert, dayLabel, dueLabel, shown } from '../format';
 import { t } from '../i18n';
 import { Amount, Empty, Header, RoundButton, Total } from '../ui';
@@ -48,29 +48,31 @@ export default function Payments() {
         </>
       )}
       <Debts />
+      {state.debts.some(({ lent }) => lent) && <Debts lent />}
     </>
   );
 }
 
-// Кому и сколько осталось отдать. Отданное остаётся внизу списком
-function Debts() {
+// Кому и сколько осталось отдать, а с lent — кто должен нам. Возвращённое остаётся внизу списком
+function Debts({ lent = false }) {
   const { state, open } = useApp();
-  const active = openDebts(state);
-  const repaid = state.debts.filter((debt) => debt.done);
-  const total = owed(state);
+  const words = wordsFor({ lent });
+  const active = openDebts(state, lent);
+  const closed = state.debts.filter((debt) => debt.lent === lent && debt.done);
 
   return (
     <>
       <div className="header">
-        <h2>{t.kinds.debt}</h2>
-        <RoundButton Icon={Plus} label={t.addDebt} onClick={() => open('debtForm')} />
+        <h2>{words.title}</h2>
+        <RoundButton Icon={Plus} label={words.add} onClick={() => (lent ? open('accountForm', { lent }) : open('debtForm'))} />
       </div>
-      {active.length > 1 && <p className="total"><Total {...total} /> <small>{t.leftToPay}</small></p>}
-      {active.length > 0 ? <DebtList debts={active} /> : <p className="hint">{t.debtsEmpty}</p>}
-      {repaid.length > 0 && (
+      {active.length > 1 && <p className="total"><Total {...owed(state, lent)} /> <small>{words.left}</small></p>}
+      {active.length > 0 && <DebtList debts={active} />}
+      {!active.length && !lent && <p className="hint">{t.debtsEmpty}</p>}
+      {closed.length > 0 && (
         <>
-          <h2>{t.repaid}</h2>
-          <DebtList debts={repaid} />
+          <h2>{words.less}</h2>
+          <DebtList debts={closed} />
         </>
       )}
     </>

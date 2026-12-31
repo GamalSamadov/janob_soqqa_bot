@@ -46,8 +46,8 @@ export function parseAmount(text) {
 }
 
 export const TYPE_LABEL = { INCOME: 'Доход', EXPENSE: 'Расход', SAVING: 'Накопления' };
-export const TYPE_CLASS = { INCOME: 'income', EXPENSE: 'expense', SAVING: 'saving', LOAN: 'income' };
-export const TYPE_SIGN = { INCOME: '+', EXPENSE: '−', SAVING: '→ ', LOAN: '+' };
+export const TYPE_CLASS = { INCOME: 'income', EXPENSE: 'expense', SAVING: 'saving', LOAN: 'income', LENT: 'expense' };
+export const TYPE_SIGN = { INCOME: '+', EXPENSE: '−', SAVING: '→ ', LOAN: '+', LENT: '−' };
 // Те же группы, что в src/core/kinds.js
 export const KINDS = {
   income: { label: 'Доход', type: 'INCOME' },

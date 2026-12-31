@@ -35,12 +35,17 @@ const SCREENS = {
 };
 const REFRESH_MS = 60 * 1000;
 
-// Кнопки бота открывают приложение сразу на нужной вкладке (?tab=day) или на странице голосовых (?page=voice)
+// Кнопки бота открывают приложение сразу на нужной вкладке (?tab=day) или странице (?page=voice)
+const PAGES = {
+  voice: [{ name: 'overview' }, { name: 'settings' }, { name: 'voice' }],
+  debt: [{ name: 'payments' }, { name: 'debtForm' }],
+  lent: [{ name: 'overview' }, { name: 'accountForm', props: { lent: true } }],
+};
+
 function startStack() {
   const params = new URLSearchParams(window.location.search);
-  const tab = TABS.some(({ id }) => id === params.get('tab')) ? params.get('tab') : 'overview';
-  const pages = params.get('page') === 'voice' ? ['settings', 'voice'] : [];
-  return [tab, ...pages].map((name) => ({ name, scroll: 0 }));
+  const tab = TABS.find(({ id }) => id === params.get('tab')) || TABS[0];
+  return (PAGES[params.get('page')] || [{ name: tab.id }]).map((entry) => ({ ...entry, scroll: 0 }));
 }
 
 export default function App() {
