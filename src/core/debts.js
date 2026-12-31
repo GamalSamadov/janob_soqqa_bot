@@ -26,7 +26,7 @@ function createDebt(user, body, { db, ...options } = {}) {
   if (!isCurrency(body.currency)) throw new InputError('currency');
   const { currency, received, accountId, date, note } = body;
   const amount = readAmount(body.amount, currency);
-  const data = { ...readDebt(user, body), currency, amount: received ? 0 : amount, userId: user.id };
+  const data = { ...readDebt(user, body), currency, amount: received ? 0 : amount, userId: user.id, batch: options.batch ?? null };
   const work = async (tx) => {
     const debt = await tx.debt.create({ data });
     const record = received && (await ledger.record(user, { kind: 'loan', debtId: debt.id, amount, currency, accountId, date, note }, { ...options, db: tx }));

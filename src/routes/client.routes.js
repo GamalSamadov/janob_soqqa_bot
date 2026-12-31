@@ -40,5 +40,7 @@ router.post('/debts/:id/done', reply(client.closeDebt));
 router.post('/debts/:id/reopen', reply(client.reopenDebt));
 
 router.patch('/settings', reply(client.updateSettings));
+router.post('/voice', reply(client.connectVoice));
+router.delete('/voice', reply(client.disconnectVoice));
 
 module.exports = router;

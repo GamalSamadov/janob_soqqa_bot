@@ -69,6 +69,7 @@ model Account {
   balance      Float         @default(0)
   balanceAt    DateTime      @default(now())
   balanceDay   String
+  batch        Int? // как в Transaction
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   transactions Transaction[]
@@ -144,6 +145,7 @@ model Payment {
   auto         Boolean       @default(false) // списывается само: записываем расход без напоминаний
   remindedOn   String? // день, когда бот напоминал в последний раз
   isActive     Boolean       @default(true)
+  batch        Int? // как в Transaction
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   transactions Transaction[]
@@ -160,6 +162,7 @@ model Goal {
   amount       Float
   currency     String        @default("UZS")
   doneAt       DateTime? // куплено
+  batch        Int? // как в Transaction
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   transactions Transaction[]
@@ -180,6 +183,7 @@ model Debt {
   due          String? // YYYY-MM-DD, когда отдать
   remindedOn   String? // день, когда бот напоминал в последний раз
   closedAt     DateTime? // отдан
+  batch        Int? // как в Transaction
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   transactions Transaction[]

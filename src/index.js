@@ -2,6 +2,7 @@ const config = require('./config/default');
 const bot = require('./core/bot');
 const { app, WEBHOOK_PATH, webhookSecret } = require('./app');
 const { connectDatabase, disconnectDatabase } = require('./database/connection');
+const { settled } = require('./controllers/assistantController');
 const { registerBotRoutes } = require('./routes/bot.routes');
 const { startRates } = require('./core/rates');
 const { startScheduler } = require('./core/scheduler');
@@ -50,6 +51,8 @@ async function main() {
 
 async function shutdown() {
   await bot.stop().catch(() => {});
+  // голосовое, которое уже разбираем, дослушиваем: через 10 секунд Docker остановит нас сам
+  await Promise.race([settled(), new Promise((resolve) => setTimeout(resolve, 8000))]);
   await disconnectDatabase().catch(() => {});
   process.exit(0);
 }

@@ -31,6 +31,11 @@ export function onBackButton(handler) {
   };
 }
 
+// В обычном браузере, а не внутри Telegram: там человек обычно уже вошёл на сайт
+export function openLink(url) {
+  tg.openLink(url);
+}
+
 export function vibrate(type) {
   try {
     tg?.HapticFeedback?.notificationOccurred(type);

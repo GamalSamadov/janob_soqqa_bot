@@ -18,7 +18,7 @@
     "admin": "npm run dev --prefix admin-panel",
     "dev": "concurrently -k -n SERVER,APP,ADMIN -c green,cyan,magenta \"npm:server\" \"npm:app\" \"npm:admin\"",
     "tunnel": "ngrok http 5173",
-    "test": "node --test test/*.test.js"
+    "test": "node --test --test-concurrency=1 test/*.test.js"
   },
   "prisma": {
     "seed": "node prisma/seed.js"

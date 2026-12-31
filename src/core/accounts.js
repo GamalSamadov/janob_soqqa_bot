@@ -40,12 +40,12 @@ function balanceNow(user, value, currency) {
   return { balance, balanceAt: new Date(), balanceDay: h.todayStr(user.timezone) };
 }
 
-async function createAccount(user, body, db = prisma) {
+async function createAccount(user, body, { batch = null, db = prisma } = {}) {
   if (!isCurrency(body.currency)) throw new InputError('currency');
   const { currency } = body;
   const [total, main] = await Promise.all([Account.count(user.id, db), Account.findMain(user.id, db)]);
   const account = await db.account.create({
-    data: { ...readAccount(body), ...balanceNow(user, body.balance, currency), currency, tone: total, isMain: !main, userId: user.id },
+    data: { ...readAccount(body), ...balanceNow(user, body.balance, currency), currency, tone: total, isMain: !main, userId: user.id, batch },
   });
   if (main && body.isMain) await Account.setMain(user.id, account.id, db);
   return account;
@@ -66,8 +66,7 @@ async function closeAccount(user, id) {
     const account = await findAccount(user, id, db);
     await db.account.update({ where: { id: account.id }, data: { isActive: false, isMain: false } });
     await db.payment.updateMany({ where: { accountId: account.id }, data: { accountId: null } });
-    const next = account.isMain && (await Account.findMain(user.id, db));
-    if (next) await Account.setMain(user.id, next.id, db);
+    if (account.isMain) await Account.keepMain(user.id, db);
   });
 }
 
@@ -75,10 +74,11 @@ async function closeAccount(user, id) {
 async function readTransfer(user, body, db) {
   const [from, to] = await Promise.all([findAccount(user, body.fromId, db), findAccount(user, body.toId, db)]);
   if (from.id === to.id) throw new InputError('sameAccount');
-  const sent = readAmount(body.sent, from.currency);
-  // сколько пришло, при обмене могли не указать: тогда считаем по курсу
-  const received = body.received || convert(sent, from.currency, to.currency, await ratesOf(db));
-  return { fromId: from.id, toId: to.id, sent, received: readAmount(received, to.currency), date: readDay(user, body.date) };
+  // при обмене могли назвать только одну сумму: вторую считаем по курсу
+  const rates = await ratesOf(db);
+  const sent = readAmount(body.sent || convert(body.received, to.currency, from.currency, rates), from.currency);
+  const received = readAmount(body.received || convert(sent, from.currency, to.currency, rates), to.currency);
+  return { fromId: from.id, toId: to.id, sent, received, date: readDay(user, body.date) };
 }
 
 async function transfer(user, body, { batch = null, db = prisma } = {}) {
@@ -86,7 +86,7 @@ async function transfer(user, body, { batch = null, db = prisma } = {}) {
 }
 
 async function findTransfer(user, id) {
-  const found = await prisma.transfer.findFirst({ where: { id: Number(id) || 0, userId: user.id } });
+  const found = await prisma.transfer.findFirst({ where: { id: Number(id) || 0, userId: user.id }, include: { from: true, to: true } });
   if (!found) throw new InputError('transfer', 404);
   return found;
 }
@@ -97,8 +97,9 @@ async function updateTransfer(user, id, body) {
 }
 
 async function removeTransfer(user, id) {
-  const { id: found } = await findTransfer(user, id);
-  await prisma.transfer.deleteMany({ where: { id: found } });
+  const found = await findTransfer(user, id);
+  await prisma.transfer.deleteMany({ where: { id: found.id } });
+  return found;
 }
 
 module.exports = { accountsOf, findAccount, createAccount, updateAccount, closeAccount, transfer, updateTransfer, removeTransfer };

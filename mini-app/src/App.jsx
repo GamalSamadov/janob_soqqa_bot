@@ -19,6 +19,7 @@ import DebtForm from './pages/DebtForm';
 import DebtPage from './pages/DebtPage';
 import TransferPage from './pages/TransferPage';
 import Settings from './pages/Settings';
+import Voice from './pages/Voice';
 
 const TABS = [
   { id: 'overview', Icon: Wallet },
@@ -30,13 +31,16 @@ const SCREENS = {
   overview: Overview, day: Day, payments: Payments, goals: Goals,
   group: Group, record: RecordPage, payment: PaymentPage, goal: GoalPage, settings: Settings,
   account: AccountPage, accountForm: AccountForm, transfer: TransferPage, debt: DebtPage, debtForm: DebtForm,
+  voice: Voice,
 };
 const REFRESH_MS = 60 * 1000;
 
-// Кнопка «Записать» из вечернего вопроса открывает приложение сразу на нужной вкладке
-function startTab() {
-  const tab = new URLSearchParams(window.location.search).get('tab');
-  return TABS.some(({ id }) => id === tab) ? tab : 'overview';
+// Кнопки бота открывают приложение сразу на нужной вкладке (?tab=day) или на странице голосовых (?page=voice)
+function startStack() {
+  const params = new URLSearchParams(window.location.search);
+  const tab = TABS.some(({ id }) => id === params.get('tab')) ? params.get('tab') : 'overview';
+  const pages = params.get('page') === 'voice' ? ['settings', 'voice'] : [];
+  return [tab, ...pages].map((name) => ({ name, scroll: 0 }));
 }
 
 export default function App() {
@@ -45,7 +49,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
   // Вкладка и страницы, открытые поверх неё: нижние не закрываются, поэтому недописанное не теряется
-  const [stack, setStack] = useState(() => [{ name: startTab(), scroll: 0 }]);
+  const [stack, setStack] = useState(startStack);
   const loadedAt = useRef(0);
   const top = stack.length - 1;
   const nested = top > 0;
@@ -95,6 +99,7 @@ export default function App() {
 
   // Вернёт null, если не получилось: форма остаётся заполненной, можно повторить
   const change = async (method, path, body) => {
+    setNotice(null);
     try {
       const next = await load(method, path, body, state.month.month);
       vibrate('success');
@@ -108,7 +113,8 @@ export default function App() {
 
   useEffect(() => {
     if (!notice) return undefined;
-    const timer = setTimeout(() => setNotice(null), notice.undo ? 6000 : 3000);
+    // длинный текст нужно успеть прочитать
+    const timer = setTimeout(() => setNotice(null), notice.undo ? 6000 : Math.max(3000, notice.text.length * 90));
     return () => clearTimeout(timer);
   }, [notice]);
 

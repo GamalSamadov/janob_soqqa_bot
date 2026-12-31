@@ -2,9 +2,11 @@ require('dotenv').config({ quiet: true });
 const crypto = require('crypto');
 const fs = require('fs');
 
-// Сюда ложится токен, который владелец вставил на странице /token
+// Сюда ложится то, что владелец вставил сам: токен на странице /token и ключ OpenAI в приложении
 const tokenFile = '/data/bot-token';
-const botToken = process.env.BOT_TOKEN || (fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, 'utf8').trim() : '');
+const openaiKeyFile = '/data/openai-key';
+const saved = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '');
+const botToken = process.env.BOT_TOKEN || saved(tokenFile);
 // Номер бота, первая часть токена. С ним сервер запускается и без токена: Mini App работает, а бот пока молчит
 const botId = process.env.BOT_ID || botToken.split(':')[0];
 
@@ -32,6 +34,9 @@ module.exports = {
   serverUrl: (process.env.SERVER_URL || '').trim().replace(/\/+$/, ''),
   // Без пароля админка закрыта
   adminPassword: process.env.ADMIN_PASSWORD || '',
+  // Пока ключа нет, голосовые не разбираем, а сообщения понимаем по простым правилам
+  openaiKey: process.env.OPENAI_API_KEY || saved(openaiKeyFile),
+  openaiKeyFile: process.env.OPENAI_API_KEY ? null : openaiKeyFile,
   timezone: process.env.TIMEZONE || 'Asia/Tashkent',
   defaultReminderTime: process.env.DEFAULT_REMINDER_TIME || '20:00',
   miniAppPort: 5173,

@@ -1,0 +1,214 @@
+// Сообщения бота: из чего складывается текст и какие под ним кнопки
+const Debt = require('../models/Debt');
+const { accountsOf } = require('./accounts');
+const { BASE } = require('./currency');
+const { SPENDING, isIncoming, titleOf, spentOf } = require('./kinds');
+const { periodOf, totalOf } = require('./overview');
+const { getWebAppUrl } = require('./webapp');
+const h = require('./helpers');
+
+const e = h.escapeHtml;
+const HTML = { parse_mode: 'HTML' };
+const MAX_LINES = 15;
+// В одно сообщение Telegram помещается 4096 знаков
+const MAX_ROWS = 30;
+const MAX_QUOTE = 900;
+
+// ── Кнопки ─────────────────────────────────────────────────────
+function keyboard(...rows) {
+  return { reply_markup: { inline_keyboard: rows.filter((row) => row?.length) } };
+}
+
+// Кнопки по две в ряд
+function pairs(buttons) {
+  return buttons.flatMap((button, i) => (i % 2 ? [] : [buttons.slice(i, i + 2)]));
+}
+
+function appButton(text, path = '') {
+  const url = getWebAppUrl();
+  return url ? [{ text, web_app: { url: url + path } }] : null;
+}
+
+// Счета, где уже лежат деньги в этой валюте, идут первыми
+function accountButtons(accounts, action, currency) {
+  const other = (account) => Number(account.currency !== currency);
+  return pairs([...accounts].sort((a, b) => other(a) - other(b)).map((account) => ({ text: accountName(account), callback_data: `${action}:${account.id}` })));
+}
+
+// ── Строки ─────────────────────────────────────────────────────
+function examples(t) {
+  return t.examples.map((text) => `<code>${text}</code>`).join('\n');
+}
+
+// today передают, когда записи могут быть за разные дни: тогда у прошлых видна дата
+function when({ date }, t, today) {
+  return today && date !== today ? `, ${t.day(date)}` : '';
+}
+
+function entryLine(tx, t, today) {
+  const note = tx.note ? `, ${e(tx.note)}` : '';
+  return `${e(titleOf(tx, t))}${note}${when(tx, t, today)}: ${isIncoming(tx) ? '+' : '−'}${t.money(tx.value ?? tx.amount, tx.currency || BASE)}`;
+}
+
+function transferLine({ from, to, sent, received, date }, t, today) {
+  const got = from.currency === to.currency ? '' : ` → ${t.money(received, to.currency)}`;
+  return `${e(from.title)} → ${e(to.title)}${when({ date }, t, today)}: ${t.money(sent, from.currency)}${got}`;
+}
+
+function debtLine({ title, amount, left, currency, due }, today, t) {
+  const part = left < amount ? ` (${t.debtWas(t.money(amount, currency))})` : '';
+  return `${e(title)}: <b>${t.money(left, currency)}</b>${part}${due ? `, ${t.payBack(due, today)}` : ''}`;
+}
+
+function accountName({ title, digits }) {
+  return digits ? `${title} •• ${digits}` : title;
+}
+
+function accountLine(account, t) {
+  return `${e(accountName(account))}: <b>${t.money(account.balance, account.currency)}</b>`;
+}
+
+// Строка о том, что завели или исправили. Остаток счёта в сообщении есть и так
+const LINES = {
+  account: (account, t) => t.lines.account(e(accountName(account))),
+  payment: ({ title, amount, currency, period, nextDue }, t, today) => t.lines.payment(e(title), t.money(amount, currency), t.periods[period], t.due(nextDue, today)),
+  goal: ({ title, amount, currency, doneAt }, t) => (doneAt ? t.lines.bought(e(title)) : t.lines.goal(e(title), t.money(amount, currency))),
+  debt: ({ title, closedAt, ...debt }, t, today) => (closedAt ? t.debtClosed(e(title)) : debtLine({ ...debt, title: t.debtRecords.debt(title) }, today, t)),
+  record: entryLine,
+  transfer: transferLine,
+};
+
+function totalLines(sums, t) {
+  return [`${t.income}: <b>${t.money(sums.income)}</b>`, `${t.spent}: <b>${t.money(spentOf(sums))}</b>`];
+}
+
+// Общий остаток складывается по курсу, поэтому с другими валютами он приблизительный
+function totalText(accounts, t) {
+  const foreign = accounts.some(({ currency, balance }) => currency !== BASE && balance);
+  return `<b>${foreign ? '≈ ' : ''}${t.money(totalOf(accounts))}</b>`;
+}
+
+// Пока счетов нет, остаток ничего не значит
+function leftLines(accounts, t) {
+  return accounts.length ? [`${t.left}: ${totalText(accounts, t)}`] : [];
+}
+
+// Слова из голосового под ответом, свёрнутые: по ним видно, что расслышал бот
+function quoted(text) {
+  return `<blockquote expandable>${e(text.length > MAX_QUOTE ? `${text.slice(0, MAX_QUOTE)}…` : text)}</blockquote>`;
+}
+
+const joinBlocks = (blocks) => blocks.filter((lines) => lines.length).map((lines) => lines.join('\n')).join('\n\n');
+
+// ── День, период, ответ на вопрос «сколько» ────────────────────
+async function dayText(user, day, title, t) {
+  const [{ sums, rows }, accounts] = await Promise.all([periodOf(user, day, day), accountsOf(user)]);
+  const lines = rows.slice(0, MAX_LINES).map((tx) => entryLine(tx, t));
+  if (rows.length > MAX_LINES) lines.push(t.more(rows.length - MAX_LINES));
+  return joinBlocks([[`<b>${title}</b>`], lines.length ? lines : [t.nothing], [...totalLines(sums, t), ...leftLines(accounts, t)]]);
+}
+
+async function periodText(user, from, to, title, t) {
+  const [{ sums, rows }, accounts] = await Promise.all([periodOf(user, from, to), accountsOf(user)]);
+  if (!rows.length) return null;
+  const spent = spentOf(sums);
+  const groups = SPENDING.filter((kind) => sums[kind] > 0)
+    .map((kind) => `${t.kinds[kind]}: ${h.formatNumber(sums[kind])}, ${Math.round((sums[kind] / spent) * 100)}%`);
+  return joinBlocks([[`<b>${title}</b>`], totalLines(sums, t), groups, leftLines(accounts, t)]);
+}
+
+function periodName(from, to, today, t) {
+  const year = (day) => (day.slice(0, 4) === today.slice(0, 4) ? '' : ` ${day.slice(0, 4)}`);
+  if (from === to) return t.day(from) + year(from);
+  const wholeMonth = from === h.monthStart(from) && (to === h.monthEnd(from) || (to === today && from === h.monthStart(today)));
+  return wholeMonth ? t.month(from) + year(from) : `${t.day(from)}${year(from)} — ${t.day(to)}${year(to)}`;
+}
+
+function sumByTitle(rows, t) {
+  const sums = new Map();
+  for (const tx of rows) sums.set(titleOf(tx, t), (sums.get(titleOf(tx, t)) || 0) + tx.amount);
+  return [...sums].sort(([, a], [, b]) => b - a);
+}
+
+// Сколько ушло и пришло за период. match оставляет только то, о чём спросили: например, бензин
+async function reportText(user, { from, to, match }, t) {
+  const today = h.todayStr(user.timezone);
+  const { rows: all } = await periodOf(user, from, to);
+  const rows = match ? all.filter(match) : all;
+  // «за всё время» начинается с первой записи
+  const first = all.at(-1)?.date;
+  const title = periodName(first && from < h.monthStart(first) ? first : from, to, today, t);
+  if (!rows.length) return `<b>${title}</b>\n${t.nothing}`;
+
+  const total = (list) => t.money(list.reduce((sum, { amount }) => sum + amount, 0));
+  const lines = match
+    ? rows.map((tx) => entryLine(tx, t, today))
+    : sumByTitle(rows.filter((tx) => !isIncoming(tx)), t).map(([name, sum]) => `${e(name)}: ${t.money(sum)}`);
+  const income = rows.filter(({ type }) => type === 'INCOME');
+  const spent = rows.filter((tx) => !isIncoming(tx));
+  return joinBlocks([
+    [`<b>${title}</b>`],
+    [...(income.length || !match ? [`${t.income}: <b>${total(income)}</b>`] : []), ...(spent.length || !match ? [`${t.spent}: <b>${total(spent)}</b>`] : [])],
+    [...lines.slice(0, MAX_LINES), ...(lines.length > MAX_LINES ? [t.more(lines.length - MAX_LINES)] : [])],
+  ]);
+}
+
+// ── Что записано и сколько теперь на счетах ────────────────────
+// Деньги пришли, но пользователь не сказал, на какой счёт
+const isWaiting = (tx) => isIncoming(tx) && !tx.accountId;
+
+// Сколько ещё отдавать тем, чей долг изменила запись
+function debtsLeft(debts, records, t) {
+  const ids = new Set(records.map((tx) => tx.debtId).filter(Boolean));
+  return debts.filter(({ id }) => ids.has(id))
+    .map(({ title, left, currency }) => (left ? t.debtLeft(e(title), t.money(left, currency)) : t.debtClosed(e(title))));
+}
+
+// made — всё, что появилось из одного сообщения, по видам, как в batch.js.
+// changed и removed — исправленное и удалённое: [['record', запись], …]
+async function savedMessage({ user, t }, made, { changed = [], removed = [] } = {}) {
+  const today = h.todayStr(user.timezone);
+  const [accounts, debts] = await Promise.all([accountsOf(user), Debt.listByUser(user.id)]);
+  const fresh = { account: accounts, debt: debts };
+  const line = ([name, row]) => LINES[name](fresh[name]?.find(({ id }) => id === row.id) || row, t, today);
+  const more = (rows) => (rows.length > MAX_ROWS ? [t.more(rows.length - MAX_ROWS)] : []);
+  const block = (title, rows) => (rows.length ? [`<b>${title}</b>`, ...rows.slice(0, MAX_ROWS).map(line), ...more(rows)] : []);
+
+  const added = Object.keys(LINES).flatMap((name) => (made[name] || []).map((row) => [name, row]));
+  const all = [...added, ...changed, ...removed];
+  const recordsOf = (rows) => rows.filter(([name]) => name === 'record').map(([, tx]) => tx);
+  const records = recordsOf(all);
+  const isTouched = ({ id }) => all.some(([name, row]) => (name === 'account' ? row.id === id : [row.accountId, row.fromId, row.toId].includes(id)));
+  const touched = accounts.filter(isTouched);
+
+  const paid = (made.record || []).filter((tx) => tx.payment).map(({ payment, paymentDue }) => t.next(e(payment.title), h.nextDue(paymentDue, payment.period, payment.dueDay)));
+  const owed = debtsLeft(debts.filter(({ id }) => !(made.debt || []).some((debt) => debt.id === id)), records, t);
+  const left = accounts.length === 1 && records.length ? leftLines(accounts, t) : touched.map((account) => accountLine(account, t));
+  const waiting = accounts.length > 0 && recordsOf([...added, ...changed]).find(isWaiting);
+  const question = waiting ? [`<b>${records.length > 1 ? `${e(titleOf(waiting, t))}. ` : ''}${t.whereTo}</b>`] : [];
+  const text = joinBlocks([
+    block(t.saved, added), block(t.changed, changed), block(t.removed, removed),
+    [...paid, ...owed], left, question,
+  ]);
+
+  const batch = added.find(([, row]) => row.batch)?.[1].batch;
+  const buttons = batch ? [{ text: t.buttons.undo, callback_data: `undo:${batch}` }] : [];
+  // перенести на другой счёт можно, если все записи с одного
+  const same = (made.record || []).length > 0 && !changed.length && added.every(([name]) => name === 'record') && touched.length === 1;
+  if (batch && !waiting && accounts.length > 1 && same) buttons.push({ text: t.buttons.account, callback_data: `mv:${batch}` });
+  const rows = [...(waiting ? accountButtons(accounts, `to:${waiting.id}`, waiting.currency) : []), buttons];
+  return [text, { ...HTML, ...keyboard(...rows) }];
+}
+
+async function cancelledText({ user, t }, removed) {
+  const today = h.todayStr(user.timezone);
+  // взятое в долг через это сообщение видно по самой записи
+  const debt = removed.debt.filter(({ amount }) => amount).map((row) => ({ ...row, left: row.amount }));
+  const lines = Object.entries(LINES).flatMap(([name, line]) => ({ ...removed, debt })[name].map((row) => line(row, t, today)));
+  return lines.length ? [`<b>${t.cancelled}</b>`, ...lines].join('\n') : t.gone;
+}
+
+module.exports = {
+  e, HTML, keyboard, pairs, appButton, accountButtons, examples, entryLine, debtLine, accountLine, totalText,
+  quoted, dayText, periodText, reportText, isWaiting, savedMessage, cancelledText,
+};

@@ -13,6 +13,7 @@ module.exports = {
 
   // ── Дни ──
   day,
+  weekdays: ['yakshanba', 'dushanba', 'seshanba', 'chorshanba', 'payshanba', 'juma', 'shanba'],
   month(date) {
     const name = MONTHS[h.partsOf(date).month];
     return name[0].toUpperCase() + name.slice(1);
@@ -43,6 +44,7 @@ module.exports = {
     goal: 'Maqsadlar',
     invest: 'Investitsiya',
   },
+  lent: 'Qarzga berdim',
   debtRecords: { loan: (who) => `Qarzga olindi (${who})`, debt: (who) => `Qarz (${who})` },
   names: {
     'Семья': 'Oila',
@@ -87,6 +89,8 @@ module.exports = {
     other: 'Boshqa',
     paid: (title) => `To‘landi: ${title}`,
     repaid: (who) => `Qaytarildi: ${who}`,
+    voice: 'Ulash',
+    topUp: 'To‘ldirish',
   },
 
   // ── Знакомство ──
@@ -108,9 +112,32 @@ module.exports = {
     app: 'Hisoblar, to‘lovlar, qarzlar, maqsadlar va kechki savol vaqti ilovada, tugmasi yozish maydonining chap tomonida.',
   },
 
+  // ── Голосовые и ИИ ──
+  ai: {
+    help: 'Qancha topganingiz, sarflaganingiz, qarzga olganingiz yoki o‘tkazganingizni ovozli xabarda ayting yoki yozing, hammasini o‘zim ajratib, hisoblab chiqaman. Yozuvni tuzatish, hisob, to‘lov yoki qarz qo‘shish va bir oyda qancha ketganini so‘rash ham mumkin. O‘zbekcha, ruscha yoki aralash gapiravering.',
+    evening: 'Ovozli xabarda ayting yoki yozing, hammasini yozib qo‘yaman.',
+    nothing: 'Bu yerda yoziladigan narsa yo‘q. Masalan, shunday ayting:',
+    notDone: 'Bo‘lmadi:',
+    simple: 'Oddiy qoidalar bo‘yicha yozyapman, natijani tekshiring.',
+    again: 'Hech narsa yozilmadi. Ovozli xabarni keyinroq yana yuboring yoki yozib yuboring.',
+    ownerOnly: 'Ovozli xabarlarni faqat bot egasidan qabul qilaman. Yozib yuboring, kiritib qo‘yaman.',
+    noKey: 'Ovozli xabarlarni tushunishim uchun sun’iy intellekt kerak. U ilovada bir marta ulanadi.',
+    tooLong: 'Yozuv juda uzun. 10 daqiqagacha bo‘lgan ovozli xabar yuboring.',
+    notHeard: 'So‘zlar eshitilmadi. Yana bir marta ayting yoki yozing.',
+  },
+
   // ── Записи ──
   saved: 'Yozildi',
+  changed: 'Tuzatildi',
+  removed: 'O‘chirildi',
   cancelled: 'Bekor qilindi',
+  lines: {
+    account: (title) => `«${title}» hisobi`,
+    payment: (title, money, period, due) => `«${title}» to‘lovi: ${period} ${money}, muddati ${due}`,
+    goal: (title, money) => `«${title}» maqsadi: ${money}`,
+    bought: (title) => `Sotib olindi: ${title}`,
+  },
+  periods: { week: 'har hafta', month: 'har oy', quarter: 'har chorakda', year: 'har yili' },
   gone: 'Bu yozuvlar allaqachon o‘chirilgan.',
   next: (title, date) => `${title}, keyingi to‘lov: ${day(date)}`,
   whatIsIt: (money) => `${money}. Bu nima?`,
@@ -129,7 +156,7 @@ module.exports = {
   noDebts: 'Qarz yo‘q. Yangi qarz ilovada, «To‘lovlar» bo‘limida qo‘shiladi.',
   newDebt: 'Yangi qarz ilovada qo‘shiladi: kim berdi, qancha va qachon qaytarish kerak. Bu xabardan hech narsa yozilmadi.',
   todayTitle: (date) => `Bugun, ${day(date)}`,
-  nothingToday: 'Hech narsa yozilmagan.',
+  nothing: 'Hech narsa yozilmagan.',
   more: (count) => `…va yana ${count} ta`,
   last7: (from, to) => `7 kun: ${day(from)} — ${day(to)}`,
   nothingLast7: 'Oxirgi 7 kunda hech narsa yozilmagan.',
@@ -178,5 +205,11 @@ module.exports = {
     goal: 'Maqsad topilmadi',
     goalTitle: 'Nimaga yig‘ayotganingizni yozing',
     time: 'Vaqtni SS:DD shaklida yozing',
+    owner: 'Buni faqat bot egasi qila oladi',
+    keyFormat: 'Bu OpenAI kalitiga o‘xshamaydi, u sk- bilan boshlanadi',
+    aiKey: 'OpenAI kalitni qabul qilmayapti: uni to‘liq nusxalang yoki yangisini yarating',
+    aiMoney: 'OpenAI hisobida pul yo‘q',
+    aiDown: 'OpenAI hozir javob bermayapti',
+    aiUnclear: 'Sun’iy intellekt buni tushuna olmadi',
   },
 };

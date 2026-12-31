@@ -1,4 +1,5 @@
 const bot = require('../core/bot');
+const assistantController = require('../controllers/assistantController');
 const botController = require('../controllers/botController');
 
 // Список команд с описаниями — в src/i18n, поле commands
@@ -16,6 +17,7 @@ function registerBotRoutes() {
 
   bot.on('callback_query:data', botController.onCallback);
   bot.on('message:text', botController.onText);
+  bot.on(['message:voice', 'message:audio', 'message:video_note'], assistantController.onVoice);
 }
 
 module.exports = { registerBotRoutes };

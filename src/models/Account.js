@@ -38,8 +38,14 @@ async function setMain(userId, id, db = prisma) {
   await db.account.update({ where: { id }, data: { isMain: true } });
 }
 
+// Основного счёта больше нет — им становится следующий
+async function keepMain(userId, db = prisma) {
+  const next = await findMain(userId, db);
+  if (next && !next.isMain) await setMain(userId, next.id, db);
+}
+
 function count(userId, db = prisma) {
   return db.account.count({ where: { userId } });
 }
 
-module.exports = { listWithBalance, listActive, findActive, findMain, setMain, count };
+module.exports = { listWithBalance, listActive, findActive, findMain, setMain, keepMain, count };

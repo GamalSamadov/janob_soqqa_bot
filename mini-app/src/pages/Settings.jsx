@@ -1,10 +1,11 @@
 import { useState } from 'react';
+import { ArrowRight } from 'lucide-react';
 import { useApp } from '../context';
 import { LANGUAGES, t } from '../i18n';
 import { Choice, Field, Header, Submit, Toggle } from '../ui';
 
 export default function Settings() {
-  const { state, change, back, notify } = useApp();
+  const { state, change, open, back, notify } = useApp();
   const { settings } = state;
   const [remindersOn, setRemindersOn] = useState(settings.remindersOn);
   const [reminderTime, setReminderTime] = useState(settings.reminderTime);
@@ -33,6 +34,12 @@ export default function Settings() {
           value={settings.language}
           onPick={(language) => change('PATCH', '/settings', { language })}
         />
+        {state.voice && (
+          <button type="button" className="toggle" onClick={() => open('voice')}>
+            <span>{t.voice}<small>{state.voice.on ? t.voiceOn : t.voiceOff}</small></span>
+            <ArrowRight size={20} />
+          </button>
+        )}
         <Toggle label={t.evening} hint={t.eveningHint} value={remindersOn} onChange={setRemindersOn} />
         {remindersOn && (
           <Field label={t.eveningTime}>

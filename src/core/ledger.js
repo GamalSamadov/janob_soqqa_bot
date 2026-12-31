@@ -175,7 +175,7 @@ async function create(db, user, input, { source = 'app', batch = null }) {
   return tx;
 }
 
-// options: source — откуда запись, batch — номер сообщения боту: по нему отменяют всё, что записано вместе
+// options: source — откуда запись, batch — номер сообщения боту: по нему отменяют всё, что записано вместе (batch.js)
 function record(user, input, options = {}) {
   return atomic(options.db, (db) => create(db, user, input, options));
 }
@@ -221,22 +221,7 @@ function remove(user, id, options = {}) {
   });
 }
 
-// ── Всё, что записано одним сообщением боту ────────────────────
-function listBatch(user, batch) {
-  return prisma.transaction.findMany({ where: { userId: user.id, batch }, include: RELATIONS, orderBy: { id: 'asc' } });
-}
-
-function removeBatch(user, batch) {
-  return prisma.$transaction(async (db) => {
-    const rows = await db.transaction.findMany({ where: { userId: user.id, batch }, select: { id: true }, orderBy: { id: 'asc' } });
-    const records = [];
-    for (const { id } of rows) records.push(await remove(user, id, { db }));
-    const transfers = await db.transfer.findMany({ where: { userId: user.id, batch }, include: { from: true, to: true } });
-    await db.transfer.deleteMany({ where: { userId: user.id, batch } });
-    return { records, transfers };
-  });
-}
-
+// ── Перенести на другой счёт ───────────────────────────────────
 // Деньги пришли на другой счёт или ушли с другого
 function moveTo(user, ids, accountId, options = {}) {
   return atomic(options.db, async (db) => {
@@ -308,4 +293,4 @@ function reopenGoal(user, id) {
   });
 }
 
-module.exports = { record, recordAll, replace, remove, listBatch, removeBatch, moveTo, settleDebt, pay, settleAuto, completeGoal, reopenGoal };
+module.exports = { record, recordAll, replace, remove, moveTo, settleDebt, pay, settleAuto, completeGoal, reopenGoal };

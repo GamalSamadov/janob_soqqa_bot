@@ -19,7 +19,7 @@ COPY src src
 COPY start.sh ./
 COPY --from=web /app/mini-app/dist mini-app/dist
 COPY --from=web /app/admin-panel/dist admin-panel/dist
-# Здесь лежит токен, вставленный на странице /token: на сервере сюда подключают том
+# Здесь лежат токен со страницы /token и ключ OpenAI из приложения: на сервере сюда подключают том
 RUN mkdir /data && chown node:node /data
 USER node
 EXPOSE 4000

@@ -4,8 +4,6 @@ require('./env');
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const { execSync } = require('node:child_process');
 
 if (!process.env.TEST_DATABASE_URL) {
   test('API и бот', { skip: 'не указан TEST_DATABASE_URL' }, () => {});
@@ -13,101 +11,16 @@ if (!process.env.TEST_DATABASE_URL) {
 }
 
 const { initData } = require('./telegram');
+const { TZ, today, telegram, urlOf, person, open, balances, message, say, press, buttons, button, edited, runAt } = require('./app');
 const { prisma } = require('../src/database/connection');
-const { app, WEBHOOK_PATH, webhookSecret } = require('../src/app');
-const bot = require('../src/core/bot');
-const { registerBotRoutes } = require('../src/routes/bot.routes');
-const { tick, refreshSchedule } = require('../src/core/scheduler');
+const { WEBHOOK_PATH, webhookSecret } = require('../src/app');
 const { LANGUAGES } = require('../src/i18n');
 const h = require('../src/core/helpers');
 
-const TZ = 'Asia/Tashkent';
-const today = h.todayStr(TZ);
-const FIRST_ID = 9_000_000_000 + (Date.now() % 1_000_000) * 100;
-let nextId = FIRST_ID;
-let server;
-let base;
-let sent = [];
-let failWith = null;
-
-// ── Помощники ──
-function person() {
-  nextId += 1;
-  const id = nextId;
-  const call = async (method, path, body, headers = {}) => {
-    const res = await fetch(`${base}/api/client${path}`, {
-      method,
-      headers: { 'Content-Type': 'application/json', Authorization: `tma ${initData(id)}`, 'X-Timezone': TZ, ...headers },
-      body: body && JSON.stringify(body),
-    });
-    return { status: res.status, body: await res.json() };
-  };
-  return {
-    id,
-    state: async (month = '') => (await call('GET', `/state?month=${month}`)).body,
-    get: (path, headers) => call('GET', path, undefined, headers),
-    post: (path, body = {}) => call('POST', path, body),
-    put: (path, body = {}) => call('PUT', path, body),
-    patch: (path, body = {}) => call('PATCH', path, body),
-    del: (path) => call('DELETE', path),
-    row: () => prisma.user.findUnique({ where: { telegramId: BigInt(id) } }),
-  };
-}
-
-let updateId = 1;
-const from = (id, language_code) => ({ id, is_bot: false, first_name: 'Тест', language_code });
-const chat = (id) => ({ id, type: 'private', first_name: 'Тест' });
-
-async function say(id, text, language) {
-  sent = [];
-  const entities = text.startsWith('/') ? [{ type: 'bot_command', offset: 0, length: text.split(' ')[0].length }] : undefined;
-  await bot.handleUpdate({ update_id: updateId++, message: { message_id: updateId, date: 1, from: from(id, language), chat: chat(id), text, entities } });
-  return sent.filter((call) => call.method === 'sendMessage').map((call) => call.payload);
-}
-
-async function press(id, data) {
-  sent = [];
-  await bot.handleUpdate({ update_id: updateId++, callback_query: { id: '1', chat_instance: '1', from: from(id), data, message: { message_id: 1, date: 1, chat: chat(id), text: 'x' } } });
-  return sent;
-}
-
-const buttons = (message) => message.reply_markup?.inline_keyboard?.flat() || [];
-const button = (message, text) => buttons(message).find((b) => b.text === text).callback_data;
-const edited = (calls) => calls.find((call) => call.method === 'editMessageText').payload;
 const pay = { title: 'Аренда дома', amount: 3000000, period: 'month', nextDue: today };
-
-// Заводит счета и возвращает их id по названию
-async function open(me, ...accounts) {
-  for (const account of accounts) await me.post('/accounts', { currency: 'UZS', ...account });
-  return Object.fromEntries((await me.state()).accounts.map(({ id, title }) => [title, id]));
-}
-const balances = ({ accounts }) => Object.fromEntries(accounts.map(({ title, balance }) => [title, balance]));
 // курсы из миграции
 const USD = 12303.85;
 const UAH = 271.56;
-
-test.before(async () => {
-  assert.match(process.env.TEST_DATABASE_URL, /@?(localhost|127\.0\.0\.1)[:/]/, 'тестовая база должна быть локальной');
-  for (const command of ['npx prisma migrate deploy', 'node prisma/seed.js']) {
-    execSync(command, { cwd: path.join(__dirname, '..'), stdio: 'pipe' });
-  }
-  bot.botInfo = { id: 1, is_bot: true, first_name: 'Bot', username: 'test_bot' };
-  bot.api.config.use(async (prev, method, payload) => {
-    if (failWith) return { ok: false, ...failWith };
-    sent.push({ method, payload });
-    return { ok: true, result: method === 'sendMessage' ? { message_id: 1, date: 1, chat: { id: payload.chat_id, type: 'private' }, text: payload.text } : true };
-  });
-  registerBotRoutes();
-  server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
-  base = `http://127.0.0.1:${server.address().port}`;
-});
-
-test.after(async () => {
-  await prisma.user.deleteMany({ where: { telegramId: { gt: BigInt(FIRST_ID), lte: BigInt(nextId) } } });
-  await prisma.$disconnect();
-  server.close();
-});
 
 // ── API ──
 test('без подписи Telegram данные не отдаём', async () => {
@@ -545,10 +458,10 @@ test('чужое не видно и не меняется', async () => {
 
 // ── Бот ──
 test('бот: сообщения принимаются только от Telegram', async () => {
-  const send = (secret) => fetch(`${base}${WEBHOOK_PATH}`, {
+  const send = (secret) => fetch(urlOf(WEBHOOK_PATH), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': secret },
-    body: JSON.stringify({ update_id: updateId++ }),
+    body: JSON.stringify({ update_id: 1 }),
   });
   assert.equal((await send('wrong')).status, 401);
   assert.equal((await send(webhookSecret)).status, 200);
@@ -556,14 +469,14 @@ test('бот: сообщения принимаются только от Telegr
 
 test('бот: ответ не ушёл, а запись одна: Telegram не должен присылать сообщение снова', async () => {
   const me = person();
-  const deliver = () => fetch(`${base}${WEBHOOK_PATH}`, {
+  const deliver = () => fetch(urlOf(WEBHOOK_PATH), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': webhookSecret },
-    body: JSON.stringify({ update_id: updateId++, message: { message_id: 1, date: 1, from: from(me.id), chat: chat(me.id), text: 'бензин 120к' } }),
+    body: JSON.stringify(message(me.id, { text: 'бензин 120к' })),
   });
-  failWith = { error_code: 500, description: 'Internal Server Error' };
+  telegram.failWith = { error_code: 500, description: 'Internal Server Error' };
   const { status } = await deliver();
-  failWith = null;
+  telegram.failWith = null;
   assert.equal(status, 200);
   assert.equal((await me.state()).month.sums.vital, 120000);
 });
@@ -736,7 +649,7 @@ test('бот говорит на выбранном языке, и прилож�
 
   // выбрали русский: ответ, команды и кнопка в чате сразу на нём
   const calls = await press(me.id, button(app, 'Русский'));
-  assert.match(calls.at(-1).payload.text, /дальше говорим по-русски/);
+  assert.match(calls.find((c) => c.method === 'sendMessage').payload.text, /дальше говорим по-русски/);
   const menu = calls.find((c) => c.method === 'setChatMenuButton').payload;
   assert.deepEqual([menu.chat_id, menu.menu_button.text], [me.id, 'Открыть']);
   assert.equal(calls.find((c) => c.method === 'setMyCommands').payload.scope.chat_id, me.id);
@@ -747,14 +660,6 @@ test('бот говорит на выбранном языке, и прилож�
 });
 
 // ── Расписание ──
-async function runAt(fields, id) {
-  sent = [];
-  await prisma.user.update({ where: { telegramId: BigInt(id) }, data: fields });
-  refreshSchedule();
-  await tick();
-  return sent.filter((c) => c.method === 'sendMessage' && c.payload.chat_id === id).map((c) => c.payload);
-}
-
 test('расписание: вопрос и напоминание приходят по одному разу', async () => {
   const me = person();
   await me.post('/payments', { ...pay, nextDue: h.addDays(today, -2) });
@@ -792,15 +697,15 @@ test('расписание: заблокировали бота — перест
   const me = person();
   await me.state();
   const now = { lastWeeklyReport: today, lastMonthlyReport: today, reminderTime: h.nowHM(TZ), lastReminderDate: null };
-  failWith = { error_code: 502, description: 'Bad Gateway' };
+  telegram.failWith = { error_code: 502, description: 'Bad Gateway' };
   await runAt(now, me.id);
   assert.equal((await me.row()).lastReminderDate, null);
-  failWith = null;
+  telegram.failWith = null;
   assert.equal((await runAt({}, me.id)).length, 1);
 
-  failWith = { error_code: 403, description: 'Forbidden: bot was blocked by the user' };
+  telegram.failWith = { error_code: 403, description: 'Forbidden: bot was blocked by the user' };
   await runAt(now, me.id);
-  failWith = null;
+  telegram.failWith = null;
   assert.equal((await me.row()).remindersOn, false);
   assert.equal((await runAt({ lastReminderDate: null }, me.id)).length, 0);
 });
@@ -808,9 +713,9 @@ test('расписание: заблокировали бота — перест
 // ── Админка ──
 test('админка: удаление оплаты открывает срок, смена группы переносит записи', async () => {
   const me = person();
-  const { body } = await fetch(`${base}/api/admin/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'test' }) })
+  const { body } = await fetch(urlOf('/api/admin/login'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'test' }) })
     .then(async (r) => ({ body: await r.json() }));
-  const admin = async (method, path, data) => (await fetch(`${base}/api/admin${path}`, {
+  const admin = async (method, path, data) => (await fetch(urlOf(`/api/admin${path}`), {
     method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${body.token}` }, body: data && JSON.stringify(data),
   })).json();
 

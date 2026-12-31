@@ -37,12 +37,12 @@ export function Submit({ children, disabled, onClick }) {
 }
 
 // Удаляет со второго нажатия, чтобы не открывать отдельное окно с вопросом. warning — что пропадёт вместе с этим
-export function DeleteButton({ onDelete, warning }) {
+export function DeleteButton({ onDelete, warning, label = t.remove, sure = t.removeSure }) {
   const { busy } = useApp();
   const [asked, setAsked] = useState(false);
   return (
     <button type="button" className="quiet danger" disabled={busy} onBlur={() => setAsked(false)} onClick={() => (asked ? onDelete() : setAsked(true))}>
-      {asked ? t.removeSure : t.remove}
+      {asked ? sure : label}
       {asked && warning && <small>{warning}</small>}
     </button>
   );

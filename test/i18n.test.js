@@ -36,7 +36,7 @@ test('общие категории переведены все', () => {
 test('каждой ошибке есть текст', () => {
   const files = fs.readdirSync(path.join(__dirname, '../src'), { recursive: true }).filter((file) => file.endsWith('.js'));
   const code = files.map((file) => fs.readFileSync(path.join(__dirname, '../src', file), 'utf8')).join('\n');
-  const thrown = [...code.matchAll(/new InputError\(([^)]*)\)/g)].flatMap((match) => [...match[1].matchAll(/'(\w+)'/g)].map((key) => key[1]));
+  const thrown = [...code.matchAll(/new (?:Input|Ai)Error\(([^)]*)\)/g)].flatMap((match) => [...match[1].matchAll(/'(\w+)'/g)].map((key) => key[1]));
   assert.ok(thrown.length > 20);
   assert.deepEqual([...new Set(thrown)].filter((key) => !ru.errors[key]), []);
 });

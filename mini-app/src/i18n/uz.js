@@ -162,4 +162,21 @@ export default {
   evening: 'Kechki savol',
   eveningHint: 'Bot qancha topganingiz va sarflaganingizni so‘raydi',
   eveningTime: 'Soat nechada',
+
+  // ── Голосовые ──
+  voice: 'Ovozli xabarlar',
+  voiceOn: 'Ulangan',
+  voiceOff: 'Ulanmagan',
+  voiceAbout: 'Qancha topganingiz va sarflaganingizni botga ovozda ayting, u hammasini tushunib, hisoblab, yozib qo‘yadi. Buning uchun unga OpenAI’ning sun’iy intellekti kerak. U pullik: kuniga beshta qisqa ovozli xabar oyiga bir dollardan kamga tushadi.',
+  voiceSteps: {
+    topUp: { title: 'OpenAI hisobini to‘ldiring', hint: 'Kamida 5 dollar' },
+    createKey: { title: 'Kalit yarating', hint: 'Create new secret key, keyin Copy' },
+  },
+  pasteKey: '3. Kalitni shu yerga qo‘ying',
+  checkingKey: 'Kalit tekshirilmoqda',
+  voiceReady: 'Botga ovozli xabar yuboring yoki odamga aytib bergandek yozing. Masalan:',
+  voiceExamples: ['Benzinga 150 ming, onamga 500 ming', 'Mijozdan kartaga 300 dollar tushdi', 'Said menga 20-yanvargacha ikki million qarz berdi', 'Bu oy ovqatga qancha ketdi?'],
+  voicePrivacy: 'Kalit faqat sizning serveringizda saqlanadi. OpenAI’ga botga yuborgan xabarlaringiz va ularni tushunishga yordam beradigan ma’lumotlar boradi: hisoblar va qoldiqlar, to‘lovlar, maqsadlar, qarzlar va oxirgi yozuvlar.',
+  disconnect: 'Uzish',
+  disconnectSure: 'Uzish uchun yana bir marta bosing',
 };
