@@ -76,6 +76,28 @@ test('новый пользователь: пусто, вопрос в 20:00, ч
   assert.equal((await me.row()).timezone, 'Europe/Istanbul');
 });
 
+test('несколько месяцев вместе: записи и переводы с первого дня по последний', async () => {
+  const me = person();
+  const [last, middle, first, before] = [1, 2, 3, 4].map((ago) => h.addDays(h.monthStart(today), -30 * ago - 1).slice(0, 7));
+  const ids = await open(me, { title: 'Uzcard', balance: 1000 }, { title: 'Наличные', kind: 'cash', balance: 0 });
+  for (const [amount, date] of [[1, `${before}-28`], [10, `${first}-01`], [100, `${middle}-15`], [1000, h.monthEnd(`${last}-01`)], [10000, today]]) await me.post('/records', { kind: 'extra', amount, date });
+  await me.post('/transfers', { fromId: ids.Uzcard, toId: ids['Наличные'], sent: 5, date: `${middle}-02` });
+  const seen = ({ month: { month, until, sums, transfers } }) => [month, until, sums.extra, transfers.length];
+
+  const state = await me.state(first, last);
+  assert.deepEqual(seen(state), [first, last, 1110, 1]);
+  assert.deepEqual(state.month.items.map(({ value }) => value), [1000, 100, 10]);
+  assert.deepEqual(state.months, [before, first, middle, last, today.slice(0, 7)]);
+  assert.deepEqual(seen(await me.state(middle, middle)), [middle, middle, 100, 1]);
+  assert.deepEqual(seen(await me.state(before, today.slice(0, 7))), [before, today.slice(0, 7), 11111, 1]);
+  // последний месяц раньше первого или вовсе не месяц: показываем один
+  assert.deepEqual(seen(await me.state(middle, before)), [middle, middle, 100, 1]);
+  assert.deepEqual(seen(await me.state(first, '2099-13')), [first, first, 10, 0]);
+  assert.deepEqual(seen(await me.state('всё', last)), [today.slice(0, 7), today.slice(0, 7), 10000, 0]);
+  // после записи остаётся тот же период
+  assert.deepEqual(seen((await me.post(`/records?month=${first}&until=${last}`, { kind: 'extra', amount: 2, date: `${first}-02` })).body), [first, last, 1112, 1]);
+});
+
 // ── Счета ──
 test('остаток счёта считается от названной суммы', async () => {
   const me = person();

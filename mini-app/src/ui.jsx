@@ -224,12 +224,12 @@ export function Empty({ text, action, onAction }) {
 
 // Список записей: нажатие открывает правку. Перевод между счетами лежит в поле transfer
 export function Records({ items, withDay = false }) {
-  const { open } = useApp();
+  const { state: { today }, open } = useApp();
   return (
     <section className="card">
       {items.map((item) => {
         const { transfer, id, kind, title, note, date, value, currency, amount } = item;
-        const details = [withDay && dayLabel(date), note].filter(Boolean).join(', ');
+        const details = [withDay && dayLabel(date, today), note].filter(Boolean).join(', ');
         return (
           <button key={`${transfer ? 'transfer' : 'record'}-${id}`} type="button" className="row" onClick={() => (transfer ? open('transfer', { transfer }) : open('record', { item }))}>
             <span className="name">{title}{details && <small>{details}</small>}</span>

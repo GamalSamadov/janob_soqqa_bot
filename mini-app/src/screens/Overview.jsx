@@ -1,20 +1,21 @@
 import { Fragment, useState } from 'react';
-import { ChevronLeft, ChevronRight, HandCoins, Plus, Settings } from 'lucide-react';
+import { HandCoins, Plus, Settings } from 'lucide-react';
 import { useApp } from '../context';
 import { dueText, openDebts, owed, wordsFor } from '../debts';
-import { convert, dueLabel, money, monthOf, monthTitle, num, percent, shiftMonth, short, shown } from '../format';
+import { convert, dueLabel, money, monthOf, num, percent, short, shown } from '../format';
 import { t } from '../i18n';
 import { SPENDING, spentOf } from '../kinds';
-import { accountOptions, BankCard, Bar, Chips, Header, Money, RoundButton, Submit, Total } from '../ui';
+import Period from '../Period';
+import { accountOptions, BankCard, Bar, Chips, Money, RoundButton, Submit, Total } from '../ui';
 import { PaidFrom, usePay } from '../usePay';
 
 export default function Overview() {
-  const { state, busy, open, showMonth } = useApp();
+  const { state, open } = useApp();
   const [allTime, setAllTime] = useState(false);
-  const { today, accounts, balance, unassigned, payments, month: { month } } = state;
+  const { today, accounts, balance, unassigned, payments, month: { month, until } } = state;
   const { sums } = allTime ? state.total : state.month;
-  const current = month === monthOf(today);
-  const untilNow = allTime || current;
+  const untilNow = allTime || until === monthOf(today);
+  const current = !allTime && untilNow && month === until;
   const known = untilNow && accounts.length > 0;
   const spent = spentOf(sums);
   const left = known ? balance : sums.income - spent;
@@ -24,10 +25,10 @@ export default function Overview() {
   // Все деньги за это время: потраченные и оставшиеся. Каждая полоска — доля от этой суммы
   const whole = known ? spent + Math.max(0, balance) : Math.max(sums.income, spent);
   const share = (value) => (whole > 0 ? Math.max(0, value) / whole : 0);
-  const due = current && !allTime ? payments.filter((payment) => !payment.auto && payment.nextDue <= today) : [];
+  const due = current ? payments.filter((payment) => !payment.auto && payment.nextDue <= today) : [];
   const debts = openDebts(state);
   const lent = openDebts(state, true);
-  const dueDebts = current && !allTime ? [...debts, ...lent].filter((debt) => debt.due && debt.due <= today) : [];
+  const dueDebts = current ? [...debts, ...lent].filter((debt) => debt.due && debt.due <= today) : [];
   const total = owed(state);
   const lentTotal = owed(state, true);
   // кто ничего не должен, строку о долгах не видит
@@ -35,15 +36,9 @@ export default function Overview() {
 
   return (
     <>
-      <Header title={allTime ? t.allTime : monthTitle(month, today)}>
-        {!allTime && (
-          <>
-            <RoundButton Icon={ChevronLeft} label={t.prevMonth} disabled={busy} onClick={() => showMonth(shiftMonth(month, -1))} />
-            <RoundButton Icon={ChevronRight} label={t.nextMonth} disabled={busy || current} onClick={() => showMonth(shiftMonth(month, 1))} />
-          </>
-        )}
+      <Period name={allTime && t.allTime} onPick={() => setAllTime(false)}>
         <RoundButton Icon={Settings} label={t.settings} onClick={() => open('settings')} />
-      </Header>
+      </Period>
 
       {accounts.length + lent.length > 0 && <Accounts lent={lent} />}
       {accounts.length === 0 && untilNow && <NoAccounts />}

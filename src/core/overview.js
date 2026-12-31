@@ -32,12 +32,17 @@ async function periodOf(user, from, to) {
   return { sums: sumByKind(rows, user.currency), rows };
 }
 
-async function monthOf(user, day, t) {
-  const from = h.monthStart(day);
-  const to = h.monthEnd(day);
+// Месяцы с month по until вместе, а если until не указан, то один. Месяц пишем как YYYY-MM
+async function monthsOf(user, { month, until }, today, t) {
+  const isMonth = (value) => h.isValidDay(`${value}-01`);
+  const first = isMonth(month) ? month : today.slice(0, 7);
+  const last = isMonth(until) && until > first ? until : first;
+  const from = `${first}-01`;
+  const to = h.monthEnd(`${last}-01`);
   const [{ sums, rows }, transfers] = await Promise.all([periodOf(user, from, to), Transfer.listByUser(user.id, { from, to })]);
   return {
-    month: day.slice(0, 7),
+    month: first,
+    until: last,
     sums,
     items: rows.map((tx) => toItem(tx, t)),
     transfers: transfers.map(({ id, fromId, toId, sent, received, date, from: source, to: target }) => ({
@@ -62,14 +67,15 @@ async function debtsOf(user, t) {
   }));
 }
 
-async function stateOf(user, month) {
+// period — { month, until }: за какие месяцы показать записи
+async function stateOf(user, period = {}) {
   const t = textsFor(user.language);
   const today = h.todayStr(user.timezone);
-  const day = h.isValidDay(`${month}-01`) ? `${month}-01` : today;
-  const [accounts, rates, monthData, total, lost, categories, payments, goals, debts] = await Promise.all([
+  const [accounts, rates, month, months, total, lost, categories, payments, goals, debts] = await Promise.all([
     accountsOf(user),
     ratesOf(),
-    monthOf(user, day, t),
+    monthsOf(user, period, today, t),
+    Transaction.listMonths(user.id),
     allTimeOf(user, t),
     Transaction.listWithoutAccount(user.id),
     Category.listFor(user.id),
@@ -82,7 +88,8 @@ async function stateOf(user, month) {
     accounts,
     balance: roundTo(totalOf(accounts), user.currency),
     rates,
-    month: monthData,
+    month,
+    months, // в которых что-то записано: их видно в календаре
     total,
     // деньги записаны, но пользователь ещё не сказал, на какой счёт они пришли
     unassigned: priced(lost, user, rates).map((tx) => toItem(tx, t)),

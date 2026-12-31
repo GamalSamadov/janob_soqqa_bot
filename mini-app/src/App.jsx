@@ -83,20 +83,24 @@ export default function App() {
     if (insideTelegram) start();
   }, [start]);
 
+  // Месяцы, которые выбрали вместо текущего
+  const period = state && { month: state.month.month, until: state.month.until };
+  const now = state && monthOf(state.today);
+  const viewed = state && !(period.month === now && period.until === now) ? period : undefined;
+  const viewedKey = viewed && JSON.stringify(viewed);
   // Вернулись в приложение: за это время что-то могли записать через бота
-  const viewed = state && state.month.month !== monthOf(state.today) ? state.month.month : undefined;
   useEffect(() => {
     const refresh = () => {
       const stale = loadedAt.current && Date.now() - loadedAt.current > REFRESH_MS;
-      if (document.visibilityState === 'visible' && stale) load('GET', '/state', undefined, viewed).catch(() => {});
+      if (document.visibilityState === 'visible' && stale) load('GET', '/state', undefined, viewedKey && JSON.parse(viewedKey)).catch(() => {});
     };
     document.addEventListener('visibilitychange', refresh);
     return () => document.removeEventListener('visibilitychange', refresh);
-  }, [load, viewed]);
+  }, [load, viewedKey]);
 
-  const showMonth = async (month) => {
+  const showMonth = async (month, until = month) => {
     try {
-      return await load('GET', '/state', undefined, month);
+      return await load('GET', '/state', undefined, { month, until });
     } catch (error) {
       setNotice({ text: error.message });
       return null;
@@ -107,7 +111,7 @@ export default function App() {
   const change = async (method, path, body) => {
     setNotice(null);
     try {
-      const next = await load(method, path, body, state.month.month);
+      const next = await load(method, path, body, viewed);
       vibrate('success');
       return next;
     } catch (error) {
@@ -132,7 +136,7 @@ export default function App() {
   const back = useCallback(() => setStack((entries) => (entries.length > 1 ? entries.slice(0, -1) : entries)), []);
   const go = (name, props) => {
     setStack([{ name, props, scroll: 0 }]);
-    if (viewed) showMonth(monthOf(state.today));
+    if (viewed) showMonth(now);
   };
 
   useLayoutEffect(() => {

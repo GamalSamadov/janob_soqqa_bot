@@ -1,8 +1,7 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useApp } from '../context';
-import { monthOf, monthTitle, shiftMonth } from '../format';
 import { t } from '../i18n';
-import { BankCard, Header, Records, RoundButton } from '../ui';
+import Period from '../Period';
+import { BankCard, Header, Records } from '../ui';
 
 // Переводы выглядят в списке как записи: пришло или ушло именно с этого счёта
 function transferItems(transfers, accountId, currency) {
@@ -21,8 +20,7 @@ function transferItems(transfers, accountId, currency) {
 }
 
 export default function AccountPage({ id }) {
-  const { state, busy, open, showMonth } = useApp();
-  const { accounts, today, month } = state;
+  const { state: { accounts, month }, open } = useApp();
   const account = accounts.find((item) => item.id === id);
   if (!account) return null; // счёт только что удалили
 
@@ -37,11 +35,7 @@ export default function AccountPage({ id }) {
         {accounts.length > 1 && <button type="button" className="quiet" onClick={() => open('transfer', { fromId: id })}>{t.transfer}</button>}
         <button type="button" className="quiet" onClick={() => open('accountForm', { account })}>{t.edit}</button>
       </div>
-      <div className="header">
-        <h2>{monthTitle(month.month, today)}</h2>
-        <RoundButton Icon={ChevronLeft} label={t.prevMonth} disabled={busy} onClick={() => showMonth(shiftMonth(month.month, -1))} />
-        <RoundButton Icon={ChevronRight} label={t.nextMonth} disabled={busy || month.month === monthOf(today)} onClick={() => showMonth(shiftMonth(month.month, 1))} />
-      </div>
+      <Period Title="h2" />
       {items.length > 0 ? <Records items={items} withDay /> : <p className="hint">{t.nothingInMonth}</p>}
     </>
   );

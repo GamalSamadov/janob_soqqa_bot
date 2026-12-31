@@ -2,9 +2,10 @@ const h = require('../core/helpers');
 
 const MONTHS = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
 
-function day(date) {
-  const { month, day: number } = h.partsOf(date);
-  return `${number}-${MONTHS[month]}`;
+// Год нужен, только если без него день примут за ближайший
+function day(date, today = date) {
+  const { year, month, day: number } = h.partsOf(date);
+  return `${h.isFar(date, today) ? `${year}-yil ` : ''}${number}-${MONTHS[month]}`;
 }
 
 module.exports = {
@@ -22,13 +23,13 @@ module.exports = {
   when(date, today) {
     const ago = h.daysBetween(date, today);
     if (ago === 0) return 'Bugun';
-    return ago === 1 ? 'Kecha' : `${day(date)} kuni`;
+    return ago === 1 ? 'Kecha' : `${day(date, today)} kuni`;
   },
   due(date, today) {
     const left = h.daysBetween(today, date);
     if (left === 0) return 'bugun';
     if (left === 1) return 'ertaga';
-    return left < 0 ? `${-left} kun kechikdi` : day(date);
+    return left < 0 ? `${-left} kun kechikdi` : day(date, today);
   },
 
   // ── Названия ──

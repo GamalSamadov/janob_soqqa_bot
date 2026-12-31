@@ -40,7 +40,7 @@ function person({ stranger = false } = {}) {
   };
   return {
     id,
-    state: async (month = '') => (await call('GET', `/state?month=${month}`)).body,
+    state: async (month = '', until = '') => (await call('GET', `/state?month=${month}&until=${until}`)).body,
     get: (path, headers) => call('GET', path, undefined, headers),
     post: (path, body = {}) => call('POST', path, body),
     put: (path, body = {}) => call('PUT', path, body),

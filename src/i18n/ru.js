@@ -11,9 +11,10 @@ function plural(count, [one, few, many]) {
   return last > 1 && last < 5 ? few : many;
 }
 
-function day(date) {
-  const { month, day: number } = h.partsOf(date);
-  return `${number} ${MONTHS_OF[month]}`;
+// Год нужен, только если без него день примут за ближайший
+function day(date, today = date) {
+  const { year, month, day: number } = h.partsOf(date);
+  return `${number} ${MONTHS_OF[month]}${h.isFar(date, today) ? ` ${year}` : ''}`;
 }
 
 module.exports = {
@@ -28,13 +29,13 @@ module.exports = {
   when(date, today) {
     const ago = h.daysBetween(date, today);
     if (ago === 0) return 'сегодня';
-    return ago === 1 ? 'вчера' : day(date);
+    return ago === 1 ? 'вчера' : day(date, today);
   },
   due(date, today) {
     const left = h.daysBetween(today, date);
     if (left === 0) return 'сегодня';
     if (left === 1) return 'завтра';
-    return left < 0 ? `просрочен на ${-left} ${plural(-left, ['день', 'дня', 'дней'])}` : day(date);
+    return left < 0 ? `просрочен на ${-left} ${plural(-left, ['день', 'дня', 'дней'])}` : day(date, today);
   },
 
   // ── Названия ──

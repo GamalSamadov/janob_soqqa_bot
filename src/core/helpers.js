@@ -42,9 +42,14 @@ function daysBetween(from, to) {
   return Math.round((parseDay(to) - parseDay(from)) / 86400000);
 }
 
+// Почти год назад или вперёд: день и месяц без года можно спутать с ближайшими
+function isFar(day, today) {
+  return Math.abs(daysBetween(day, today)) > 300;
+}
+
 function partsOf(day) {
   const date = parseDay(day);
-  return { day: date.getUTCDate(), month: date.getUTCMonth() };
+  return { year: date.getUTCFullYear(), month: date.getUTCMonth(), day: date.getUTCDate() };
 }
 
 function monthStart(day) {
@@ -198,6 +203,7 @@ module.exports = {
   nowHM,
   addDays,
   daysBetween,
+  isFar,
   partsOf,
   monthStart,
   monthEnd,

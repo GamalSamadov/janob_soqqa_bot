@@ -3,11 +3,11 @@ import { initData } from './telegram';
 
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-// Сервер на любой запрос отвечает всем, что нужно экрану, за указанный месяц (YYYY-MM)
-export async function request(method, path, body, month) {
+// Сервер на любой запрос отвечает всем, что нужно экрану. period — за какие месяцы: { month, until }, оба YYYY-MM
+export async function request(method, path, body, period) {
   let response;
   try {
-    response = await fetch(`/api/client${path}${month ? `?month=${month}` : ''}`, {
+    response = await fetch(`/api/client${path}${period ? `?${new URLSearchParams(period)}` : ''}`, {
       method,
       headers: {
         'Content-Type': 'application/json',

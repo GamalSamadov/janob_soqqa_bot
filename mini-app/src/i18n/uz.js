@@ -7,7 +7,7 @@ export default {
 
   // ── Дни ──
   months: MONTHS,
-  day: (date, month) => `${date}-${MONTHS[month].toLowerCase()}`,
+  day: (date, month, year) => `${year ? `${year}-yil ` : ''}${date}-${MONTHS[month].toLowerCase()}`,
   today: 'Bugun',
   yesterday: 'Kecha',
   dueToday: 'bugun',
@@ -30,6 +30,13 @@ export default {
   date: 'Sana',
   prevMonth: 'Oldingi oy',
   nextMonth: 'Keyingi oy',
+  prevYear: 'Oldingi yil',
+  nextYear: 'Keyingi yil',
+  thisMonth: 'Joriy oy',
+  oneMonth: 'Oy',
+  period: 'Davr',
+  pickFirst: 'Birinchi oyni, keyin oxirgisini bosing',
+  pickLast: 'Endi oxirgi oyni bosing',
   prevDay: 'Oldingi kun',
   nextDay: 'Keyingi kun',
   loading: 'Yuklanmoqda',
@@ -64,7 +71,7 @@ export default {
   isMainHint: 'Boshqasi tanlanmasa, xarajat shu hisobdan ketadi',
   closeWarning: 'Yozuvlar qoladi, lekin bu hisobdagi pul qoldiqdan chiqadi',
   closedAccount: 'Yopilgan hisob',
-  nothingInMonth: 'Bu oyda hisobda hech narsa bo‘lmagan.',
+  nothingInMonth: 'Bu davrda hisobda hech narsa bo‘lmagan.',
 
   // ── Перевод и обмен ──
   transfer: 'O‘tkazish',

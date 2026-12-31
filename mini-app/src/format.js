@@ -97,20 +97,34 @@ export function monthTitle(month, today) {
   return month.slice(0, 4) === today.slice(0, 4) ? name : `${name} ${date.getUTCFullYear()}`;
 }
 
-export function dayLabel(day) {
+// Несколько месяцев подряд: «Сен — дек», «Окт 2026 — янв 2027»
+export function periodTitle({ month, until }, today) {
+  if (month === until) return monthTitle(month, today);
+  const name = (value) => {
+    const full = t.months[parse(value).getUTCMonth()];
+    return full.length > 4 ? full.slice(0, 3) : full;
+  };
+  const [from, to, now] = [month, until, today].map((value) => value.slice(0, 4));
+  const year = (value, isShown) => (isShown ? ` ${value}` : '');
+  return `${name(month)}${year(from, from !== to)} — ${name(until).toLowerCase()}${year(to, from !== to || to !== now)}`;
+}
+
+// Год пишем, только если без него день примут за ближайший
+export function dayLabel(day, today) {
   const date = parse(day);
-  return t.day(date.getUTCDate(), date.getUTCMonth());
+  const isFar = Math.abs(daysBetween(day, today)) > 300;
+  return t.day(date.getUTCDate(), date.getUTCMonth(), isFar && date.getUTCFullYear());
 }
 
 export function dayTitle(day, today) {
   const ago = daysBetween(day, today);
   if (ago === 0) return t.today;
-  return ago === 1 ? t.yesterday : dayLabel(day);
+  return ago === 1 ? t.yesterday : dayLabel(day, today);
 }
 
 export function dueLabel(day, today) {
   const left = daysBetween(today, day);
   if (left === 0) return t.dueToday;
   if (left === 1) return t.dueTomorrow;
-  return left < 0 ? t.late(-left) : dayLabel(day);
+  return left < 0 ? t.late(-left) : dayLabel(day, today);
 }

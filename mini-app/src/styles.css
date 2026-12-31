@@ -53,6 +53,10 @@ main { display: flex; flex-direction: column; gap: 24px; padding: calc(var(--top
 [data-fullscreen] .app::before { content: ''; position: fixed; z-index: 1; inset: 0 0 auto; height: calc(var(--top) + 8px); background: linear-gradient(var(--bg) calc(100% - 24px), transparent); pointer-events: none; }
 .header { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .header h1, .header h2 { flex: 1; min-width: 0; }
+.header .long { font-size: min(20px, 5vw); }
+.month { display: inline-flex; align-items: center; gap: 6px; font-weight: inherit; }
+.month svg { flex: none; color: var(--sub); }
+.month[aria-expanded='true'] svg { transform: rotate(180deg); }
 .stack { display: flex; flex-direction: column; gap: 20px; }
 .message { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px; text-align: center; color: var(--sub); }
 .message h1 { color: var(--text); }
@@ -87,6 +91,15 @@ main { display: flex; flex-direction: column; gap: 24px; padding: calc(var(--top
 .chip[aria-pressed='true'] { background: var(--cream); color: var(--ink); }
 .chip.add { padding: 0 10px; color: var(--sub); }
 input.chip { width: 160px; font-size: 16px; }
+
+/* ── Календарь ── */
+.year { margin-left: auto; display: flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+@media (max-width: 380px) { .year { gap: 0; } .header .chip { padding: 0 11px; } }
+.months { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.months button { height: 44px; border-radius: 14px; background: var(--surface-2); font-size: 14px; font-weight: 600; text-align: center; color: var(--sub); }
+.months .filled { color: var(--text); }
+.months button:disabled { background: none; color: #63646a; }
+.months [aria-pressed='true'] { background: var(--cream); color: var(--ink); }
 
 /* ── Карточки и строки ── */
 .card { overflow: hidden; border-radius: 20px; background: var(--surface); }

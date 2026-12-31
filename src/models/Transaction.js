@@ -36,6 +36,15 @@ function listForDebts(userId) {
   return prisma.transaction.findMany({ where: { userId, debtId: { not: null } }, include: RELATIONS, orderBy: NEWEST_FIRST });
 }
 
+// Месяцы, в которых есть записи или переводы
+async function listMonths(userId) {
+  const rows = await prisma.$queryRaw`
+    SELECT LEFT("date", 7) AS "month" FROM "Transaction" WHERE "userId" = ${userId}
+    UNION SELECT LEFT("date", 7) FROM "Transfer" WHERE "userId" = ${userId}
+    ORDER BY 1`;
+  return rows.map(({ month }) => month);
+}
+
 // Суммы за всё время по названиям. Сами записи не читаем: за годы их наберутся тысячи
 async function totalsByTitle(userId) {
   const rows = await prisma.$queryRaw`
@@ -77,4 +86,4 @@ function lastId() {
   return prisma.transaction.findFirst({ orderBy: { id: 'desc' }, select: { id: true } });
 }
 
-module.exports = { RELATIONS, update, findById, listByUser, listWithoutAccount, listForDebts, totalsByTitle, listForAdmin, lastId };
+module.exports = { RELATIONS, update, findById, listByUser, listWithoutAccount, listForDebts, listMonths, totalsByTitle, listForAdmin, lastId };

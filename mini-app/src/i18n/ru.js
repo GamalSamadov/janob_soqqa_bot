@@ -15,7 +15,7 @@ export default {
 
   // ── Дни ──
   months: ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'],
-  day: (date, month) => `${date} ${MONTHS_OF[month]}`,
+  day: (date, month, year) => `${date} ${MONTHS_OF[month]}${year ? ` ${year}` : ''}`,
   today: 'Сегодня',
   yesterday: 'Вчера',
   dueToday: 'сегодня',
@@ -38,6 +38,13 @@ export default {
   date: 'Дата',
   prevMonth: 'Прошлый месяц',
   nextMonth: 'Следующий месяц',
+  prevYear: 'Прошлый год',
+  nextYear: 'Следующий год',
+  thisMonth: 'Текущий месяц',
+  oneMonth: 'Месяц',
+  period: 'Период',
+  pickFirst: 'Нажми первый месяц, потом последний',
+  pickLast: 'Теперь последний месяц',
   prevDay: 'Прошлый день',
   nextDay: 'Следующий день',
   loading: 'Загружаю',
@@ -72,7 +79,7 @@ export default {
   isMainHint: 'Расходы уходят с него, если не выбран другой',
   closeWarning: 'Записи останутся, а деньги этого счёта уйдут из остатка',
   closedAccount: 'Закрытый счёт',
-  nothingInMonth: 'В этом месяце по счёту ничего не было.',
+  nothingInMonth: 'За это время по счёту ничего не было.',
 
   // ── Перевод и обмен ──
   transfer: 'Перевести',

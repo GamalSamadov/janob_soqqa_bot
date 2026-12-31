@@ -130,7 +130,7 @@ export default function RecordForm({ initial = {}, submitLabel, onSubmit, childr
               ? <button type="button" className="chip add" aria-label={t.add} onClick={add}><Plus size={18} /></button>
               : <input className="chip" autoFocus aria-label={t.name} placeholder={t.name} maxLength={40} value={ownName} onChange={(event) => setOwnName(event.target.value)} onBlur={() => ownName.trim() || setOwnName(null)} />}
           </Chips>
-          {planned?.due && <p><small>{t.closesDue(dayLabel(planned.due))}</small></p>}
+          {planned?.due && <p><small>{t.closesDue(dayLabel(planned.due, state.today))}</small></p>}
         </div>
       )}
       {kind && accountChoice.length > 1 && (

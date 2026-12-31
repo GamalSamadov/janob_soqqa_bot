@@ -1,6 +1,6 @@
 import { useApp } from '../context';
 import { DebtList, openDebts } from '../debts';
-import { monthTitle, num, percent, shown } from '../format';
+import { num, percent, periodTitle, shown } from '../format';
 import { t } from '../i18n';
 import { Bar, Header, Records, Total } from '../ui';
 
@@ -20,7 +20,7 @@ export default function Group({ kind, allTime }) {
       <Header title={t.kinds[kind]} />
       {debts.length > 0 && <DebtList debts={debts} />}
       {kind === 'debt' && <h2>{t.debts.mine.less}</h2>}
-      <p className="total"><Total value={sum} /> <small>{allTime ? t.forAllTime : monthTitle(month.month, today).toLowerCase()}</small></p>
+      <p className="total"><Total value={sum} /> <small>{allTime ? t.forAllTime : periodTitle(month, today).toLowerCase()}</small></p>
       {(allTime || parts.length > 1) && (
         <section className="card">
           {parts.map(([title, amount]) => (
