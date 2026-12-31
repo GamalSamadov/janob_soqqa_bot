@@ -15,8 +15,6 @@ const h = require('./helpers');
 
 const RECENT_DAYS = 45;
 const RECENT_RECORDS = 40;
-// Сразу после полуночи рассказывают ещё про прошедший день
-const NIGHT_ENDS = '04:00';
 
 // ── Действия ───────────────────────────────────────────────────
 const string = { type: 'string' };
@@ -117,15 +115,8 @@ const targetOf = (tx) => TARGETS.map(([name, field]) => refTo(name, tx[field])).
 
 const hinted = (name, words) => (words ? `${name} (${words})` : name);
 
-function daysOf(user, t) {
-  const today = h.todayStr(user.timezone);
+function daysOf(today, t) {
   return Array.from({ length: 8 }, (_, ago) => h.addDays(today, -ago)).map((day) => `${day} ${t.weekdays[h.weekday(day)]}`);
-}
-
-function nowOf(user, t) {
-  const today = h.todayStr(user.timezone);
-  const time = h.nowHM(user.timezone);
-  return { now: `${today} ${time}`, ...(time < NIGHT_ENDS && { today_means: h.addDays(today, -1) }), days: daysOf(user, t) };
 }
 
 async function dataOf(user, t) {
@@ -136,7 +127,8 @@ async function dataOf(user, t) {
     Transaction.listByUser(user.id, recent), Transfer.listByUser(user.id, recent), Transaction.listWithoutAccount(user.id),
   ]);
   return {
-    ...nowOf(user, t),
+    now: `${today} ${h.nowHM(user.timezone)}`,
+    days: daysOf(today, t),
     accounts: accounts.map(({ id, title, kind: type, digits, currency: code, balance, isMain }) => compact({ id: refTo('account', id), title, kind: type, digits, currency: code, balance, main: isMain })),
     categories: Object.fromEntries([...new Set(categories.map((category) => category.kind))].map((name) => [
       name,

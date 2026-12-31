@@ -324,6 +324,28 @@ test('вечерний вопрос с ИИ: один, отвечают голо
   assert.match(changed.payload.text, /ovozli xabarda ayting yoki yozing/);
 });
 
+test('после полуночи: записано новым днём, остаток меняется', async () => {
+  const me = await owner();
+  // пояс, где сейчас второй час ночи
+  const ahead = (25 - new Date().getUTCHours()) % 24;
+  const timezone = ahead > 12 ? `Etc/GMT+${24 - ahead}` : `Etc/GMT-${ahead}`;
+  await prisma.user.update({ where: { telegramId: BigInt(me.id) }, data: { timezone } });
+  brain = () => ({ actions: [act('new_account', { ref: 'new1', title: 'Ziraat', kind: 'card', currency: 'TRY', balance: 10000 })] });
+  await say(me.id, 'на карте Ziraat десять тысяч лир');
+
+  let known;
+  brain = (data) => {
+    known = data;
+    return { actions: [act('record', { kind: 'extra', title: 'Кофе', amount: 500, currency: 'TRY' })] };
+  };
+  await say(me.id, 'кофе 500 лир');
+  const tonight = h.todayStr(timezone);
+  assert.deepEqual([known.now, known.days[0]].map((day) => day.slice(0, 10)), [tonight, tonight]);
+  const { transactions } = await prisma.user.findUnique({ where: { telegramId: BigInt(me.id) }, select: { transactions: { select: { date: true } } } });
+  assert.deepEqual(transactions, [{ date: tonight }]);
+  assert.deepEqual(balances(await me.state()), { Ziraat: 9500 });
+});
+
 test('ключ OpenAI: подключить и отключить может только владелец', async () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'soqqa-key-'));
   const usual = config.openaiKeyFile;

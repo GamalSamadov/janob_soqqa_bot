@@ -16,9 +16,20 @@ export function initTelegram() {
     tg.setBackgroundColor(BACKGROUND);
     tg.setBottomBarColor?.(BACKGROUND);
     tg.disableVerticalSwipes?.();
+    openFullscreen();
   } catch {
     // старые версии Telegram не поддерживают эти методы
   }
+}
+
+// На телефоне убираем шапку Telegram: от неё остаются только кнопки «Закрыть» и «⋯», место под них — в styles.css.
+// На компьютере не просим: окно растянулось бы на весь монитор
+function openFullscreen() {
+  if (!['ios', 'android'].includes(tg.platform) || !tg.isVersionAtLeast('8.0')) return;
+  const mark = () => document.documentElement.toggleAttribute('data-fullscreen', tg.isFullscreen);
+  tg.onEvent('fullscreenChanged', mark);
+  tg.onEvent('fullscreenFailed', mark); // после перезагрузки страницы: экран уже полный
+  tg.requestFullscreen();
 }
 
 export function onBackButton(handler) {
