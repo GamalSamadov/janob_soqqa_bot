@@ -1,5 +1,6 @@
 import { Check, Plus, Repeat } from 'lucide-react';
 import { useApp } from '../context';
+import { DebtList, openDebts, owed } from '../debts';
 import { BASE, convert, dayLabel, dueLabel, short } from '../format';
 import { t } from '../i18n';
 import { Empty, Header, Money, RoundButton } from '../ui';
@@ -40,6 +41,32 @@ export default function Payments() {
               </div>
             ))}
           </section>
+        </>
+      )}
+      <Debts />
+    </>
+  );
+}
+
+// Кому и сколько осталось отдать. Отданное остаётся внизу списком
+function Debts() {
+  const { state, open } = useApp();
+  const active = openDebts(state);
+  const repaid = state.debts.filter((debt) => debt.done);
+  const total = owed(state);
+
+  return (
+    <>
+      <div className="header">
+        <h2>{t.kinds.debt}</h2>
+        <RoundButton Icon={Plus} label={t.addDebt} onClick={() => open('debtForm')} />
+      </div>
+      {active.length > 1 && <p className="total"><Money {...total} /> <small>{t.leftToPay}</small></p>}
+      {active.length > 0 ? <DebtList debts={active} /> : <p className="hint">{t.debtsEmpty}</p>}
+      {repaid.length > 0 && (
+        <>
+          <h2>{t.repaid}</h2>
+          <DebtList debts={repaid} />
         </>
       )}
     </>

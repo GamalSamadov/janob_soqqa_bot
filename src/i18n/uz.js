@@ -28,16 +28,22 @@ module.exports = {
     if (left === 1) return 'ertaga';
     return left < 0 ? `${-left} kun kechikdi` : day(date);
   },
+  payBack(date, today) {
+    return date < today ? this.due(date, today) : `qaytarish: ${this.due(date, today)}`;
+  },
 
   // ── Названия ──
   kinds: {
     income: 'Daromad',
+    loan: 'Qarzga olindi',
     fixed: 'To‘lovlar',
+    debt: 'Qarzlar',
     vital: 'Muhim',
     extra: 'Ixtiyoriy',
     goal: 'Maqsadlar',
     invest: 'Investitsiya',
   },
+  debtRecords: { loan: (who) => `Qarzga olindi (${who})`, debt: (who) => `Qarz (${who})` },
   names: {
     'Семья': 'Oila',
     'Бензин': 'Benzin',
@@ -63,6 +69,7 @@ module.exports = {
   commands: {
     checkin: 'Kunni yozish',
     accounts: 'Hisoblarda qancha pul bor',
+    debts: 'Kimga qancha qarz bor',
     today: 'Bugun nima yozilgan',
     week: 'Oxirgi 7 kun',
     language: 'Til / Язык',
@@ -79,13 +86,14 @@ module.exports = {
     fix: 'Tuzatish',
     other: 'Boshqa',
     paid: (title) => `To‘landi: ${title}`,
+    repaid: (who) => `Qaytarildi: ${who}`,
   },
 
   // ── Знакомство ──
   hello: (name) => (name ? `Assalomu alaykum, ${name}.` : 'Assalomu alaykum.'),
   everyEvening: (time) => `Har kuni soat ${time} da qancha topganingiz va sarflaganingizni so‘rayman.`,
   eveningOff: 'Kechki savol hozir o‘chirilgan, uni ilova sozlamalarida yoqish mumkin.',
-  aboutPayments: 'To‘lovlarni bir kun oldin, o‘z kunida va to‘landi deb belgilamaguningizcha har kuni eslataman.',
+  aboutPayments: 'To‘lov va qarzlarni bir kun oldin, o‘z kunida va to‘landi deb belgilamaguningizcha har kuni eslataman.',
   writeHere: 'Shu yerning o‘zida bitta xabar bilan yozsangiz ham bo‘ladi:',
   examples: ['benzin 120 ming', 'onamga 500 ming, energetik 15 ming', '+3 mln oylik'],
   inApp: 'Hisoblarda qancha pul bor va u qayerga ketyapti — hammasi ilovada.',
@@ -97,7 +105,7 @@ module.exports = {
     currencyExample: 'mijoz 300$ kartaga',
     payment: 'Doimiy to‘lovning nomi va summasini yozsangiz, u o‘zi yopiladi:',
     paymentExample: 'uy ijarasi 3 mln',
-    app: 'Hisoblar, to‘lovlar, maqsadlar va kechki savol vaqti ilovada, tugmasi yozish maydonining chap tomonida.',
+    app: 'Hisoblar, to‘lovlar, qarzlar, maqsadlar va kechki savol vaqti ilovada, tugmasi yozish maydonining chap tomonida.',
   },
 
   // ── Записи ──
@@ -115,6 +123,11 @@ module.exports = {
   total: 'Jami',
   accounts: 'Hisoblar',
   noAccounts: 'Hozircha hisob yo‘q. Ilovada kartalaringiz va naqd pulingizni qo‘shing, shunda qayerda qancha pul borligini bilib turaman.',
+  debtWas: (money) => `jami ${money} edi`,
+  debtLeft: (who, money) => `${who}: yana ${money} qaytarish kerak`,
+  debtClosed: (who) => `${who}: qarz to‘liq qaytarildi`,
+  noDebts: 'Qarz yo‘q. Yangi qarz ilovada, «To‘lovlar» bo‘limida qo‘shiladi.',
+  newDebt: 'Yangi qarz ilovada qo‘shiladi: kim berdi, qancha va qachon qaytarish kerak. Bu xabardan hech narsa yozilmadi.',
   todayTitle: (date) => `Bugun, ${day(date)}`,
   nothingToday: 'Hech narsa yozilmagan.',
   more: (count) => `…va yana ${count} ta`,
@@ -132,8 +145,9 @@ module.exports = {
   // ── Бот пишет сам ──
   evening: 'Bugun qancha topdingiz va qancha sarfladingiz?',
   eveningAlready: (income, spent) => `Yozib qo‘yilgan: daromad ${income}, xarajat ${spent}`,
+  reminder: 'Eslatma',
   unpaid: 'To‘lanmagan:',
-  allPaid: 'Hamma to‘lovlar belgilandi.',
+  allPaid: 'Hammasi belgilandi.',
   weekTitle: (from, to) => `Hafta: ${day(from)} — ${day(to)}`,
 
   // ── Ошибки ──
@@ -158,6 +172,9 @@ module.exports = {
     paymentDate: 'To‘lov sanasini tanlang',
     autoPast: 'Bu sana o‘tib ketgan, keyingi yechilish kunini tanlang',
     tooOld: 'Bu sana juda eski',
+    debt: 'Qarz topilmadi',
+    debtTitle: 'Kim qarz berganini yozing',
+    repaid: 'Bu qarz allaqachon qaytarilgan',
     goal: 'Maqsad topilmadi',
     goalTitle: 'Nimaga yig‘ayotganingizni yozing',
     time: 'Vaqtni SS:DD shaklida yozing',

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import Modal from '../components/Modal';
-import { SOURCE_LABEL, TYPE_CLASS, TYPE_LABEL, dayLabel, money, num, parseAmount, timeLabel } from '../format';
+import { SOURCE_LABEL, TYPE_CLASS, TYPE_LABEL, TYPE_SIGN, dayLabel, money, num, parseAmount, timeLabel } from '../format';
 
 const TYPES = [
   { id: '', label: 'Все' },
@@ -213,7 +213,7 @@ export default function Transactions({ onToast }) {
                 <td className="muted">{SOURCE_LABEL[tx.source] || tx.source}</td>
                 {users.length > 1 && <td>{tx.user?.firstName || tx.user?.username || '—'}</td>}
                 <td className={`num ${TYPE_CLASS[tx.type]}`} style={{ textAlign: 'right', fontWeight: 700 }}>
-                  {tx.type === 'INCOME' ? '+' : tx.type === 'EXPENSE' ? '−' : '→ '}{num(tx.amount)}
+                  {TYPE_SIGN[tx.type]}{num(tx.amount)}
                 </td>
                 <td>
                   <div className="row-actions">

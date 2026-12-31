@@ -57,13 +57,34 @@ function withoutAccount(note, { title }) {
     .join(' ');
 }
 
+// ── Долги: «отдал Акмалю 200$», «Akmalga qarz 500 ming» ──
+const REPAID = /^(долг[а-я]*|верн[а-я]*|возврат[а-я]*|отда[а-я]*|погас[а-я]*|qarz[a-z]*|qaytar[a-z]*|berdim|to'ladim)$/;
+
+// Кроме слов о возврате в сообщении должно быть только имя: «Акмалю на день рождения» — это не долг
+function pickDebt(debts, note) {
+  const words = h.wordsOf(note);
+  const rest = words.filter((word) => !REPAID.test(word));
+  if (!rest.length) return words.length && debts.length === 1 ? debts[0] : null;
+  const hits = debts
+    .map((debt) => ({ debt, parts: h.wordsOf(debt.title) }))
+    .filter(({ parts }) => rest.every((word) => parts.some((part) => isAbout(word, part))));
+  // «Акмаль» важнее, чем «Акмаль сосед», а из одинаковых — тот, который отдавать раньше
+  return hits.sort((a, b) => a.parts.length - b.parts.length)[0]?.debt || null;
+}
+
+// «занял у Акмаля 2 млн» — это новый долг, а не расход. По правилам его не завести: имя стоит не в том падеже
+function isBorrowing(text) {
+  const said = h.sameQuotes(text).toLowerCase();
+  return /(^|\s)(занял|одолжил)[аи]?\s+у\s/.test(said) || (/(^|\s)в долг/.test(said) && /взял/.test(said)) || (/(^|\s)qarz/.test(said) && /(^|\s)oldim/.test(said));
+}
+
 // Слова, которых нет в названии: «бензин» для категории «Бензин» повторять незачем
 function extraWords(note, title, keywords = []) {
   const parts = h.wordsOf(title);
   return h.wordsOf(note).filter((word) => !parts.some((part) => h.sameWord(word, part)) && !keywords.some((k) => word.startsWith(k)));
 }
 
-// book — { accounts, categories, payments, goals } пользователя.
+// book — { accounts, categories, payments, debts, goals } пользователя: только открытые долги и цели.
 // expected: true — ждём доход, false — расход, undefined — решаем по словам
 function classify({ amount, currency, note: text, sign }, book, expected) {
   const account = pickAccount(book.accounts, text, currency);
@@ -82,6 +103,8 @@ function classify({ amount, currency, note: text, sign }, book, expected) {
   if (!income) {
     const payment = pickOnly(book.payments, note, looksLikePayment(amount, currency));
     if (payment) return entry('fixed', payment.title, { paymentId: payment.id, due: payment.nextDue, currency: payment.currency });
+    const debt = pickDebt(book.debts, note);
+    if (debt) return { kind: 'debt', debtId: debt.id, amount, currency, accountId: account?.id };
     // «на MacBook 500к» — в цель, а «мойка машины 50к» — нет, даже если копим на машину
     const goal = pickOnly(book.goals, note, (item) => !extraWords(note, item.title, saving).length);
     if (goal) return entry('goal', goal.title, { goalId: goal.id });
@@ -110,4 +133,4 @@ function classifyAll(entries, book, expected) {
   });
 }
 
-module.exports = { classifyAll, pickAccount };
+module.exports = { classifyAll, pickAccount, isBorrowing };

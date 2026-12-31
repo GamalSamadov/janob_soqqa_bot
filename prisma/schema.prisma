@@ -11,7 +11,8 @@ datasource db {
 enum TxType {
   INCOME
   EXPENSE
-  SAVING
+  SAVING // отложено
+  LOAN // взято в долг: деньги пришли, но это не доход
 }
 
 model User {
@@ -40,6 +41,7 @@ model User {
   categories        Category[]
   payments          Payment[]
   goals             Goal[]
+  debts             Debt[]
 
   // Поля прежних версий: новый код их не читает. Удалить отдельной миграцией, когда откат уже не понадобится
   balance        Float?
@@ -165,6 +167,26 @@ model Goal {
   @@index([userId])
 }
 
+// Долг: кто одолжил и сколько осталось отдать
+model Debt {
+  id           Int           @id @default(autoincrement())
+  userId       Int
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title        String // человек или банк
+  currency     String        @default("UZS")
+  // Сколько был должен до того, как завёл долг здесь: на счета эти деньги не приходили.
+  // Взятое позже и отданное — записи, остаток долга складывается из них (src/models/Debt.js)
+  amount       Float         @default(0)
+  due          String? // YYYY-MM-DD, когда отдать
+  remindedOn   String? // день, когда бот напоминал в последний раз
+  closedAt     DateTime? // отдан
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  transactions Transaction[]
+
+  @@index([userId])
+}
+
 model Transaction {
   id         Int       @id @default(autoincrement())
   userId     Int
@@ -178,6 +200,9 @@ model Transaction {
   paymentDue String? // за какой срок заплатили
   goalId     Int?
   goal       Goal?     @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  debtId     Int?
+  debt       Debt?     @relation(fields: [debtId], references: [id], onDelete: Cascade)
+  debtValue  Float? // на сколько запись увеличила или уменьшила долг, в валюте долга
   accountId  Int? // null — счетов ещё нет или бот ждёт ответа, куда пришли деньги
   account    Account?  @relation(fields: [accountId], references: [id], onDelete: SetNull)
   value      Float? // сумма в валюте счёта
@@ -193,5 +218,6 @@ model Transaction {
   @@index([categoryId])
   @@index([paymentId])
   @@index([goalId])
+  @@index([debtId])
   @@index([accountId])
 }

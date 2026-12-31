@@ -9,7 +9,7 @@ function listWithBalance(userId, db = prisma) {
     SELECT a."id", a."title", a."kind", a."currency", a."digits", a."tone", a."isMain", a."balance" + COALESCE(SUM(m."value"), 0) AS "balance"
     FROM "Account" a
     LEFT JOIN (
-      SELECT "accountId", "date", "createdAt", CASE "type" WHEN 'INCOME' THEN "value" ELSE -"value" END AS "value"
+      SELECT "accountId", "date", "createdAt", CASE WHEN "type" IN ('INCOME', 'LOAN') THEN "value" ELSE -"value" END AS "value"
       FROM "Transaction" WHERE "userId" = ${userId}
       UNION ALL SELECT "fromId", "date", "createdAt", -"sent" FROM "Transfer" WHERE "userId" = ${userId}
       UNION ALL SELECT "toId", "date", "createdAt", "received" FROM "Transfer" WHERE "userId" = ${userId}

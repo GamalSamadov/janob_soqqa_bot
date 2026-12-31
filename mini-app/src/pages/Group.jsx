@@ -1,11 +1,14 @@
 import { useApp } from '../context';
+import { DebtList, openDebts } from '../debts';
 import { monthTitle, num, percent } from '../format';
 import { t } from '../i18n';
 import { Bar, Header, Money, Records } from '../ui';
 
 // allTime — вся история: в ней только суммы по названиям, без отдельных записей
 export default function Group({ kind, allTime }) {
-  const { state: { today, month, total } } = useApp();
+  const { state } = useApp();
+  const { today, month, total } = state;
+  const debts = kind === 'debt' ? openDebts(state) : [];
   const period = allTime ? total : month;
   const sum = period.sums[kind];
   const items = period.items.filter((item) => item.kind === kind);
@@ -15,6 +18,8 @@ export default function Group({ kind, allTime }) {
   return (
     <>
       <Header title={t.kinds[kind]} />
+      {debts.length > 0 && <DebtList debts={debts} />}
+      {kind === 'debt' && <h2>{t.repaid}</h2>}
       <p className="total"><Money value={sum} /> <small>{allTime ? t.forAllTime : monthTitle(month.month, today).toLowerCase()}</small></p>
       {(allTime || parts.length > 1) && (
         <section className="card">

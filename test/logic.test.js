@@ -4,7 +4,7 @@ require('./env');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const h = require('../src/core/helpers');
-const { classifyAll } = require('../src/core/classify');
+const { classifyAll, isBorrowing } = require('../src/core/classify');
 const { dueTasks } = require('../src/core/scheduler');
 const { convert } = require('../src/core/currency');
 
@@ -77,6 +77,7 @@ const book = {
     { id: 3, title: 'Школа', amount: 1500000, currency: 'UZS', nextDue: '2027-01-15' },
     { id: 4, title: 'Хостинг', amount: 10, currency: 'USD', nextDue: '2027-01-15' },
   ],
+  debts: [{ id: 1, title: 'Акмаль сосед' }, { id: 2, title: 'Акмаль' }, { id: 3, title: 'Kapitalbank' }],
   goals: [{ id: 1, title: 'MacBook' }, { id: 2, title: 'Машина' }],
   accounts: [
     { id: 1, title: 'Uzcard', kind: 'card', currency: 'UZS' },
@@ -127,6 +128,21 @@ test('цель узнаём по названию, но не путаем с р�
   has(sort('отложил 500к'), [{ kind: 'goal', categoryId: 9 }]);
 });
 
+test('возврат долга узнаём по имени', () => {
+  has(sort('отдал Акмалю 200$'), [{ kind: 'debt', debtId: 2, amount: 200, currency: 'USD' }]);
+  has(sort('вернул долг акмалю соседу 1 млн'), [{ kind: 'debt', debtId: 1 }]);
+  has(sort('Akmalga 500 ming, kapitalbankka qarz 1 mln'), [{ kind: 'extra' }, { kind: 'debt', debtId: 3 }]);
+  has(sort('Акмалю на день рождения 500к'), [{ kind: 'extra', debtId: undefined }]);
+  // кому отдали, не сказано, а долгов несколько
+  has(sort('отдал долг 500к'), [{ kind: 'extra' }]);
+  has(classifyAll(h.parseEntries('отдал долг 500к'), { ...book, debts: [{ id: 7, title: 'Банк' }] }), [{ kind: 'debt', debtId: 7 }]);
+});
+
+test('новый долг не путаем с расходом', () => {
+  for (const text of ['занял у Акмаля 2 млн', 'Вчера заняла у сестры 300$', 'взял в долг 500к', 'у брата в долг взял 1 млн', 'Akmaldan qarzga 500 ming oldim', 'qarz oldim 1 mln']) assert.ok(isBorrowing(text), text);
+  for (const text of ['отдал долг 500к', 'занял место в кафе 50к', 'одолжил Акмалю 200к', 'qarzimni qaytardim 1 mln', 'взял такси 30к']) assert.ok(!isBorrowing(text), text);
+});
+
 test('доход и расход: по знаку, по словам, по вопросу бота', () => {
   has(sort('зарплата 3 млн'), [{ kind: 'income', categoryId: 7, note: '' }]);
   has(sort('+500к'), [{ kind: 'income', categoryId: 8 }]);
@@ -140,7 +156,7 @@ test('доход и расход: по знаку, по словам, по во�
 const at = (time) => new Date(`${time}+05:00`);
 const user = (fields) => ({
   timezone: 'Asia/Tashkent', reminderTime: '20:00', remindersOn: true, lastReminderDate: null,
-  lastWeeklyReport: '2026-12-28', lastMonthlyReport: '2026-12-01', payments: [], ...fields,
+  lastWeeklyReport: '2026-12-28', lastMonthlyReport: '2026-12-01', payments: [], debts: [], ...fields,
 });
 
 test('вечерний вопрос: в своё время, раз в день, только если включён', () => {
@@ -162,6 +178,14 @@ test('платежи: накануне, в срок и после, раз в д�
   assert.equal(remind({ nextDue: '2026-12-30' }, '2026-12-30T09:59'), false);
   assert.equal(remind({ nextDue: '2026-12-30' }, '2026-12-30T22:00'), false);
   assert.equal(remind({ nextDue: '2026-12-30', auto: true }), false);
+});
+
+test('долги: напоминаем в те же дни, что и о платежах', () => {
+  const remind = (debt, time = '2026-12-30T10:00') => dueTasks(user({ debts: [{ remindedOn: null, ...debt }] }), at(time)).debts.length > 0;
+  assert.equal(remind({ due: '2027-01-01' }), false);
+  assert.equal(remind({ due: '2026-12-31' }), true);
+  assert.equal(remind({ due: '2026-12-20', remindedOn: '2026-12-30' }), false);
+  assert.equal(remind({ due: '2026-12-30' }, '2026-12-30T22:00'), false);
 });
 
 test('автосписание записываем в день срока', () => {

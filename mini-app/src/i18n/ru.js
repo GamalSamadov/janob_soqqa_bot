@@ -23,7 +23,7 @@ export default {
 
   // ── Общее ──
   tabs: { overview: 'Обзор', day: 'Записать', payments: 'Платежи', goals: 'Цели' },
-  kinds: { income: 'Доход', fixed: 'Платежи', vital: 'Важное', extra: 'Необязательное', goal: 'Цели', invest: 'Инвестиции' },
+  kinds: { income: 'Доход', fixed: 'Платежи', debt: 'Долги', vital: 'Важное', extra: 'Необязательное', goal: 'Цели', invest: 'Инвестиции' },
   back: 'Назад',
   add: 'Добавить',
   save: 'Сохранить',
@@ -117,6 +117,34 @@ export default {
   rent: 'Аренда дома',
   carRent: 'Аренда машины',
   school: 'Школа',
+
+  // ── Долги ──
+  debt: 'Долг',
+  newDebt: 'Новый долг',
+  addDebt: 'Добавить долг',
+  debtsEmpty: 'Кто одолжил, сколько и когда отдать. Бот напомнит о сроке.',
+  debtTo: (who) => `Долг (${who})`,
+  debtWas: (money) => `всего было ${money}`,
+  payBack: (when) => `отдать ${when}`,
+  leftToPay: 'осталось отдать',
+  stillOwe: (money) => `осталось отдать ${money}`,
+  repaidOf: (paid, amount) => `Отдано ${paid} из ${amount}`,
+  givingBack: 'Сколько отдаёшь',
+  giveBack: 'Отдать',
+  borrowed: 'Взято в долг',
+  repaid: 'Отдано',
+  repaidAll: 'долг отдан',
+  history: 'История',
+  markRepaid: 'Отметить отданным',
+  markRepaidHint: 'Деньги со счетов не спишутся',
+  returnDebt: 'Вернуть в долги',
+  lender: 'Кто одолжил',
+  lenderExample: 'Имя или банк',
+  debtTotal: 'Сколько всего',
+  loanTo: 'Куда пришли деньги',
+  nowhere: 'Никуда, долг старый',
+  dueDate: 'Когда отдать, если есть срок',
+  debtRecordsToo: 'Записи о нём тоже удалятся, остатки счетов изменятся',
 
   // ── Цели ──
   goal: 'Цель',

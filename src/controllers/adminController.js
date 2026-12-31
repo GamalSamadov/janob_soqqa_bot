@@ -92,7 +92,7 @@ async function listTransactions(req, res) {
   res.json({ transactions: transactions.map(toRow), lastId: last?.id || 0 });
 }
 
-// У оплаты платежа и пополнения цели категории нет: без неё меняем только сумму, дату и комментарий
+// У оплаты платежа, пополнения цели и долга категории нет: без неё меняем только сумму, дату и комментарий
 async function transactionPayload(body, { partial = false } = {}) {
   const data = {};
   if (body.categoryId || !partial) {
@@ -131,17 +131,20 @@ async function updateTransaction(req, res) {
   try {
     const data = await transactionPayload(req.body || {}, { partial: true });
     const id = Number(req.params.id);
-    if (data.categoryId) Object.assign(data, { paymentId: null, paymentDue: null, goalId: null });
-    // сумму здесь правят в сумах, а на счёте она может быть в другой валюте
-    const { value, currency, amount } = await Transaction.findById(id);
-    if (data.amount) data.value = currency && currency !== BASE ? roundTo((value * data.amount) / amount, currency) : data.amount;
-    res.json({ transaction: toRow(await Transaction.update(id, data)) });
+    const { userId, value, currency, amount, debt, debtValue } = await Transaction.findById(id);
+    // сумму здесь правят в сумах, а на счёте и в долге она может быть в другой валюте
+    const inOwn = (own, code) => (code && code !== BASE ? roundTo((own * data.amount) / amount, code) : data.amount);
+    if (data.amount) Object.assign(data, { value: inOwn(value, currency) }, debt && { debtValue: inOwn(debtValue, debt.currency) });
+    if (data.categoryId) Object.assign(data, { paymentId: null, paymentDue: null, goalId: null, debtId: null, debtValue: null });
+    const updated = await Transaction.update(id, data);
+    if (debt && updated.debtValue !== debtValue) await ledger.settleDebt(prisma, { id: userId }, debt.id);
+    res.json({ transaction: toRow(updated) });
   } catch (error) {
     res.status(400).json({ error: error.message });
   }
 }
 
-// Через ledger, чтобы удалённая оплата снова открыла срок платежа
+// Через ledger, чтобы удалённая оплата снова открыла срок платежа или долг
 async function deleteTransaction(req, res) {
   const tx = await Transaction.findById(Number(req.params.id) || 0);
   if (tx) await ledger.remove({ id: tx.userId }, tx.id);

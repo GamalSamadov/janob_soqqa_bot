@@ -121,7 +121,7 @@ test('новый пользователь: пусто, вопрос в 20:00, ч
   const me = person();
   const { body } = await me.get('/state', { 'X-Timezone': 'Europe/Istanbul' });
   assert.deepEqual([body.accounts, body.balance, body.unassigned], [[], 0, []]);
-  assert.deepEqual(body.month.sums, { income: 0, fixed: 0, vital: 0, extra: 0, goal: 0, invest: 0 });
+  assert.deepEqual(body.month.sums, { income: 0, loan: 0, fixed: 0, debt: 0, vital: 0, extra: 0, goal: 0, invest: 0 });
   assert.deepEqual(body.settings, { language: 'ru', reminderTime: '20:00', remindersOn: true });
   assert.equal((await me.row()).timezone, 'Europe/Istanbul');
   await me.get('/state', { 'X-Timezone': 'Nowhere/City' });
@@ -260,7 +260,7 @@ test('итог за всё время: все годы вместе, по наз
   await person().post('/records', { kind: 'income', amount: 999 });
 
   const { total } = await me.state();
-  assert.deepEqual(total.sums, { income: 11000000, fixed: 3000000, vital: 0, extra: 7, goal: 0, invest: 100000 });
+  assert.deepEqual(total.sums, { income: 11000000, loan: 0, fixed: 3000000, debt: 0, vital: 0, extra: 7, goal: 0, invest: 100000 });
   assert.deepEqual(total.items.sort((a, b) => b.amount - a.amount), [
     { kind: 'income', title: 'Зарплата', amount: 11000000 },
     { kind: 'fixed', title: 'Аренда дома', amount: 3000000 },
@@ -382,6 +382,102 @@ test('цель: пополнить, купить, вернуть, удалить
   assert.deepEqual([state.goals.length, state.month.items.length, state.balance], [0, 0, 20000000]);
 });
 
+// ── Долги ──
+const debtOf = (state, title) => state.debts.find((debt) => debt.title === title);
+
+test('долг: давний не меняет остаток, а новый приходит на счёт', async () => {
+  const me = person();
+  const { Uzcard } = await open(me, { title: 'Uzcard', balance: 1000000 }, { title: 'Наличные', kind: 'cash', currency: 'USD', balance: 50 });
+  let state = (await me.post('/debts', { title: 'Банк', amount: 5000000, currency: 'UZS' })).body;
+  assert.equal(state.balance, 1000000 + Math.round(50 * USD));
+  state = (await me.post('/debts', { title: 'Акмаль', amount: 2000000, currency: 'UZS', accountId: Uzcard, due: h.addDays(today, 5) })).body;
+  assert.equal(balances(state).Uzcard, 3000000);
+  assert.deepEqual([state.month.sums.income, state.month.sums.loan], [0, 2000000]); // не доход
+  assert.deepEqual(state.debts.map(({ title, amount, left, before, due, done }) => [title, amount, left, before, due, done]), [
+    ['Акмаль', 2000000, 2000000, 0, h.addDays(today, 5), false], ['Банк', 5000000, 5000000, 5000000, null, false],
+  ]);
+  assert.equal(debtOf(state, 'Акмаль').items[0].title, 'Взято в долг (Акмаль)');
+
+  // отдаём частями: последняя закрывает долг, лишний раз отдать нельзя
+  const { id } = debtOf(state, 'Акмаль');
+  const give = (amount) => me.post('/records', { kind: 'debt', debtId: id, amount, accountId: Uzcard });
+  state = (await give(500000)).body;
+  assert.deepEqual([debtOf(state, 'Акмаль').left, balances(state).Uzcard, state.month.sums.debt], [1500000, 2500000, 500000]);
+  const both = await Promise.all([give(1500000), give(1500000)]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+  state = await me.state();
+  assert.deepEqual([debtOf(state, 'Акмаль').done, debtOf(state, 'Акмаль').left, balances(state).Uzcard], [true, 0, 1000000]);
+
+  // удалили последнюю оплату — долг снова открыт
+  const last = debtOf(state, 'Акмаль').items.find((item) => item.value === 1500000);
+  state = (await me.del(`/records/${last.id}`)).body;
+  assert.deepEqual([debtOf(state, 'Акмаль').done, debtOf(state, 'Акмаль').left], [false, 1500000]);
+  // вместе с долгом уходят и записи о нём
+  state = (await me.del(`/debts/${id}`)).body;
+  assert.deepEqual([state.debts.length, state.month.items.length, balances(state).Uzcard], [1, 0, 1000000]);
+  assert.equal((await me.del(`/debts/${id}`)).status, 404);
+});
+
+test('долг в другой валюте: курс не открывает его заново', async () => {
+  const me = person();
+  await open(me, { title: 'Uzcard', balance: 10000000 });
+  let state = (await me.post('/debts', { title: 'Акмаль', amount: 300, currency: 'USD' })).body;
+  const { id } = state.debts[0];
+  // сумма в долларах, а списывается с карты в сумах
+  state = (await me.post('/records', { kind: 'debt', debtId: id, amount: 100, currency: 'USD' })).body;
+  assert.deepEqual([state.debts[0].left, balances(state).Uzcard, state.debts[0].items[0].note], [200, 10000000 - 100 * USD, '100 $']);
+  // отдали сумами: считаем по курсу дня
+  state = (await me.post('/records', { kind: 'debt', debtId: id, amount: 50 * USD, currency: 'UZS' })).body;
+  assert.equal(state.debts[0].left, 150);
+  const record = state.debts[0].items.find((item) => item.note === null);
+  const edit = (fields) => me.put(`/records/${record.id}`, { kind: 'debt', debtId: id, amount: record.value, currency: 'UZS', date: record.date, ...fields });
+
+  await prisma.rate.update({ where: { currency: 'USD' }, data: { value: 20000 } });
+  try {
+    assert.equal((await edit({ note: 'наличными' })).body.debts[0].left, 150);
+    assert.equal((await edit({ amount: record.value * 2 })).body.debts[0].left, 100);
+    state = (await me.post('/records', { kind: 'debt', debtId: id })).body; // без суммы — всё, что осталось
+    assert.deepEqual([state.debts[0].left, state.debts[0].done, state.debts[0].items[0].value], [0, true, 2000000]);
+  } finally {
+    await prisma.rate.update({ where: { currency: 'USD' }, data: { value: USD } });
+  }
+  assert.equal((await me.state()).debts[0].done, true);
+});
+
+test('долг: правка, закрыть вручную и вернуть', async () => {
+  const me = person();
+  const { Uzcard } = await open(me, { title: 'Uzcard' });
+  assert.equal((await me.post('/debts', { title: ' ', amount: 1, currency: 'UZS' })).body.error, 'Напиши, кто одолжил');
+  assert.equal((await me.post('/debts', { title: 'А', amount: 0, currency: 'UZS' })).status, 400);
+  assert.equal((await me.post('/debts', { title: 'А', amount: 1, currency: 'XXX' })).status, 400);
+  assert.equal((await me.post('/debts', { title: 'А', amount: 1, currency: 'UZS', due: '2026-02-30' })).status, 400);
+
+  let state = (await me.post('/debts', { title: 'Акмаль', amount: 500, currency: 'UZS' })).body;
+  const { id } = state.debts[0];
+  // пока записей нет, можно поменять и валюту
+  state = (await me.put(`/debts/${id}`, { title: 'Акмаль ака', amount: 400, currency: 'USD', due: today })).body;
+  assert.deepEqual([state.debts[0].title, state.debts[0].left, state.debts[0].currency, state.debts[0].due], ['Акмаль ака', 400, 'USD', today]);
+  await me.post('/records', { kind: 'debt', debtId: id, amount: 100, currency: 'USD', accountId: Uzcard });
+  state = (await me.put(`/debts/${id}`, { title: 'Акмаль', amount: 500, currency: 'UZS', due: '' })).body;
+  assert.deepEqual([state.debts[0].amount, state.debts[0].left, state.debts[0].currency, state.debts[0].due], [500, 400, 'USD', null]);
+
+  // отдан не со счёта: остаток не меняется
+  const { balance } = state;
+  state = (await me.post(`/debts/${id}/done`)).body;
+  assert.deepEqual([state.debts[0].done, state.debts[0].left, state.balance], [true, 400, balance]);
+  assert.equal((await me.post(`/debts/${id}/done`)).status, 404);
+  // правка комментария не открывает закрытый долг
+  const [item] = state.debts[0].items;
+  state = (await me.put(`/records/${item.id}`, { kind: 'debt', debtId: id, amount: item.value, currency: item.currency, date: item.date, note: 'на карту' })).body;
+  assert.equal(state.debts[0].done, true);
+  assert.equal((await me.post(`/debts/${id}/reopen`)).body.debts[0].done, false);
+
+  // взято по ошибке: удалили запись, и от долга ничего не осталось
+  state = (await me.post('/debts', { title: 'Ошибка', amount: 700, currency: 'UZS', accountId: Uzcard })).body;
+  state = (await me.del(`/records/${debtOf(state, 'Ошибка').items[0].id}`)).body;
+  assert.deepEqual(state.debts.map((debt) => debt.title), ['Акмаль']);
+});
+
 test('своя категория: заводится по названию и исчезает вместе с последней записью', async () => {
   const me = person();
   await me.post('/records', { kind: 'income', amount: 1, title: 'Такси по вечерам' });
@@ -401,6 +497,7 @@ test('чужое не видно и не меняется', async () => {
   const other = person();
   await me.post('/payments', pay);
   await me.post('/goals', { title: 'MacBook', amount: 100 });
+  await me.post('/debts', { title: 'Акмаль', amount: 100, currency: 'UZS' });
   await me.post('/records', { kind: 'vital', amount: 5, title: 'Моё' });
   const own = await open(me, { title: 'Uzcard' }, { title: 'Humo' });
   await me.post('/transfers', { fromId: own.Uzcard, toId: own.Humo, sent: 5 });
@@ -408,6 +505,7 @@ test('чужое не видно и не меняется', async () => {
   const record = mine.month.items[0].id;
   const payment = mine.payments[0].id;
   const goal = mine.goals[0].id;
+  const debt = mine.debts[0].id;
   const category = mine.categories.find((c) => c.name === 'Моё').id;
   const [account, second] = mine.accounts.map((a) => a.id);
   const transfer = mine.month.transfers[0].id;
@@ -427,6 +525,12 @@ test('чужое не видно и не меняется', async () => {
   await denied(other.post(`/goals/${goal}/reopen`));
   await denied(other.post('/records', { kind: 'fixed', paymentId: payment, due: today, amount: 1 }));
   await denied(other.post('/records', { kind: 'goal', goalId: goal, amount: 1 }));
+  await denied(other.put(`/debts/${debt}`, { title: 'x', amount: 1 }));
+  await denied(other.del(`/debts/${debt}`));
+  await denied(other.post(`/debts/${debt}/done`));
+  await denied(other.post(`/debts/${debt}/reopen`));
+  await denied(other.post('/records', { kind: 'debt', debtId: debt, amount: 1 }));
+  await denied(other.post('/debts', { title: 'x', amount: 1, currency: 'UZS', accountId: account }));
   await denied(other.post('/records', { kind: 'vital', categoryId: category, amount: 1 }));
   await denied(other.post('/records', { kind: 'extra', accountId: account, amount: 1 }));
   await denied(other.post('/payments', { ...pay, accountId: account }));
@@ -529,7 +633,7 @@ test('бот: старый вопрос не превращает расход �
   assert.match((await say(me.id, 'обед 45к'))[0].text, /Записано/);
   await prisma.user.update({ where: { telegramId: BigInt(me.id) }, data: { botState: 'CHECKIN_INCOME' } });
   await say(me.id, 'обед 45к');
-  assert.deepEqual((await me.state()).month.sums, { income: 0, fixed: 0, vital: 0, extra: 90000, goal: 0, invest: 0 });
+  assert.deepEqual((await me.state()).month.sums, { income: 0, loan: 0, fixed: 0, debt: 0, vital: 0, extra: 90000, goal: 0, invest: 0 });
 });
 
 test('бот: доход без счёта — спрашивает, куда пришли деньги', async () => {
@@ -581,6 +685,43 @@ test('бот: счёт понятен из сообщения, а исправи
   assert.match(list2.text, /Uzcard: <b>.* сум<\/b>\nФОП: <b>4 900 ₴<\/b>\nДоллары: <b>1 400 \$<\/b>\n\nВсего: <b>≈ /);
 });
 
+test('бот: долги', async () => {
+  const me = person();
+  const { Uzcard } = await open(me, { title: 'Uzcard', balance: 5000000 }, { title: 'Наличные', kind: 'cash', currency: 'USD', balance: 1000 });
+  assert.match((await say(me.id, '/debts'))[0].text, /Долгов нет/);
+  await me.post('/debts', { title: 'Акмаль', amount: 500, currency: 'USD', due: h.addDays(today, 1) });
+  await me.post('/debts', { title: 'Банк', amount: 2000000, currency: 'UZS' });
+
+  // долг в долларах, поэтому 200 без валюты — это доллары, и уходят они с долларового счёта
+  const [reply] = await say(me.id, 'отдал Акмалю 200');
+  assert.match(reply.text, /Долг \(Акмаль\): −200 \$\n\nАкмаль: осталось отдать 300 \$\n\nНаличные: <b>800 \$/);
+  assert.match((await say(me.id, '/debts'))[0].text, /Акмаль: <b>300 \$<\/b> \(всего было 500 \$\), отдать завтра\nБанк: <b>2 000 000 сум<\/b>\n\nВсего: <b>≈ 5 691 155 сум/);
+  await press(me.id, button(reply, 'Отменить'));
+  assert.equal(debtOf(await me.state(), 'Акмаль').left, 500);
+
+  // новый долг текстом не записываем: отвечаем, где его завести
+  const [hint] = await say(me.id, 'занял у Саида 300к');
+  assert.match(hint.text, /ничего не записано/);
+  assert.equal((await me.state()).month.items.length, 0);
+
+  // одно число: «Долги» спрашивают, кому
+  const [question] = await say(me.id, '1 000 000');
+  const list = (await press(me.id, button(question, 'Долги'))).at(-1).payload;
+  assert.deepEqual(buttons(list).map((b) => b.text), ['Акмаль', 'Банк']);
+  assert.match((await press(me.id, button(list, 'Банк'))).at(-1).payload.text, /Банк: осталось отдать 1 000 000 сум/);
+
+  // взято в долг, а куда пришли деньги, ещё не сказали: бот и приложение спросят
+  const { debts } = await me.state();
+  await prisma.transaction.deleteMany({ where: { debtId: debtOf({ debts }, 'Банк').id } });
+  const row = await me.row();
+  const { createDebt } = require('../src/core/debts');
+  await createDebt(row, { title: 'Саид', amount: 100000, currency: 'UZS', received: true, accountId: Uzcard });
+  await createDebt(row, { title: 'Оля', amount: 40, currency: 'EUR', received: true });
+  const state = await me.state();
+  assert.deepEqual(state.unassigned.map((item) => item.title), ['Взято в долг (Оля)']);
+  assert.equal(balances(state).Uzcard, 5100000);
+});
+
 test('бот говорит на выбранном языке, и приложение тоже', async () => {
   const me = person();
   const [hello, app] = await say(me.id, '/start', 'uz');
@@ -618,23 +759,31 @@ test('расписание: вопрос и напоминание приход�
   const me = person();
   await me.post('/payments', { ...pay, nextDue: h.addDays(today, -2) });
   await me.post('/payments', { ...pay, title: 'YouTube Premium', amount: 30000, auto: true });
+  await me.post('/debts', { title: 'Акмаль', amount: 300, currency: 'USD', due: h.addDays(today, -1) });
   await prisma.payment.updateMany({ where: { user: { telegramId: BigInt(me.id) } }, data: { remindedOn: null } });
+  await prisma.debt.updateMany({ where: { user: { telegramId: BigInt(me.id) } }, data: { remindedOn: null } });
   const quiet = h.nowHM(TZ) < '10:00' || h.nowHM(TZ) >= '22:00';
   const past = { lastWeeklyReport: today, lastMonthlyReport: today };
 
   const first = await runAt({ ...past, reminderTime: h.nowHM(TZ) }, me.id);
   const question = first.find((m) => /Сколько сегодня заработано/.test(m.text));
   assert.match(question.text, /расходы 30 000 сум/);
-  assert.match(question.text, /Аренда дома, 3 000 000 сум: просрочен на 2 дня/);
+  assert.match(question.text, /Не оплачено:\nАренда дома, 3 000 000 сум: просрочен на 2 дня\nДолг \(Акмаль\), 300 \$: просрочен на 1 день/);
   assert.deepEqual(buttons(question).map((b) => b.text), ['Записать', 'Ответить здесь']);
   assert.equal(first.length, quiet ? 1 : 2);
+  if (!quiet) assert.deepEqual(buttons(first.find((m) => /Напоминание/.test(m.text))).map((b) => b.text), ['Оплачено: Аренда дома', 'Отдано: Акмаль']);
   assert.equal((await runAt({}, me.id)).length, 0);
 
-  // «Оплачено» из напоминания
+  // «Отдано» и «Оплачено» из напоминания
+  const [debt] = (await me.state()).debts;
+  const repaid = await press(me.id, `repay:${debt.id}`);
+  assert.match(repaid.find((c) => c.method === 'sendMessage').payload.text, /Долг \(Акмаль\), 300 \$|Акмаль: долг отдан/);
+  assert.deepEqual(buttons(repaid.find((c) => c.method === 'editMessageText').payload).map((b) => b.text), ['Оплачено: Аренда дома']);
+  assert.match((await press(me.id, `repay:${debt.id}`)).find((c) => c.method === 'sendMessage').payload.text, /уже отдан/);
   const { id } = (await me.state()).payments.find((p) => !p.auto);
   const calls = await press(me.id, `pay:${id}:${h.addDays(today, -2)}`);
   assert.match(calls.find((c) => c.method === 'sendMessage').payload.text, /Аренда дома: −3 000 000 сум/);
-  assert.match(calls.find((c) => c.method === 'editMessageText').payload.text, /Все платежи отмечены/);
+  assert.match(calls.find((c) => c.method === 'editMessageText').payload.text, /Всё отмечено/);
   const again = await press(me.id, `pay:${id}:${h.addDays(today, -2)}`);
   assert.match(again.find((c) => c.method === 'sendMessage').payload.text, /уже отмечен/);
 });
@@ -686,4 +835,20 @@ test('админка: удаление оплаты открывает срок,
 
   const dashboard = await admin('GET', '/dashboard');
   assert.ok(dashboard.byCategory.some((c) => c.name === 'Кот' && c.amount >= 7));
+
+  // сумму записи о долге здесь правят в сумах, а долг в долларах
+  await me.post('/debts', { title: 'Акмаль', amount: 300, currency: 'USD' });
+  const debt = async () => {
+    const { id, left, done } = (await me.state()).debts[0];
+    return { id, left, done };
+  };
+  const { id } = await debt();
+  await me.post('/records', { kind: 'debt', debtId: id, amount: 100, currency: 'USD' });
+  const { transactions: [repaid] } = await admin('GET', `/transactions?userId=${userId}`);
+  assert.deepEqual([repaid.title, repaid.group], ['Долг (Акмаль)', 'Долги']);
+  const edit = (fields) => admin('PUT', `/transactions/${repaid.id}`, { categoryId: '', amount: repaid.amount, date: today, note: '', ...fields });
+  await edit({ amount: repaid.amount * 3 });
+  assert.deepEqual(await debt(), { id, left: 0, done: true });
+  await edit({ categoryId: category.id });
+  assert.deepEqual(await debt(), { id, left: 300, done: false });
 });

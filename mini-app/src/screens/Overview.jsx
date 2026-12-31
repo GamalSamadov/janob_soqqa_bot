@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, Plus, Settings } from 'lucide-react';
 import { useApp } from '../context';
+import { openDebts, owed } from '../debts';
 import { BASE, dueLabel, monthOf, monthTitle, num, percent, shiftMonth, short } from '../format';
 import { t } from '../i18n';
 import { SPENDING, spentOf } from '../kinds';
@@ -24,6 +25,11 @@ export default function Overview() {
   const whole = known ? spent + Math.max(0, balance) : Math.max(sums.income, spent);
   const share = (value) => (whole > 0 ? Math.max(0, value) / whole : 0);
   const due = current && !allTime ? payments.filter((payment) => !payment.auto && payment.nextDue <= today) : [];
+  const debts = openDebts(state);
+  const dueDebts = current && !allTime ? debts.filter((debt) => debt.due && debt.due <= today) : [];
+  const total = owed(state);
+  // кто ничего не должен, строку о долгах не видит
+  const flows = SPENDING.filter((kind) => kind !== 'debt' || sums.debt || debts.length);
 
   return (
     <>
@@ -39,7 +45,7 @@ export default function Overview() {
 
       {accounts.length > 0 ? <Accounts /> : untilNow && <NoAccounts />}
       {untilNow && accounts.length > 0 && unassigned.length > 0 && <WhereTo item={unassigned[0]} />}
-      {due.length > 0 && <DueCard payments={due} />}
+      {due.length + dueDebts.length > 0 && <DueCard payments={due} debts={dueDebts} />}
 
       <section className="card">
         <div className="hero">
@@ -56,9 +62,9 @@ export default function Overview() {
             <p><small>{t.spent}</small>{num(spent)}</p>
           </div>
         </div>
-        {SPENDING.map((kind) => (
-          <button key={kind} type="button" className="row flow" disabled={!sums[kind]} onClick={() => open('group', { kind, allTime })}>
-            <span className="name">{t.kinds[kind]}</span>
+        {flows.map((kind) => (
+          <button key={kind} type="button" className="row flow" disabled={!sums[kind] && kind !== 'debt'} onClick={() => open('group', { kind, allTime })}>
+            <span className="name">{t.kinds[kind]}{kind === 'debt' && debts.length > 0 && <small>{t.stillOwe(total.before + num(total.value))}</small>}</span>
             {share(sums[kind]) > 0 && <small>{percent(share(sums[kind]))}</small>}
             <span className="number">{num(sums[kind])}</span>
             <Bar share={share(sums[kind])} />
@@ -105,8 +111,8 @@ function WhereTo({ item }) {
   );
 }
 
-function DueCard({ payments }) {
-  const { state, busy } = useApp();
+function DueCard({ payments, debts }) {
+  const { state, busy, open } = useApp();
   const pay = usePay();
   return (
     <section className="card cream">
@@ -114,6 +120,12 @@ function DueCard({ payments }) {
         <div key={payment.id} className="row">
           <span className="name">{payment.title}<small>{short(payment.amount, payment.currency)}, {dueLabel(payment.nextDue, state.today)}</small></span>
           <button type="button" className="chip" disabled={busy} onClick={() => pay(payment)}>{t.paid}</button>
+        </div>
+      ))}
+      {debts.map(({ id, title, left, currency, due }) => (
+        <div key={`debt-${id}`} className="row">
+          <span className="name">{t.debtTo(title)}<small>{short(left, currency)}, {dueLabel(due, state.today)}</small></span>
+          <button type="button" className="chip" onClick={() => open('debt', { id })}>{t.giveBack}</button>
         </div>
       ))}
     </section>

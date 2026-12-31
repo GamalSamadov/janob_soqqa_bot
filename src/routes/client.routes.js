@@ -33,6 +33,12 @@ router.delete('/goals/:id', reply(client.removeGoal));
 router.post('/goals/:id/done', reply(client.completeGoal));
 router.post('/goals/:id/reopen', reply(client.reopenGoal));
 
+router.post('/debts', reply(client.createDebt));
+router.put('/debts/:id', reply(client.updateDebt));
+router.delete('/debts/:id', reply(client.removeDebt));
+router.post('/debts/:id/done', reply(client.closeDebt));
+router.post('/debts/:id/reopen', reply(client.reopenDebt));
+
 router.patch('/settings', reply(client.updateSettings));
 
 module.exports = router;

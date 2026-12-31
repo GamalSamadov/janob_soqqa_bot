@@ -2,6 +2,7 @@ const User = require('../models/User');
 const Payment = require('../models/Payment');
 const Goal = require('../models/Goal');
 const accounts = require('../core/accounts');
+const debts = require('../core/debts');
 const ledger = require('../core/ledger');
 const { BASE, isCurrency } = require('../core/currency');
 const { refreshSchedule } = require('../core/scheduler');
@@ -166,6 +167,33 @@ async function reopenGoal({ user, params }) {
   await ledger.reopenGoal(user, params.id);
 }
 
+// ── Долги ──────────────────────────────────────────────────────
+// Бот напоминает о сроке, поэтому после любой правки перечитываем расписание
+async function createDebt({ user, body }) {
+  await debts.createDebt(user, { ...body, received: Boolean(body.accountId) });
+  refreshSchedule();
+}
+
+async function updateDebt({ user, params, body }) {
+  await debts.updateDebt(user, params.id, body);
+  refreshSchedule();
+}
+
+async function removeDebt({ user, params }) {
+  await debts.removeDebt(user, params.id);
+  refreshSchedule();
+}
+
+async function closeDebt({ user, params }) {
+  await debts.closeDebt(user, params.id);
+  refreshSchedule();
+}
+
+async function reopenDebt({ user, params }) {
+  await debts.reopenDebt(user, params.id);
+  refreshSchedule();
+}
+
 // ── Настройки ──────────────────────────────────────────────────
 async function updateSettings(req) {
   const { user, body } = req;
@@ -207,5 +235,10 @@ module.exports = {
   removeGoal,
   completeGoal,
   reopenGoal,
+  createDebt,
+  updateDebt,
+  removeDebt,
+  closeDebt,
+  reopenDebt,
   updateSettings,
 };

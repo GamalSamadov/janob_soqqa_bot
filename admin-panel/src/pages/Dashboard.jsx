@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import DailyChart from '../components/DailyChart';
-import { TYPE_CLASS, dayLabel, money, monthLabel, num, shiftMonth } from '../format';
+import { TYPE_CLASS, TYPE_SIGN, dayLabel, money, monthLabel, num, shiftMonth } from '../format';
 
 function Delta({ cur, prev, goodWhenUp }) {
   if (!prev) return <div className="kpi-delta">нет данных за прошлый месяц</div>;
@@ -137,7 +137,7 @@ export default function Dashboard({ onOpenTransactions }) {
                     </td>
                     <td className="muted">{tx.note || ''}</td>
                     <td className={`num ${TYPE_CLASS[tx.type]}`} style={{ textAlign: 'right', fontWeight: 700 }}>
-                      {tx.type === 'INCOME' ? '+' : tx.type === 'EXPENSE' ? '−' : '→ '}{num(tx.amount)}
+                      {TYPE_SIGN[tx.type]}{num(tx.amount)}
                     </td>
                   </tr>
                 ))}

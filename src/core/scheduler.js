@@ -1,7 +1,8 @@
-// Всё, о чём бот пишет сам: вечерний вопрос, платежи и отчёты
+// Всё, о чём бот пишет сам: вечерний вопрос, платежи, долги и отчёты
 const config = require('../config/default');
 const User = require('../models/User');
 const Payment = require('../models/Payment');
+const Debt = require('../models/Debt');
 const botController = require('../controllers/botController');
 const ledger = require('./ledger');
 const h = require('./helpers');
@@ -26,14 +27,14 @@ function dueTasks(user, date = new Date()) {
   const now = h.nowHM(user.timezone, date);
   const late = minutes(now) - minutes(user.reminderTime);
   const morning = now >= config.morningTime;
+  // напоминаем накануне, в срок и каждый день после, пока платёж или долг не отмечен
   const soon = h.addDays(today, 1);
+  const remind = morning && now < config.quietTime;
   return {
     today,
     settle: user.payments.some((p) => p.auto && p.nextDue <= today),
-    // напоминаем накануне, в срок и каждый день после, пока платёж не отмечен
-    payments: morning && now < config.quietTime
-      ? user.payments.filter((p) => !p.auto && p.nextDue <= soon && p.remindedOn !== today)
-      : [],
+    payments: user.payments.filter((p) => remind && !p.auto && p.nextDue <= soon && p.remindedOn !== today),
+    debts: user.debts.filter((d) => remind && d.due <= soon && d.remindedOn !== today),
     question: user.remindersOn && late >= 0 && late <= QUESTION_WINDOW_MIN && user.lastReminderDate !== today,
     weekly: user.remindersOn && morning && h.weekday(today) === 1 && user.lastWeeklyReport !== today,
     monthly: user.remindersOn && morning && today.endsWith('-01') && user.lastMonthlyReport !== today,
@@ -41,8 +42,8 @@ function dueTasks(user, date = new Date()) {
 }
 
 function isDue(user) {
-  const { settle, payments, question, weekly, monthly } = dueTasks(user);
-  return settle || payments.length > 0 || question || weekly || monthly;
+  const { settle, payments, debts, question, weekly, monthly } = dueTasks(user);
+  return settle || payments.length > 0 || debts.length > 0 || question || weekly || monthly;
 }
 
 // Сначала отмечаем, потом отправляем: лучше один раз промолчать, чем прислать одно и то же дважды.
@@ -67,16 +68,12 @@ function sendDated(user, field, today, send) {
 }
 
 async function processUser(user) {
-  const { today, settle, payments, question, weekly, monthly } = dueTasks(user);
+  const { today, settle, payments, debts, question, weekly, monthly } = dueTasks(user);
 
   if (settle) await ledger.settleAuto(user);
-  if (payments.length) {
-    const ids = payments.map((p) => p.id);
-    await sendOnce(
-      () => Payment.markReminded(ids, today),
-      () => Payment.markReminded(ids, null),
-      () => botController.sendPaymentReminder(user),
-    );
+  if (payments.length || debts.length) {
+    const mark = (day) => Promise.all([Payment.markReminded(payments.map((p) => p.id), day), Debt.markReminded(debts.map((d) => d.id), day)]);
+    await sendOnce(() => mark(today), () => mark(null), () => botController.sendDueReminder(user));
   }
   if (weekly) await sendDated(user, 'lastWeeklyReport', today, botController.sendWeeklyReport);
   if (monthly) await sendDated(user, 'lastMonthlyReport', today, botController.sendMonthlyReport);

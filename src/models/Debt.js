@@ -1,0 +1,48 @@
+const { Prisma } = require('@prisma/client');
+const { prisma } = require('../database/connection');
+const { roundTo } = require('../core/currency');
+
+// amount — сколько всего взято, left — сколько осталось отдать, before — та часть, что была до первой записи.
+// Всё в валюте долга
+async function list(where, db) {
+  const rows = await db.$queryRaw`
+    SELECT d."id", d."title", d."currency", d."due", d."remindedOn", d."closedAt", d."amount" AS "before",
+      COALESCE(SUM(t."debtValue") FILTER (WHERE t."type" = 'LOAN'), 0) AS "borrowed",
+      COALESCE(SUM(t."debtValue") FILTER (WHERE t."type" <> 'LOAN'), 0) AS "repaid",
+      COUNT(t."id")::int AS "records"
+    FROM "Debt" d
+    LEFT JOIN "Transaction" t ON t."debtId" = d."id"
+    WHERE ${where}
+    GROUP BY d."id"
+    ORDER BY d."due" NULLS LAST, d."id"`;
+  return rows.map(({ borrowed, repaid, ...debt }) => {
+    const amount = roundTo(debt.before + borrowed, debt.currency);
+    return { ...debt, amount, left: Math.max(0, roundTo(amount - repaid, debt.currency)) };
+  });
+}
+
+// Сначала те, что отдавать раньше
+function listByUser(userId, db = prisma) {
+  return list(Prisma.sql`d."userId" = ${userId}`, db);
+}
+
+async function listOpen(userId, db = prisma) {
+  return (await listByUser(userId, db)).filter((debt) => !debt.closedAt);
+}
+
+async function find(userId, id, db = prisma) {
+  const [debt] = await list(Prisma.sql`d."userId" = ${userId} AND d."id" = ${id}`, db);
+  return debt || null;
+}
+
+// Пока одна запись меняет долг, другая ждёт: двойное нажатие не вернёт его дважды
+async function lock(userId, id, db) {
+  await db.$queryRaw`SELECT "id" FROM "Debt" WHERE "id" = ${id} AND "userId" = ${userId} FOR UPDATE`;
+  return find(userId, id, db);
+}
+
+function markReminded(ids, day) {
+  return prisma.debt.updateMany({ where: { id: { in: ids } }, data: { remindedOn: day } });
+}
+
+module.exports = { listByUser, listOpen, find, lock, markReminded };

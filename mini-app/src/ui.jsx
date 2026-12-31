@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Banknote, CreditCard } from 'lucide-react';
 import { useApp } from './context';
 import { BASE, dayLabel, num, parseAmount, short, signOf, typing } from './format';
 import { t } from './i18n';
+import { isIncoming } from './kinds';
 import { hasBackButton } from './telegram';
 
 export function Header({ title, children }) {
@@ -185,7 +186,7 @@ export function Records({ items, withDay = false }) {
         return (
           <button key={`${transfer ? 'transfer' : 'record'}-${id}`} type="button" className="row" onClick={() => (transfer ? open('transfer', { transfer }) : open('record', { item }))}>
             <span className="name">{title}{details && <small>{details}</small>}</span>
-            <span className="number">{kind === 'income' ? '+' : ''}{short(value, currency)}</span>
+            <span className="number">{isIncoming(kind) ? '+' : ''}{short(value, currency)}</span>
           </button>
         );
       })}

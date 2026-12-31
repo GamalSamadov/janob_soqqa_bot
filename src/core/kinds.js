@@ -1,16 +1,22 @@
-// Группы записей: доход и пять видов расходов. В этом порядке их показывают приложение и бот, названия — в src/i18n.
+// Группы записей: доход, расходы и взятое в долг. Названия — в src/i18n.
 // type SAVING — деньги не потрачены, а отложены, но из остатка они тоже уходят
 const KINDS = {
   income: { type: 'INCOME' },
+  loan: { type: 'LOAN' }, // взяли в долг: остаток вырос, но это не доход
   fixed: { type: 'EXPENSE' }, // регулярные: аренда, школа, подписки
+  debt: { type: 'EXPENSE' }, // отдали долг
   vital: { type: 'EXPENSE' }, // без чего не прожить: семья, бензин, продукты
   extra: { type: 'EXPENSE' }, // можно и не тратить: кафе, энергетики
   goal: { type: 'SAVING' }, // крупные покупки, на которые копим
   invest: { type: 'SAVING' },
 };
 
-const SPENDING = ['fixed', 'vital', 'extra', 'goal', 'invest'];
-const FALLBACK = { INCOME: 'income', EXPENSE: 'extra', SAVING: 'goal' };
+// Куда уходят деньги, в том порядке, в котором это показывают приложение и бот
+const SPENDING = ['fixed', 'debt', 'vital', 'extra', 'goal', 'invest'];
+const FALLBACK = { INCOME: 'income', EXPENSE: 'extra', SAVING: 'goal', LOAN: 'loan' };
+
+// Деньги пришли на счёт, а не ушли с него
+const isIncoming = ({ type }) => type === 'INCOME' || type === 'LOAN';
 
 // Запись без группы могла оставить только прежняя версия сервера
 function kindOf(tx) {
@@ -24,6 +30,7 @@ function nameOf(category, t) {
 }
 
 function titleOf(tx, t) {
+  if (tx.debt) return t.debtRecords[kindOf(tx)](tx.debt.title);
   return tx.payment?.title || tx.goal?.title || (tx.category && nameOf(tx.category, t)) || t.kinds[kindOf(tx)];
 }
 
@@ -37,4 +44,4 @@ function spentOf(sums) {
   return SPENDING.reduce((total, kind) => total + sums[kind], 0);
 }
 
-module.exports = { KINDS, SPENDING, FALLBACK, kindOf, nameOf, titleOf, sumByKind, spentOf };
+module.exports = { KINDS, SPENDING, FALLBACK, isIncoming, kindOf, nameOf, titleOf, sumByKind, spentOf };

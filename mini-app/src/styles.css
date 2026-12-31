@@ -147,6 +147,9 @@ input.chip { width: 160px; font-size: 16px; }
 .money { white-space: nowrap; }
 .total { font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -.02em; }
 .total small { font-size: 15px; letter-spacing: 0; }
+.debt { display: flex; flex-direction: column; gap: 8px; }
+.debt .bar { flex: none; margin: 8px 0 0; }
+.debt > small::first-letter { text-transform: uppercase; }
 
 /* ── Поля ── */
 .field { display: flex; flex-direction: column; gap: 8px; }

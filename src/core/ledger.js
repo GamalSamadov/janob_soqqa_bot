@@ -1,15 +1,16 @@
-// Всё, что меняет деньги: записи, оплата регулярных платежей, цели. Счета и переводы — в accounts.js
+// Всё, что меняет деньги: записи, оплата регулярных платежей, цели, взятое и отданное в долг.
+// Счета и переводы — в accounts.js, сами долги — в debts.js
 const { prisma } = require('../database/connection');
 const Account = require('../models/Account');
+const Debt = require('../models/Debt');
 const Goal = require('../models/Goal');
+const { RELATIONS } = require('../models/Transaction');
 const { textsFor } = require('../i18n');
 const { BASE, isCurrency, roundTo, convert } = require('./currency');
 const { ratesOf } = require('./rates');
-const { KINDS, kindOf } = require('./kinds');
+const { KINDS, isIncoming, kindOf } = require('./kinds');
 const { InputError, readAmount, readText, readDay } = require('./input');
 const h = require('./helpers');
-
-const RELATIONS = { category: true, payment: true, goal: true, account: true };
 
 // db приходит, когда вместе с этим меняется что-то ещё: сохранится либо всё сразу, либо ничего
 function atomic(db, work) {
@@ -41,7 +42,25 @@ async function closePayment(db, payment, due) {
   return due;
 }
 
-// ── На что ушли или откуда пришли деньги: платёж, цель или категория ──
+// ── Долги ──────────────────────────────────────────────────────
+// Отдали всё — долг закрывается сам, удалили запись — открывается снова
+async function settleDebt(db, user, id) {
+  const debt = id && (await Debt.find(user.id, id, db));
+  if (!debt) return;
+  // удалили запись «взято в долг», и от долга ничего не осталось
+  if (!debt.before && !debt.records) await db.debt.delete({ where: { id } });
+  else if (Boolean(debt.closedAt) !== !debt.left) await db.debt.update({ where: { id }, data: { closedAt: debt.left ? null : new Date() } });
+}
+
+// На сколько запись меняет долг, в его валюте
+function debtValueOf(debt, { money, said, spoken, rates }, old) {
+  if (spoken === debt.currency) return said;
+  // правка записи не пересчитывает её по сегодняшнему курсу
+  if (old.debtId === debt.id && old.currency === money.currency) return roundTo((old.debtValue * money.value) / old.value, debt.currency);
+  return convert(said, spoken, debt.currency, rates);
+}
+
+// ── На что ушли или откуда пришли деньги: платёж, цель, долг или категория ──
 async function findOrCreateCategory(db, user, kind, name) {
   const existing = await db.category.findFirst({
     where: { kind, isActive: true, OR: [{ userId: null }, { userId: user.id }], name: { equals: name, mode: 'insensitive' } },
@@ -58,13 +77,19 @@ async function dropUnused(db, category) {
 // old — запись, которую правят: она может остаться в закрытой цели, удалённом платеже или скрытой категории
 async function targetOf(db, user, input, old) {
   const { kind } = input;
-  const target = { categoryId: null, goalId: null, paymentId: null, paymentDue: null };
+  const target = { categoryId: null, goalId: null, debtId: null, paymentId: null, paymentDue: null };
   const title = readText(input.title, 40);
 
   if (kind === 'fixed' && input.paymentId) {
     const payment = await db.payment.findFirst({ where: { id: Number(input.paymentId) || 0, userId: user.id } });
     if (!payment || !(payment.isActive || payment.id === old.paymentId)) throw new InputError('payment', 404);
     return { target: { ...target, paymentId: payment.id }, payment };
+  }
+  if (kind === 'debt' || kind === 'loan') {
+    const debt = await Debt.lock(user.id, Number(input.debtId) || 0, db);
+    if (!debt) throw new InputError('debt', 404);
+    if (debt.closedAt && debt.id !== old.debtId) throw new InputError('repaid', 409);
+    return { target: { ...target, debtId: debt.id }, debt };
   }
   if (kind === 'goal' && input.goalId) {
     const goal = await db.goal.findFirst({ where: { id: Number(input.goalId) || 0, userId: user.id } });
@@ -83,7 +108,7 @@ async function targetOf(db, user, input, old) {
 }
 
 // ── Счёт и сумма ───────────────────────────────────────────────
-// null — счетов ещё нет или не сказали, куда пришёл доход: об этом спросит бот
+// null — счетов ещё нет или не сказали, куда пришли деньги: об этом спросит бот
 async function accountOf(db, user, { kind, accountId, currency }, old) {
   if (accountId) {
     const account = await db.account.findFirst({ where: { id: Number(accountId) || 0, userId: user.id } });
@@ -93,7 +118,7 @@ async function accountOf(db, user, { kind, accountId, currency }, old) {
   const accounts = await Account.listActive(user.id, db);
   if (accounts.length < 2) return accounts[0] || null;
   const same = accounts.filter((account) => account.currency === currency);
-  if (KINDS[kind].type === 'INCOME') return same.length === 1 ? same[0] : null;
+  if (isIncoming(KINDS[kind])) return same.length === 1 ? same[0] : null;
   return same[0] || accounts[0];
 }
 
@@ -114,6 +139,7 @@ async function moneyOf(db, user, input, old = {}) {
     money: { accountId: account?.id ?? null, currency: account ? own : named, value, amount: roundTo(value * rate, BASE) },
     // заплатили долларами со счёта в сумах: сколько это было, останется в комментарии
     paid: spoken === own ? null : textsFor(user.language).money(said, spoken),
+    said, spoken, rates,
   };
 }
 
@@ -124,19 +150,29 @@ async function findOwn(db, user, id) {
   return tx;
 }
 
+// Сумму долга можно не называть: тогда отдали всё, что оставалось. Без валюты это валюта долга
+function debtInput({ left, currency }, { kind, amount, ...input }) {
+  if (kind === 'debt' && !amount) return { ...input, kind, amount: left, currency };
+  return { ...input, kind, amount, currency: input.currency || (amount >= SURELY_BASE ? BASE : currency) };
+}
+
 async function resolve(db, user, input, old = {}) {
   if (!Object.hasOwn(KINDS, String(input.kind))) throw new InputError('kind');
   const date = readDay(user, input.date);
-  const { target, payment } = await targetOf(db, user, input, old);
-  const { money, paid } = await moneyOf(db, user, { ...input, accountId: input.accountId || payment?.accountId }, old);
+  const { target, payment, debt } = await targetOf(db, user, input, old);
+  const named = debt ? debtInput(debt, input) : input;
+  const { paid, ...sums } = await moneyOf(db, user, { ...named, accountId: input.accountId || payment?.accountId }, old);
+  const debtValue = debt ? debtValueOf(debt, sums, old) : null;
   const note = [readText(input.note, 120), paid].filter(Boolean).join(', ') || null;
-  return { data: { kind: input.kind, type: KINDS[input.kind].type, date, note, ...target, ...money }, payment };
+  return { data: { kind: input.kind, type: KINDS[input.kind].type, date, note, debtValue, ...target, ...sums.money }, payment };
 }
 
 async function create(db, user, input, { source = 'app', batch = null }) {
   const { data, payment } = await resolve(db, user, input);
   if (payment) data.paymentDue = await closePayment(db, payment, input.due);
-  return db.transaction.create({ data: { ...data, userId: user.id, source, batch }, include: RELATIONS });
+  const tx = await db.transaction.create({ data: { ...data, userId: user.id, source, batch }, include: RELATIONS });
+  await settleDebt(db, user, tx.debtId);
+  return tx;
 }
 
 // options: source — откуда запись, batch — номер сообщения боту: по нему отменяют всё, что записано вместе
@@ -164,6 +200,11 @@ function replace(user, id, input, options = {}) {
     }
     const tx = await db.transaction.update({ where: { id: old.id }, data, include: RELATIONS });
     if (old.categoryId !== tx.categoryId) await dropUnused(db, old.category);
+    // правка комментария не открывает долг, который закрыли вручную
+    if (old.debtId !== tx.debtId || old.debtValue !== tx.debtValue) {
+      await settleDebt(db, user, tx.debtId);
+      if (old.debtId !== tx.debtId) await settleDebt(db, user, old.debtId);
+    }
     return tx;
   });
 }
@@ -175,6 +216,7 @@ function remove(user, id, options = {}) {
     if (!count) throw new InputError('record', 404);
     await reopenDue(db, tx);
     await dropUnused(db, tx.category);
+    await settleDebt(db, user, tx.debtId);
     return tx;
   });
 }
@@ -266,4 +308,4 @@ function reopenGoal(user, id) {
   });
 }
 
-module.exports = { record, recordAll, replace, remove, listBatch, removeBatch, moveTo, pay, settleAuto, completeGoal, reopenGoal };
+module.exports = { record, recordAll, replace, remove, listBatch, removeBatch, moveTo, settleDebt, pay, settleAuto, completeGoal, reopenGoal };

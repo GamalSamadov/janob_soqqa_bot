@@ -8,6 +8,7 @@ function registerBotRoutes() {
   bot.command('start', botController.start);
   bot.command('checkin', botController.startCheckin);
   bot.command('accounts', botController.showAccounts);
+  bot.command('debts', botController.showDebts);
   bot.command('today', botController.today);
   bot.command('week', botController.week);
   bot.command('language', botController.chooseLanguage);

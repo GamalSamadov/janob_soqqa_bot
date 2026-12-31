@@ -15,7 +15,7 @@ export default {
 
   // ── Общее ──
   tabs: { overview: 'Asosiy', day: 'Yozish', payments: 'To‘lovlar', goals: 'Maqsadlar' },
-  kinds: { income: 'Daromad', fixed: 'To‘lovlar', vital: 'Muhim', extra: 'Ixtiyoriy', goal: 'Maqsadlar', invest: 'Investitsiya' },
+  kinds: { income: 'Daromad', fixed: 'To‘lovlar', debt: 'Qarzlar', vital: 'Muhim', extra: 'Ixtiyoriy', goal: 'Maqsadlar', invest: 'Investitsiya' },
   back: 'Orqaga',
   add: 'Qo‘shish',
   save: 'Saqlash',
@@ -109,6 +109,34 @@ export default {
   rent: 'Uy ijarasi',
   carRent: 'Mashina ijarasi',
   school: 'Maktab',
+
+  // ── Долги ──
+  debt: 'Qarz',
+  newDebt: 'Yangi qarz',
+  addDebt: 'Qarz qo‘shish',
+  debtsEmpty: 'Kim qarz bergan, qancha va qachon qaytarish kerak. Bot muddatini eslatadi.',
+  debtTo: (who) => `Qarz (${who})`,
+  debtWas: (money) => `jami ${money} edi`,
+  payBack: (when) => `qaytarish: ${when}`,
+  leftToPay: 'qaytarish kerak',
+  stillOwe: (money) => `qolgani ${money}`,
+  repaidOf: (paid, amount) => `${amount} dan ${paid} qaytarildi`,
+  givingBack: 'Qancha qaytaryapsiz',
+  giveBack: 'Qaytarish',
+  borrowed: 'Qarzga olindi',
+  repaid: 'Qaytarilgan',
+  repaidAll: 'qarz qaytarildi',
+  history: 'Tarix',
+  markRepaid: 'Qaytarilgan deb belgilash',
+  markRepaidHint: 'Hisoblardan pul yechilmaydi',
+  returnDebt: 'Qarzlarga qaytarish',
+  lender: 'Kim qarz bergan',
+  lenderExample: 'Ism yoki bank',
+  debtTotal: 'Jami qancha',
+  loanTo: 'Pul qayerga tushdi',
+  nowhere: 'Hech qayerga, eski qarz',
+  dueDate: 'Qachon qaytarish kerak, muddati bo‘lsa',
+  debtRecordsToo: 'U haqidagi yozuvlar ham o‘chadi, hisoblardagi qoldiq o‘zgaradi',
 
   // ── Цели ──
   goal: 'Maqsad',

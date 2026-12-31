@@ -45,18 +45,19 @@ function addCheckin(user, day, extra = {}) {
   return prisma.user.update({ where: { id: user.id }, data: { ...extra, checkins: next } });
 }
 
-const WITH_PAYMENTS = { payments: { where: { isActive: true }, orderBy: [{ nextDue: 'asc' }, { id: 'asc' }] } };
+const OPEN_DEBTS = { closedAt: null, due: { not: null } };
+const WITH_DUES = { payments: { where: { isActive: true } }, debts: { where: OPEN_DEBTS } };
 
-// Все, кому бот может написать сам: вечерний вопрос, отчёты или платежи
+// Все, кому бот может написать сам: вечерний вопрос, отчёты, платежи или долги
 function listForScheduler() {
   return prisma.user.findMany({
-    where: { OR: [{ remindersOn: true }, { payments: { some: { isActive: true } } }] },
-    include: WITH_PAYMENTS,
+    where: { OR: [{ remindersOn: true }, { payments: { some: { isActive: true } } }, { debts: { some: OPEN_DEBTS } }] },
+    include: WITH_DUES,
   });
 }
 
 function findForScheduler(id) {
-  return prisma.user.findUnique({ where: { id }, include: WITH_PAYMENTS });
+  return prisma.user.findUnique({ where: { id }, include: WITH_DUES });
 }
 
 function listAll() {
