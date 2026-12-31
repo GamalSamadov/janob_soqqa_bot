@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import { initData } from './telegram';
 
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -17,9 +18,9 @@ export async function request(method, path, body, month) {
       body: body && JSON.stringify(body),
     });
   } catch {
-    throw new Error('Нет связи с сервером');
+    throw new Error(t.offline);
   }
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data) throw new Error(data?.error || 'Сервер не отвечает, попробуй ещё раз');
+  if (!response.ok || !data) throw new Error(data?.error || t.noAnswer);
   return data;
 }

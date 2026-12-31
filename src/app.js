@@ -7,6 +7,7 @@ const { webhookCallback, GrammyError, HttpError } = require('grammy');
 const config = require('./config/default');
 const bot = require('./core/bot');
 const { InputError } = require('./core/input');
+const { textsFor } = require('./i18n');
 const clientRoutes = require('./routes/client.routes');
 const adminRoutes = require('./routes/admin.routes');
 const tokenRoutes = require('./routes/token.routes');
@@ -55,9 +56,10 @@ app.use(website('mini-app'));
 
 app.use((req, res) => res.status(404).json({ error: 'Не найдено' }));
 app.use((error, req, res, next) => {
-  if (error instanceof InputError) return res.status(error.status).json({ error: error.message });
+  const { errors } = textsFor(req.user?.language);
+  if (error instanceof InputError) return res.status(error.status).json({ error: errors[error.message] });
   console.error('❌ API:', error.message);
-  res.status(error.status || 500).json({ error: 'Не получилось, попробуй ещё раз' });
+  res.status(error.status || 500).json({ error: errors.failed });
 });
 
 module.exports = { app, WEBHOOK_PATH, webhookSecret };

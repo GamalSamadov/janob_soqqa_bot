@@ -1,6 +1,7 @@
 import { Plus } from 'lucide-react';
 import { useApp } from '../context';
-import { num } from '../format';
+import { num, short } from '../format';
+import { t } from '../i18n';
 import { Bar, Empty, Header, RoundButton } from '../ui';
 
 export default function Goals() {
@@ -11,21 +12,21 @@ export default function Goals() {
 
   return (
     <>
-      <Header title="Цели">
-        <RoundButton Icon={Plus} label="Добавить цель" onClick={() => open('goal')} />
+      <Header title={t.tabs.goals}>
+        <RoundButton Icon={Plus} label={t.addGoal} onClick={() => open('goal')} />
       </Header>
 
       {active.length === 0 ? (
-        <Empty text="MacBook, машина: то, на что копишь. Здесь видно, сколько уже отложено." action="Добавить цель" onAction={() => open('goal')} />
+        <Empty text={t.goalsEmpty} action={t.addGoal} onAction={() => open('goal')} />
       ) : (
         <section className="card">
           {active.map((goal) => (
             <div key={goal.id} className="row">
               <button type="button" className="row flow" onClick={() => open('goal', { goal })}>
-                <span className="name">{goal.title}<small>{num(goal.saved)} из {num(goal.amount)}</small></span>
+                <span className="name">{goal.title}<small>{t.savedOf(num(goal.saved, goal.currency), short(goal.amount, goal.currency))}</small></span>
                 <Bar share={goal.saved / goal.amount} tone="lime" />
               </button>
-              <RoundButton Icon={Plus} label={`Отложить: ${goal.title}`} onClick={() => go('day', { preset: { kind: 'goal', goalId: goal.id, title: goal.title } })} />
+              <RoundButton Icon={Plus} label={t.putAside(goal.title)} onClick={() => go('day', { preset: { kind: 'goal', goalId: goal.id, title: goal.title } })} />
             </div>
           ))}
         </section>
@@ -33,19 +34,19 @@ export default function Goals() {
 
       <section className="card">
         <div className="row">
-          <span className="name">Инвестиции<small>{num(total.sums.invest)}</small></span>
-          <RoundButton Icon={Plus} label="Инвестировать" onClick={() => go('day', { preset: { kind: 'invest' } })} />
+          <span className="name">{t.kinds.invest}<small>{num(total.sums.invest)}</small></span>
+          <RoundButton Icon={Plus} label={t.invest} onClick={() => go('day', { preset: { kind: 'invest' } })} />
         </div>
       </section>
 
       {bought.length > 0 && (
         <>
-          <h2>Куплено</h2>
+          <h2>{t.bought}</h2>
           <section className="card">
             {bought.map((goal) => (
               <button key={goal.id} type="button" className="row" onClick={() => open('goal', { goal })}>
                 <span className="name">{goal.title}</span>
-                <span className="number">{num(goal.amount)}</span>
+                <span className="number">{short(goal.amount, goal.currency)}</span>
               </button>
             ))}
           </section>

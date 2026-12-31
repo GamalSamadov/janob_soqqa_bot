@@ -18,6 +18,7 @@ const { app, WEBHOOK_PATH, webhookSecret } = require('../src/app');
 const bot = require('../src/core/bot');
 const { registerBotRoutes } = require('../src/routes/bot.routes');
 const { tick, refreshSchedule } = require('../src/core/scheduler');
+const { LANGUAGES } = require('../src/i18n');
 const h = require('../src/core/helpers');
 
 const TZ = 'Asia/Tashkent';
@@ -54,13 +55,13 @@ function person() {
 }
 
 let updateId = 1;
-const from = (id) => ({ id, is_bot: false, first_name: 'Тест' });
+const from = (id, language_code) => ({ id, is_bot: false, first_name: 'Тест', language_code });
 const chat = (id) => ({ id, type: 'private', first_name: 'Тест' });
 
-async function say(id, text) {
+async function say(id, text, language) {
   sent = [];
   const entities = text.startsWith('/') ? [{ type: 'bot_command', offset: 0, length: text.split(' ')[0].length }] : undefined;
-  await bot.handleUpdate({ update_id: updateId++, message: { message_id: updateId, date: 1, from: from(id), chat: chat(id), text, entities } });
+  await bot.handleUpdate({ update_id: updateId++, message: { message_id: updateId, date: 1, from: from(id, language), chat: chat(id), text, entities } });
   return sent.filter((call) => call.method === 'sendMessage').map((call) => call.payload);
 }
 
@@ -71,7 +72,19 @@ async function press(id, data) {
 }
 
 const buttons = (message) => message.reply_markup?.inline_keyboard?.flat() || [];
+const button = (message, text) => buttons(message).find((b) => b.text === text).callback_data;
+const edited = (calls) => calls.find((call) => call.method === 'editMessageText').payload;
 const pay = { title: 'Аренда дома', amount: 3000000, period: 'month', nextDue: today };
+
+// Заводит счета и возвращает их id по названию
+async function open(me, ...accounts) {
+  for (const account of accounts) await me.post('/accounts', { currency: 'UZS', ...account });
+  return Object.fromEntries((await me.state()).accounts.map(({ id, title }) => [title, id]));
+}
+const balances = ({ accounts }) => Object.fromEntries(accounts.map(({ title, balance }) => [title, balance]));
+// курсы из миграции
+const USD = 12303.85;
+const UAH = 271.56;
 
 test.before(async () => {
   assert.match(process.env.TEST_DATABASE_URL, /@?(localhost|127\.0\.0\.1)[:/]/, 'тестовая база должна быть локальной');
@@ -107,22 +120,22 @@ test('без подписи Telegram данные не отдаём', async () =
 test('новый пользователь: пусто, вопрос в 20:00, часовой пояс из телефона', async () => {
   const me = person();
   const { body } = await me.get('/state', { 'X-Timezone': 'Europe/Istanbul' });
-  assert.equal(body.balanceKnown, false);
-  assert.equal(body.balance, 0);
+  assert.deepEqual([body.accounts, body.balance, body.unassigned], [[], 0, []]);
   assert.deepEqual(body.month.sums, { income: 0, fixed: 0, vital: 0, extra: 0, goal: 0, invest: 0 });
-  assert.deepEqual(body.settings, { reminderTime: '20:00', remindersOn: true });
+  assert.deepEqual(body.settings, { language: 'ru', reminderTime: '20:00', remindersOn: true });
   assert.equal((await me.row()).timezone, 'Europe/Istanbul');
   await me.get('/state', { 'X-Timezone': 'Nowhere/City' });
   assert.equal((await me.row()).timezone, 'Europe/Istanbul');
 });
 
-test('остаток считается от указанной суммы', async () => {
+// ── Счета ──
+test('остаток счёта считается от названной суммы', async () => {
   const me = person();
   await me.post('/records', { kind: 'extra', amount: 70000 });
-  assert.equal((await me.state()).balance, -70000);
-  let state = (await me.patch('/settings', { balance: 5000000 })).body;
-  assert.equal(state.balanceKnown, true);
-  assert.equal(state.balance, 5000000);
+  await open(me, { title: 'Uzcard', digits: '8600 1234 5678 4455', balance: 5000000 });
+  let state = await me.state();
+  const { id, ...card } = state.accounts[0];
+  assert.deepEqual(card, { title: 'Uzcard', kind: 'card', currency: 'UZS', digits: '4455', tone: 0, isMain: true, balance: 5000000, base: 5000000 });
 
   await me.post('/records', { kind: 'income', amount: 1000000 });
   await me.post('/records', { kind: 'vital', amount: 200000 });
@@ -130,13 +143,108 @@ test('остаток считается от указанной суммы', asy
   // задним числом: эти деньги ушли до пересчёта, остаток не меняется
   await me.post('/records', { kind: 'extra', amount: 999, date: h.addDays(today, -40) });
   state = await me.state();
-  assert.equal(state.balance, 5500000);
+  assert.deepEqual([state.balance, state.accounts[0].balance], [5500000, 5500000]);
   assert.equal(state.total.sums.invest, 300000);
   assert.equal(state.month.sums.income, 1000000);
   assert.equal(state.month.sums.extra, 70000);
   assert.equal((await me.state(h.addDays(today, -40).slice(0, 7))).month.sums.extra, 999);
+
+  // пересчитал деньги: дальше считаем от новой суммы. Валюту счёта не меняем
+  state = (await me.put(`/accounts/${id}`, { title: 'Humo', balance: 100, currency: 'USD' })).body;
+  assert.deepEqual([state.accounts[0].title, state.accounts[0].balance, state.accounts[0].currency], ['Humo', 100, 'UZS']);
 });
 
+test('счета в разных валютах: у каждого свой остаток, итоги в сумах по курсу', async () => {
+  const me = person();
+  const ids = await open(me, { title: 'Uzcard', balance: 1000000 }, { title: 'ФОП', currency: 'UAH', balance: 5000 }, { title: 'Доллары', kind: 'cash', currency: 'USD', balance: 300.5 });
+  await me.post('/records', { kind: 'income', amount: 1000.55, currency: 'UAH', accountId: ids['ФОП'] });
+  await me.post('/records', { kind: 'extra', amount: 20, currency: 'USD', accountId: ids['Доллары'] });
+  let state = await me.state();
+  assert.deepEqual(balances(state), { Uzcard: 1000000, 'ФОП': 6000.55, 'Доллары': 280.5 });
+  assert.equal(state.balance, 1000000 + Math.round(6000.55 * UAH) + Math.round(280.5 * USD));
+  assert.deepEqual([state.month.sums.income, state.month.sums.extra], [Math.round(1000.55 * UAH), Math.round(20 * USD)]);
+
+  // заплатили долларами с сумовой карты: ушло по курсу, а сколько это было — в комментарии
+  state = (await me.post('/records', { kind: 'extra', amount: 2, currency: 'USD', accountId: ids.Uzcard, note: 'iCloud' })).body;
+  assert.equal(balances(state).Uzcard, 1000000 - Math.round(2 * USD));
+  assert.equal(state.month.items[0].note, 'iCloud, 2 $');
+
+  // курс изменился: правка суммы не пересчитывает старую запись по новому курсу
+  const { id } = state.month.items.find((item) => item.kind === 'income');
+  await prisma.transaction.update({ where: { id }, data: { amount: 1000.55 * 300 } });
+  state = (await me.put(`/records/${id}`, { kind: 'income', amount: 2000, currency: 'UAH', accountId: ids['ФОП'] })).body;
+  assert.equal(state.month.sums.income, 600000);
+});
+
+test('расход без счёта уходит с основного, а доход ждёт ответа', async () => {
+  const me = person();
+  const ids = await open(me, { title: 'Uzcard' }, { title: 'Humo', isMain: true }, { title: 'ФОП', currency: 'UAH' });
+  let state = await me.state();
+  assert.deepEqual(state.accounts.map((a) => [a.title, a.isMain]), [['Humo', true], ['Uzcard', false], ['ФОП', false]]);
+  await me.post('/records', { kind: 'extra', amount: 1000, currency: 'UZS' });
+  await me.post('/records', { kind: 'extra', amount: 100, currency: 'UAH' });
+  await me.post('/records', { kind: 'income', amount: 50, currency: 'UAH' });
+  state = (await me.post('/records', { kind: 'income', amount: 7000 })).body;
+  assert.deepEqual(balances(state), { Humo: -1000, Uzcard: 0, 'ФОП': -50 });
+  assert.deepEqual(state.unassigned.map((item) => item.value), [7000]);
+  const [{ id }] = state.unassigned;
+  // валюту не назвали, поэтому 7000 — это валюта выбранного счёта
+  state = (await me.post(`/records/${id}/account`, { accountId: ids['ФОП'] })).body;
+  assert.deepEqual([balances(state)['ФОП'], state.unassigned], [6950, []]);
+});
+
+test('перевод и обмен: не доход и не расход', async () => {
+  const me = person();
+  const ids = await open(me, { title: 'Uzcard', balance: 2000000 }, { title: 'Наличные', kind: 'cash' }, { title: 'Доллары', kind: 'cash', currency: 'USD' });
+  await me.post('/transfers', { fromId: ids.Uzcard, toId: ids['Наличные'], sent: 500000 });
+  let state = (await me.post('/transfers', { fromId: ids.Uzcard, toId: ids['Доллары'], sent: 1230385 })).body;
+  assert.deepEqual(balances(state), { Uzcard: 269615, 'Наличные': 500000, 'Доллары': 100 });
+  assert.deepEqual([state.month.sums.income, state.month.items.length], [0, 0]);
+  const [{ id, ...exchange }] = state.month.transfers;
+  assert.deepEqual([exchange.fromId, exchange.toId, exchange.sent, exchange.received, exchange.date], [ids.Uzcard, ids['Доллары'], 1230385, 100, today]);
+
+  state = (await me.put(`/transfers/${id}`, { fromId: ids.Uzcard, toId: ids['Доллары'], sent: 1250000, received: 101.5 })).body;
+  assert.deepEqual([balances(state).Uzcard, balances(state)['Доллары']], [250000, 101.5]);
+  assert.equal(balances((await me.del(`/transfers/${id}`)).body)['Доллары'], 0);
+  assert.equal((await me.post('/transfers', { fromId: ids.Uzcard, toId: ids.Uzcard, sent: 1 })).status, 400);
+});
+
+test('закрытый счёт: записи остаются, основным становится другой', async () => {
+  const me = person();
+  const ids = await open(me, { title: 'Uzcard', balance: 1000 }, { title: 'Доллары', currency: 'USD', balance: 5 });
+  await me.post('/records', { kind: 'extra', amount: 100, currency: 'UZS', accountId: ids.Uzcard, title: 'Кот' });
+  await me.post('/payments', { ...pay, accountId: ids.Uzcard });
+  let state = (await me.del(`/accounts/${ids.Uzcard}`)).body;
+  assert.deepEqual(state.accounts.map((a) => [a.title, a.isMain]), [['Доллары', true]]);
+  assert.deepEqual([state.month.sums.extra, state.month.items[0].accountId], [100, ids.Uzcard]);
+  assert.deepEqual([state.payments[0].accountId, state.payments[0].currency], [null, 'UZS']);
+  // поправить старую запись всё ещё можно, а новую на закрытый счёт — нет
+  const [{ id }] = state.month.items;
+  assert.equal((await me.put(`/records/${id}`, { kind: 'extra', amount: 200, currency: 'UZS', accountId: ids.Uzcard })).status, 200);
+  assert.equal((await me.post('/records', { kind: 'extra', amount: 1, accountId: ids.Uzcard })).status, 404);
+  // платёж в сумах уйдёт с долларового счёта по курсу
+  state = (await me.post(`/payments/${state.payments[0].id}/pay`, { due: today })).body;
+  assert.equal(balances(state)['Доллары'], Math.round((5 - 3000000 / USD) * 100) / 100);
+  assert.equal(state.month.items[0].note, '3 000 000 сум');
+});
+
+test('платёж и цель в своей валюте', async () => {
+  const me = person();
+  const ids = await open(me, { title: 'Uzcard', balance: 100000000 }, { title: 'Доллары', currency: 'USD', balance: 3000 });
+  let state = (await me.post('/payments', { title: 'Аренда', amount: 500.5, period: 'month', nextDue: today, accountId: ids['Доллары'] })).body;
+  assert.equal(state.payments[0].currency, 'USD');
+  state = (await me.post(`/payments/${state.payments[0].id}/pay`, { due: today })).body;
+  assert.deepEqual([balances(state)['Доллары'], state.month.sums.fixed], [2499.5, Math.round(500.5 * USD)]);
+
+  const [{ id }] = (await me.post('/goals', { title: 'MacBook', amount: 2000, currency: 'USD' })).body.goals;
+  await me.post('/records', { kind: 'goal', goalId: id, amount: 500, currency: 'USD', accountId: ids['Доллары'] });
+  state = (await me.post('/records', { kind: 'goal', goalId: id, amount: 1230385, currency: 'UZS', accountId: ids.Uzcard })).body;
+  assert.deepEqual([state.goals[0].saved, state.goals[0].currency], [600, 'USD']);
+  state = (await me.post(`/goals/${id}/done`)).body;
+  assert.deepEqual([state.goals[0].done, state.goals[0].saved, balances(state)['Доллары']], [true, 2000, 599.5]);
+});
+
+// ── Записи, платежи, цели ──
 test('итог за всё время: все годы вместе, по названиям', async () => {
   const me = person();
   const { categories, payments: [payment] } = (await me.post('/payments', pay)).body;
@@ -176,7 +284,9 @@ test('плохие данные не принимаем', async () => {
   await bad('/payments', { ...pay, auto: true, nextDue: h.addDays(today, -1) });
   await bad('/goals', { title: 'MacBook', amount: 'много' });
   assert.equal((await me.patch('/settings', { reminderTime: '25:00' })).status, 400);
-  assert.equal((await me.patch('/settings', { balance: 'abc' })).status, 400);
+  await bad('/accounts', { title: ' ', currency: 'UZS' });
+  await bad('/accounts', { title: 'Uzcard', currency: 'XXX' });
+  await bad('/accounts', { title: 'Uzcard', currency: 'UZS', balance: 'abc' });
 });
 
 test('платёж: оплата, повтор, отмена, правка', async () => {
@@ -249,7 +359,7 @@ test('автосписание: записывается само, один ра
 
 test('цель: пополнить, купить, вернуть, удалить', async () => {
   const me = person();
-  await me.patch('/settings', { balance: 20000000 });
+  await open(me, { title: 'Uzcard', balance: 20000000 });
   await me.post('/goals', { title: 'MacBook', amount: 15000000 });
   const [{ id }] = (await me.state()).goals;
   await me.post('/records', { kind: 'goal', goalId: id, amount: 5000000 });
@@ -292,16 +402,22 @@ test('чужое не видно и не меняется', async () => {
   await me.post('/payments', pay);
   await me.post('/goals', { title: 'MacBook', amount: 100 });
   await me.post('/records', { kind: 'vital', amount: 5, title: 'Моё' });
+  const own = await open(me, { title: 'Uzcard' }, { title: 'Humo' });
+  await me.post('/transfers', { fromId: own.Uzcard, toId: own.Humo, sent: 5 });
   const mine = await me.state();
   const record = mine.month.items[0].id;
   const payment = mine.payments[0].id;
   const goal = mine.goals[0].id;
   const category = mine.categories.find((c) => c.name === 'Моё').id;
-  await other.state();
+  const [account, second] = mine.accounts.map((a) => a.id);
+  const transfer = mine.month.transfers[0].id;
+  const theirs = Object.values(await open(other, { title: 'A' }, { title: 'B' }));
 
   const denied = async (promise) => assert.equal((await promise).status, 404);
   await denied(other.put(`/records/${record}`, { kind: 'extra', amount: 1 }));
   await denied(other.del(`/records/${record}`));
+  await denied(other.post(`/records/${record}/account`, { accountId: theirs[0] }));
+  await denied(me.post(`/records/${record}/account`, { accountId: theirs[0] }));
   await denied(other.put(`/payments/${payment}`, pay));
   await denied(other.del(`/payments/${payment}`));
   await denied(other.post(`/payments/${payment}/pay`, { due: today }));
@@ -312,6 +428,14 @@ test('чужое не видно и не меняется', async () => {
   await denied(other.post('/records', { kind: 'fixed', paymentId: payment, due: today, amount: 1 }));
   await denied(other.post('/records', { kind: 'goal', goalId: goal, amount: 1 }));
   await denied(other.post('/records', { kind: 'vital', categoryId: category, amount: 1 }));
+  await denied(other.post('/records', { kind: 'extra', accountId: account, amount: 1 }));
+  await denied(other.post('/payments', { ...pay, accountId: account }));
+  await denied(other.put(`/accounts/${account}`, { title: 'x', balance: 1 }));
+  await denied(other.del(`/accounts/${account}`));
+  await denied(other.post('/transfers', { fromId: theirs[0], toId: account, sent: 1 }));
+  await denied(other.post('/transfers', { fromId: account, toId: second, sent: 1 }));
+  await denied(other.put(`/transfers/${transfer}`, { fromId: theirs[0], toId: theirs[1], sent: 1 }));
+  await denied(other.del(`/transfers/${transfer}`));
   assert.deepEqual(await me.state(), mine);
 });
 
@@ -354,7 +478,7 @@ test('бот: приветствие убирает старые кнопки', 
 test('бот: быстрая запись и отмена', async () => {
   const me = person();
   const [reply] = await say(me.id, 'бензин 120к, +3 млн зарплата');
-  assert.match(reply.text, /Бензин: −120 000\nЗарплата: \+3 000 000/);
+  assert.match(reply.text, /Бензин: −120 000 сум\nЗарплата: \+3 000 000 сум/);
   assert.doesNotMatch(reply.text, /Осталось/);
   const [{ callback_data: undo }] = buttons(reply);
   const calls = await press(me.id, undo);
@@ -368,24 +492,24 @@ test('бот: одно число — спрашивает, что это', asyn
   await me.post('/payments', pay);
   const [question] = await say(me.id, '3000000');
   assert.equal(buttons(question).length, 6);
-  const step = (await press(me.id, buttons(question).find((b) => b.text === 'Платежи').callback_data)).find((c) => c.method === 'editMessageText');
+  const step = (await press(me.id, button(question, 'Платежи'))).find((c) => c.method === 'editMessageReplyMarkup');
   assert.deepEqual(buttons(step.payload).map((b) => b.text), ['Аренда дома', 'Другое']);
   const done = await press(me.id, buttons(step.payload)[0].callback_data);
-  assert.match(done.at(-1).payload.text, /Аренда дома: −3 000 000\n\nАренда дома, следующий платёж/);
-  await press(me.id, buttons(question).find((b) => b.text === 'Важное').callback_data);
+  assert.match(done.at(-1).payload.text, /Аренда дома: −3 000 000 сум\n\nАренда дома, следующий платёж/);
+  await press(me.id, button(question, 'Важное'));
   const { month } = await me.state();
   assert.deepEqual([month.sums.fixed, month.sums.vital], [3000000, 3000000]);
 });
 
 test('бот: запись дня в два шага', async () => {
   const me = person();
-  await me.patch('/settings', { balance: 1000000 });
+  await open(me, { title: 'Uzcard', balance: 1000000 });
   assert.match((await say(me.id, '/checkin'))[0].text, /Сколько заработано сегодня/);
   assert.match((await say(me.id, 'не знаю'))[0].text, /Не вижу суммы/);
   assert.match((await say(me.id, '250к'))[0].text, /Сколько потрачено сегодня/);
   const [done] = await say(me.id, 'бензин 120к, маме 30к');
   assert.match(done.text, /день записан/);
-  assert.match(done.text, /Семья, маме: −30 000/);
+  assert.match(done.text, /Семья, маме: −30 000 сум/);
   assert.match(done.text, /Осталось: <b>1 100 000 сум/);
   assert.equal((await me.row()).botState, null);
   assert.deepEqual((await me.row()).checkins, [today]);
@@ -408,6 +532,79 @@ test('бот: старый вопрос не превращает расход �
   assert.deepEqual((await me.state()).month.sums, { income: 0, fixed: 0, vital: 0, extra: 90000, goal: 0, invest: 0 });
 });
 
+test('бот: доход без счёта — спрашивает, куда пришли деньги', async () => {
+  const me = person();
+  await open(me, { title: 'Uzcard', digits: '4455', balance: 100000 }, { title: 'ФОП', currency: 'UAH' }, { title: 'Доллары', kind: 'cash', currency: 'USD' });
+  const [reply] = await say(me.id, 'бензин 50к, зарплата 3 млн, клиент 200');
+  assert.match(reply.text, /Бензин: −50 000 сум\nЗарплата: \+3 000 000 сум/);
+  assert.match(reply.text, /Uzcard •• 4455: <b>50 000 сум<\/b>\n\n<b>Зарплата\. Куда пришли деньги\?/);
+  assert.deepEqual(buttons(reply).map((b) => b.text), ['Uzcard •• 4455', 'ФОП', 'Доллары', 'Отменить']);
+
+  // первый ответ — следующий вопрос в том же сообщении. «200» без валюты становится валютой счёта
+  const next = edited(await press(me.id, button(reply, 'Uzcard •• 4455')));
+  assert.match(next.text, /Uzcard •• 4455: <b>3 050 000 сум<\/b>\n\n<b>.*Куда пришли деньги/);
+  const done = edited(await press(me.id, button(next, 'ФОП')));
+  assert.match(done.text, /\+200 ₴/);
+  assert.doesNotMatch(done.text, /Куда/);
+  assert.deepEqual(balances(await me.state()), { Uzcard: 3050000, 'ФОП': 200, 'Доллары': 0 });
+
+  // всё сообщение отменяется одной кнопкой
+  const gone = (await press(me.id, button(done, 'Отменить'))).at(-1).payload.text;
+  assert.equal(gone.split('\n').length, 4);
+  assert.deepEqual(balances(await me.state()), { Uzcard: 100000, 'ФОП': 0, 'Доллары': 0 });
+});
+
+test('бот: счёт понятен из сообщения, а исправить его можно кнопкой', async () => {
+  const me = person();
+  await open(me, { title: 'Uzcard' }, { title: 'ФОП', currency: 'UAH' }, { title: 'Доллары', kind: 'cash', currency: 'USD', balance: 100 });
+  // долларовый счёт один, поэтому вопроса нет
+  assert.match((await say(me.id, 'клиент 300$'))[0].text, /\+300 \$\n\nДоллары: <b>400 \$/);
+  assert.match((await say(me.id, 'зарплата 5000 на фоп'))[0].text, /Зарплата: \+5 000 ₴/);
+
+  // миллионы без валюты — это сумы, даже если выбрали долларовый счёт
+  const [question] = await say(me.id, 'зарплата 12303850');
+  const saved = edited(await press(me.id, button(question, 'Доллары')));
+  assert.match(saved.text, /Зарплата, 12 303 850 сум: \+1 000 \$/);
+
+  const [coffee] = await say(me.id, 'кофе 27156');
+  assert.match(coffee.text, /Uzcard: <b>−27 156 сум/);
+  const list = (await press(me.id, button(coffee, 'Другой счёт'))).find((c) => c.method === 'editMessageReplyMarkup').payload;
+  const moved = edited(await press(me.id, button(list, 'ФОП')));
+  assert.match(moved.text, /27 156 сум: −100 ₴\n\nФОП: <b>4 900 ₴/);
+  assert.deepEqual(balances(await me.state()), { Uzcard: 0, 'ФОП': 4900, 'Доллары': 1400 });
+
+  // на вопрос «куда» можно ответить и словом
+  await say(me.id, 'продал телефон 900к');
+  await say(me.id, 'зарплата 900к');
+  assert.match((await say(me.id, 'на uzcard'))[0].text, /\+900 000 сум\n\nUzcard: <b>/);
+  const [list2] = await say(me.id, '/accounts');
+  assert.match(list2.text, /Uzcard: <b>.* сум<\/b>\nФОП: <b>4 900 ₴<\/b>\nДоллары: <b>1 400 \$<\/b>\n\nВсего: <b>≈ /);
+});
+
+test('бот говорит на выбранном языке, и приложение тоже', async () => {
+  const me = person();
+  const [hello, app] = await say(me.id, '/start', 'uz');
+  assert.match(hello.text, /Assalomu alaykum, Тест\./);
+  assert.deepEqual(buttons(app).map((b) => b.text), ['Ochish', 'Русский', 'O‘zbekcha']);
+  assert.match((await say(me.id, 'benzin 120 ming, +3 mln oylik'))[0].text, /Yozildi.*\nBenzin: −120 000 so‘m\nOylik: \+3 000 000 so‘m/);
+  let state = await me.state();
+  assert.deepEqual(state.month.items.map((i) => i.title).sort(), ['Benzin', 'Oylik']);
+  assert.ok(state.categories.some((c) => c.name === 'Oziq-ovqat'));
+  const { body: { error } } = await me.post('/records', { kind: 'extra', amount: 0 });
+  assert.equal(error, LANGUAGES.uz.errors.amount);
+
+  // выбрали русский: ответ, команды и кнопка в чате сразу на нём
+  const calls = await press(me.id, button(app, 'Русский'));
+  assert.match(calls.at(-1).payload.text, /дальше говорим по-русски/);
+  const menu = calls.find((c) => c.method === 'setChatMenuButton').payload;
+  assert.deepEqual([menu.chat_id, menu.menu_button.text], [me.id, 'Открыть']);
+  assert.equal(calls.find((c) => c.method === 'setMyCommands').payload.scope.chat_id, me.id);
+  state = (await me.patch('/settings', { language: 'uz' })).body;
+  assert.equal(state.settings.language, 'uz');
+  assert.match((await say(me.id, '/today'))[0].text, /Bugun, \d+-/);
+  assert.equal((await me.patch('/settings', { language: 'xx' })).body.settings.language, 'uz');
+});
+
 // ── Расписание ──
 async function runAt(fields, id) {
   sent = [];
@@ -427,7 +624,7 @@ test('расписание: вопрос и напоминание приход�
 
   const first = await runAt({ ...past, reminderTime: h.nowHM(TZ) }, me.id);
   const question = first.find((m) => /Сколько сегодня заработано/.test(m.text));
-  assert.match(question.text, /расходы 30 000/);
+  assert.match(question.text, /расходы 30 000 сум/);
   assert.match(question.text, /Аренда дома, 3 000 000 сум: просрочен на 2 дня/);
   assert.deepEqual(buttons(question).map((b) => b.text), ['Записать', 'Ответить здесь']);
   assert.equal(first.length, quiet ? 1 : 2);
@@ -436,7 +633,7 @@ test('расписание: вопрос и напоминание приход�
   // «Оплачено» из напоминания
   const { id } = (await me.state()).payments.find((p) => !p.auto);
   const calls = await press(me.id, `pay:${id}:${h.addDays(today, -2)}`);
-  assert.match(calls.find((c) => c.method === 'sendMessage').payload.text, /Аренда дома: −3 000 000/);
+  assert.match(calls.find((c) => c.method === 'sendMessage').payload.text, /Аренда дома: −3 000 000 сум/);
   assert.match(calls.find((c) => c.method === 'editMessageText').payload.text, /Все платежи отмечены/);
   const again = await press(me.id, `pay:${id}:${h.addDays(today, -2)}`);
   assert.match(again.find((c) => c.method === 'sendMessage').payload.text, /уже отмечен/);

@@ -1,0 +1,165 @@
+const h = require('../core/helpers');
+
+const MONTHS = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+
+function day(date) {
+  const { month, day: number } = h.partsOf(date);
+  return `${number}-${MONTHS[month]}`;
+}
+
+module.exports = {
+  language: 'O‘zbekcha',
+  sum: 'so‘m',
+
+  // ── Дни ──
+  day,
+  month(date) {
+    const name = MONTHS[h.partsOf(date).month];
+    return name[0].toUpperCase() + name.slice(1);
+  },
+  when(date, today) {
+    const ago = h.daysBetween(date, today);
+    if (ago === 0) return 'Bugun';
+    return ago === 1 ? 'Kecha' : `${day(date)} kuni`;
+  },
+  due(date, today) {
+    const left = h.daysBetween(today, date);
+    if (left === 0) return 'bugun';
+    if (left === 1) return 'ertaga';
+    return left < 0 ? `${-left} kun kechikdi` : day(date);
+  },
+
+  // ── Названия ──
+  kinds: {
+    income: 'Daromad',
+    fixed: 'To‘lovlar',
+    vital: 'Muhim',
+    extra: 'Ixtiyoriy',
+    goal: 'Maqsadlar',
+    invest: 'Investitsiya',
+  },
+  names: {
+    'Семья': 'Oila',
+    'Бензин': 'Benzin',
+    'Продукты': 'Oziq-ovqat',
+    'Для себя': 'O‘zim uchun',
+    'Транспорт': 'Transport',
+    'Здоровье и спорт': 'Sog‘liq va sport',
+    'Образование': 'Ta’lim',
+    'Дом и счета': 'Uy va kommunal',
+    'Кафе и рестораны': 'Kafe va restoran',
+    'Мелочи': 'Mayda-chuyda',
+    'Покупки': 'Xaridlar',
+    'Развлечения': 'Ko‘ngilochar',
+    'Подарки и помощь': 'Sovg‘a va yordam',
+    'Другое': 'Boshqa',
+    'Зарплата': 'Oylik',
+    'Фриланс и проекты': 'Frilans va loyihalar',
+    'Бизнес и продажи': 'Biznes va savdo',
+    'Другие доходы': 'Boshqa daromad',
+    'Копилка': 'Jamg‘arma',
+    'Инвестиции': 'Investitsiya',
+  },
+  commands: {
+    checkin: 'Kunni yozish',
+    accounts: 'Hisoblarda qancha pul bor',
+    today: 'Bugun nima yozilgan',
+    week: 'Oxirgi 7 kun',
+    language: 'Til / Язык',
+    help: 'Qanday foydalaniladi',
+  },
+  buttons: {
+    open: 'Ochish',
+    write: 'Yozish',
+    answer: 'Shu yerda javob berish',
+    nothing: 'Hech narsa',
+    nothingMore: 'Boshqa hech narsa',
+    undo: 'Bekor qilish',
+    account: 'Boshqa hisob',
+    fix: 'Tuzatish',
+    other: 'Boshqa',
+    paid: (title) => `To‘landi: ${title}`,
+  },
+
+  // ── Знакомство ──
+  hello: (name) => (name ? `Assalomu alaykum, ${name}.` : 'Assalomu alaykum.'),
+  everyEvening: (time) => `Har kuni soat ${time} da qancha topganingiz va sarflaganingizni so‘rayman.`,
+  eveningOff: 'Kechki savol hozir o‘chirilgan, uni ilova sozlamalarida yoqish mumkin.',
+  aboutPayments: 'To‘lovlarni bir kun oldin, o‘z kunida va to‘landi deb belgilamaguningizcha har kuni eslataman.',
+  writeHere: 'Shu yerning o‘zida bitta xabar bilan yozsangiz ham bo‘ladi:',
+  examples: ['benzin 120 ming', 'onamga 500 ming, energetik 15 ming', '+3 mln oylik'],
+  inApp: 'Hisoblarda qancha pul bor va u qayerga ketyapti — hammasi ilovada.',
+  languageSet: 'Tayyor, endi o‘zbekcha gaplashamiz.',
+  oldMenu: 'Bu tugmalar endi yo‘q: ilova yozish maydonining chap tomonidan ochiladi, buyruqlar «/» menyusida.',
+  help: {
+    write: 'Nimaga va qancha ketganini yozing:',
+    currency: 'Boshqa valyuta va hisobni ham shu yerda aytish mumkin:',
+    currencyExample: 'mijoz 300$ kartaga',
+    payment: 'Doimiy to‘lovning nomi va summasini yozsangiz, u o‘zi yopiladi:',
+    paymentExample: 'uy ijarasi 3 mln',
+    app: 'Hisoblar, to‘lovlar, maqsadlar va kechki savol vaqti ilovada, tugmasi yozish maydonining chap tomonida.',
+  },
+
+  // ── Записи ──
+  saved: 'Yozildi',
+  cancelled: 'Bekor qilindi',
+  gone: 'Bu yozuvlar allaqachon o‘chirilgan.',
+  next: (title, date) => `${title}, keyingi to‘lov: ${day(date)}`,
+  whatIsIt: (money) => `${money}. Bu nima?`,
+  noAmount: 'Summani ko‘rmayapman. Masalan, shunday yozing:',
+  noAmountInAnswer: 'Summani ko‘rmayapman. Masalan: <code>250 ming</code>. Hech narsa bo‘lmagan bo‘lsa, <code>0</code> deb yozing.',
+  whereTo: 'Pul qayerga tushdi?',
+  income: 'Daromad',
+  spent: 'Xarajat',
+  left: 'Qoldi',
+  total: 'Jami',
+  accounts: 'Hisoblar',
+  noAccounts: 'Hozircha hisob yo‘q. Ilovada kartalaringiz va naqd pulingizni qo‘shing, shunda qayerda qancha pul borligini bilib turaman.',
+  todayTitle: (date) => `Bugun, ${day(date)}`,
+  nothingToday: 'Hech narsa yozilmagan.',
+  more: (count) => `…va yana ${count} ta`,
+  last7: (from, to) => `7 kun: ${day(from)} — ${day(to)}`,
+  nothingLast7: 'Oxirgi 7 kunda hech narsa yozilmagan.',
+
+  // ── Запись дня ──
+  askIncome: (when) => `${when} qancha topdingiz?`,
+  askSpent: (when) => `${when} qancha sarfladingiz?`,
+  already: (money) => `Yozib qo‘yilgan: ${money}`,
+  incomeExample: 'Masalan: <code>oylik 3 mln</code>',
+  spentExample: 'Ro‘yxat qilib yozsangiz ham bo‘ladi: <code>benzin 120 ming, onamga 500 ming, energetik 15 ming</code>',
+  dayDone: (date) => `${day(date)}: kun yozildi`,
+
+  // ── Бот пишет сам ──
+  evening: 'Bugun qancha topdingiz va qancha sarfladingiz?',
+  eveningAlready: (income, spent) => `Yozib qo‘yilgan: daromad ${income}, xarajat ${spent}`,
+  unpaid: 'To‘lanmagan:',
+  allPaid: 'Hamma to‘lovlar belgilandi.',
+  weekTitle: (from, to) => `Hafta: ${day(from)} — ${day(to)}`,
+
+  // ── Ошибки ──
+  crashed: 'Nimadir xato ketdi. Nima yozilganini tekshiring: /today',
+  errors: {
+    failed: 'Bo‘lmadi, yana urinib ko‘ring',
+    kind: 'Bu qanday pul ekanini tanlang',
+    amount: 'Summani kiriting',
+    date: 'Sanani tekshiring',
+    future: 'Bu kun hali kelmagan',
+    record: 'Yozuv topilmadi',
+    category: 'Turkum topilmadi',
+    account: 'Hisob topilmadi',
+    accountTitle: 'Hisob nomini yozing',
+    currency: 'Valyutani tanlang',
+    sameAccount: 'Ikki xil hisobni tanlang',
+    transfer: 'O‘tkazma topilmadi',
+    payment: 'To‘lov topilmadi',
+    paid: 'Bu to‘lov allaqachon belgilangan',
+    paymentTitle: 'Nima uchun to‘lashingizni yozing',
+    period: 'Qanchalik tez-tez to‘lashingizni tanlang',
+    paymentDate: 'To‘lov sanasini tanlang',
+    autoPast: 'Bu sana o‘tib ketgan, keyingi yechilish kunini tanlang',
+    tooOld: 'Bu sana juda eski',
+    goal: 'Maqsad topilmadi',
+    goalTitle: 'Nimaga yig‘ayotganingizni yozing',
+    time: 'Vaqtni SS:DD shaklida yozing',
+  },
+};

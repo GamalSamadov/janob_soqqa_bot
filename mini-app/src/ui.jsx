@@ -1,14 +1,15 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Banknote, CreditCard } from 'lucide-react';
 import { useApp } from './context';
-import { dayLabel, num, parseAmount } from './format';
+import { BASE, dayLabel, num, parseAmount, short, signOf, typing } from './format';
+import { t } from './i18n';
 import { hasBackButton } from './telegram';
 
 export function Header({ title, children }) {
   const { nested, back } = useApp();
   return (
     <header className="header">
-      {nested && !hasBackButton && <RoundButton Icon={ArrowLeft} label="Назад" onClick={back} />}
+      {nested && !hasBackButton && <RoundButton Icon={ArrowLeft} label={t.back} onClick={back} />}
       <h1>{title}</h1>
       {children}
     </header>
@@ -23,11 +24,11 @@ export function RoundButton({ Icon, label, className = '', ...props }) {
   );
 }
 
-// Главное действие экрана
-export function Submit({ children, disabled }) {
+// Главное действие экрана. С onClick работает само, без него отправляет форму
+export function Submit({ children, disabled, onClick }) {
   const { busy } = useApp();
   return (
-    <button type="submit" className="submit" disabled={disabled || busy}>
+    <button type={onClick ? 'button' : 'submit'} className="submit" disabled={disabled || busy} onClick={onClick}>
       {children}
       <span className="round"><ArrowRight size={20} /></span>
     </button>
@@ -40,21 +41,45 @@ export function DeleteButton({ onDelete, warning }) {
   const [asked, setAsked] = useState(false);
   return (
     <button type="button" className="quiet danger" disabled={busy} onBlur={() => setAsked(false)} onClick={() => (asked ? onDelete() : setAsked(true))}>
-      {asked ? 'Нажми ещё раз, чтобы удалить' : 'Удалить'}
+      {asked ? t.removeSure : t.remove}
       {asked && warning && <small>{warning}</small>}
     </button>
   );
 }
 
-export function Money({ value, plus = false }) {
-  const { state } = useApp();
-  return <span className="money">{plus && value > 0 ? '+' : ''}{num(value)} <small>{state.currency}</small></span>;
+// before — знак перед суммой: «+» или «≈»
+export function Money({ value, currency, before = '' }) {
+  return <span className="money">{before}{num(value, currency)} <small>{signOf(currency)}</small></span>;
 }
 
 export function Bar({ share, tone = '' }) {
   return <span className={`bar ${tone}`} aria-hidden="true">{share > 0 && <span style={{ width: `${Math.min(share, 1) * 100}%` }} />}</span>;
 }
 
+// ── Счета ──
+export function accountName({ title, digits }) {
+  return digits ? `${title} •• ${digits}` : title;
+}
+
+export function accountOptions(accounts) {
+  return accounts.map((account) => ({ id: account.id, text: accountName(account) }));
+}
+
+const TONES = 6;
+
+// Счёт картой, как в приложении банка
+export function BankCard({ account: { title, kind, digits, balance, currency, tone } }) {
+  const Icon = kind === 'cash' ? Banknote : CreditCard;
+  return (
+    <span className={`bank tone-${tone % TONES}`}>
+      <span className="bank-title"><span>{title}</span><Icon size={22} strokeWidth={1.75} /></span>
+      <strong className={num(balance, currency).length > 11 ? 'long' : ''}><Money value={balance} currency={currency} /></strong>
+      <small>{digits ? `•• ${digits}` : t.accountKinds[kind]}</small>
+    </span>
+  );
+}
+
+// ── Поля ──
 export function Field({ label, children }) {
   return (
     <label className="field">
@@ -65,36 +90,41 @@ export function Field({ label, children }) {
 }
 
 // Сумма с пробелами между разрядами. Кнопка «000» дописывает тысячи: суммы в сумах длинные
-export function AmountField({ label, value, onChange, placeholder = '0' }) {
-  const { state } = useApp();
+export function AmountField({ label, value, currency = BASE, onChange }) {
   const input = useRef(null);
-  const digitsAfterCaret = useRef(null);
+  const afterCaret = useRef(null);
+  const [text, setText] = useState('');
+  // набранное помним как есть: в «12,» уже есть запятая, а в числе её нет
+  const typed = typing(text, currency);
+  const kept = parseAmount(typed) === value ? typed : '';
+  const shown = kept || (value ? num(value, currency) : '');
 
   const edit = (event) => {
-    const { value: text, selectionStart } = event.target;
-    digitsAfterCaret.current = text.slice(selectionStart).replace(/\D/g, '').length;
-    onChange(parseAmount(text));
+    const { value: next, selectionStart } = event.target;
+    afterCaret.current = next.slice(selectionStart).replace(/[^\d,.]/g, '').length;
+    setText(next);
+    onChange(parseAmount(typing(next, currency)));
   };
 
   // Пробелы переставились, поэтому возвращаем курсор к той же цифре
   useLayoutEffect(() => {
-    if (digitsAfterCaret.current === null) return;
-    const text = input.current.value;
-    let caret = text.length;
-    for (let left = digitsAfterCaret.current; left > 0 && caret > 0; caret -= 1) if (/\d/.test(text[caret - 1])) left -= 1;
+    if (afterCaret.current === null) return;
+    const { value: current } = input.current;
+    let caret = current.length;
+    for (let left = afterCaret.current; left > 0 && caret > 0; caret -= 1) if (/[\d,]/.test(current[caret - 1])) left -= 1;
     input.current.setSelectionRange(caret, caret);
-    digitsAfterCaret.current = null;
+    afterCaret.current = null;
   });
 
   return (
     <div className="field">
       {label && <span>{label}</span>}
       <div className="box amount">
-        <input ref={input} inputMode="numeric" autoComplete="off" aria-label={label || 'Сумма'} placeholder={placeholder} value={value ? num(value) : ''} onChange={edit} />
-        {value > 0 && value < 1e9 && (
-          <button type="button" aria-label="Добавить три нуля" onPointerDown={(event) => event.preventDefault()} onClick={() => onChange(value * 1000)}>000</button>
+        <input ref={input} inputMode={currency === BASE ? 'numeric' : 'decimal'} autoComplete="off" aria-label={label || t.amount} placeholder="0" value={shown} onChange={edit} />
+        {currency === BASE && value > 0 && value < 1e9 && (
+          <button type="button" aria-label={t.addZeros} onPointerDown={(event) => event.preventDefault()} onClick={() => onChange(value * 1000)}>000</button>
         )}
-        <span>{state.currency}</span>
+        <span>{signOf(currency)}</span>
       </div>
     </div>
   );
@@ -116,6 +146,16 @@ export function Chips({ label, options, value, onPick, children }) {
   );
 }
 
+// Выбор с подписью сверху
+export function Choice({ label, ...props }) {
+  return (
+    <div className="field">
+      <span>{label}</span>
+      <Chips label={label} {...props} />
+    </div>
+  );
+}
+
 export function Toggle({ label, hint, value, onChange }) {
   return (
     <button type="button" className="toggle" role="switch" aria-checked={value} onClick={() => onChange(!value)}>
@@ -129,25 +169,23 @@ export function Empty({ text, action, onAction }) {
   return (
     <section className="empty">
       <p>{text}</p>
-      <button type="button" className="submit" onClick={onAction}>
-        {action}
-        <span className="round"><ArrowRight size={20} /></span>
-      </button>
+      <Submit onClick={onAction}>{action}</Submit>
     </section>
   );
 }
 
-// Список записей: нажатие открывает правку
+// Список записей: нажатие открывает правку. Перевод между счетами лежит в поле transfer
 export function Records({ items, withDay = false }) {
   const { open } = useApp();
   return (
     <section className="card">
       {items.map((item) => {
-        const details = [withDay && dayLabel(item.date), item.note].filter(Boolean).join(', ');
+        const { transfer, id, kind, title, note, date, value, currency } = item;
+        const details = [withDay && dayLabel(date), note].filter(Boolean).join(', ');
         return (
-          <button key={item.id} type="button" className="row" onClick={() => open('record', { item })}>
-            <span className="name">{item.title}{details && <small>{details}</small>}</span>
-            <span className="number">{item.kind === 'income' ? '+' : ''}{num(item.amount)}</span>
+          <button key={`${transfer ? 'transfer' : 'record'}-${id}`} type="button" className="row" onClick={() => (transfer ? open('transfer', { transfer }) : open('record', { item }))}>
+            <span className="name">{title}{details && <small>{details}</small>}</span>
+            <span className="number">{kind === 'income' ? '+' : ''}{short(value, currency)}</span>
           </button>
         );
       })}

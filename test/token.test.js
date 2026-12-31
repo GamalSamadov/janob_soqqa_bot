@@ -38,6 +38,7 @@ const send = async (token, headers = HTTPS) => {
 const accepts = (token) => (token === OWN ? { ok: true, result: { id: 123456 } } : { ok: false, error_code: 401, description: 'Unauthorized' });
 
 test.before(async () => {
+  test.mock.method(console, 'log', () => {}); // вывод сервера сбивает запуск тестов в Node 22
   global.fetch = async (url, options) => {
     if (!String(url).startsWith('https://api.telegram.org/')) return realFetch(url, options);
     asked.push(String(url).match(/\/bot(.+)\/getMe$/)[1]);

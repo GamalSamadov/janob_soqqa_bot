@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useApp } from './context';
-import { dayLabel } from './format';
-import { KINDS, KIND_LABEL } from './kinds';
-import { AmountField, Chips, Field, Submit } from './ui';
-
-const KIND_OPTIONS = KINDS.map((kind) => ({ id: kind, text: KIND_LABEL[kind] }));
+import { BASE, convert, dayLabel } from './format';
+import { t } from './i18n';
+import { KINDS } from './kinds';
+import { accountOptions, AmountField, Chips, Choice, Submit } from './ui';
 
 // К чему относится запись: { id, text, fields }, где fields уйдут на сервер
 function toOption({ paymentId, goalId, categoryId, title }) {
@@ -17,31 +16,47 @@ function toOption({ paymentId, goalId, categoryId, title }) {
 function optionsOf({ payments, goals, categories }, kind, initial) {
   let options = [];
   if (kind === 'fixed') {
-    options = payments.filter((payment) => !payment.auto).map(({ id, title, amount, nextDue }) => {
+    options = payments.filter((payment) => !payment.auto).map(({ id, title, amount, currency, accountId, nextDue }) => {
       const option = toOption({ paymentId: id, title });
-      return { ...option, amount, due: nextDue, fields: { ...option.fields, due: nextDue } };
+      return { ...option, amount, currency, accountId, due: nextDue, fields: { ...option.fields, due: nextDue } };
     });
   }
   if (kind === 'goal') options = goals.filter((goal) => !goal.done).map(({ id, title }) => toOption({ goalId: id, title }));
   // общая «Копилка» нужна, только пока нет ни одной цели
   if (kind !== 'goal' || !options.length) {
-    options.push(...categories.filter((c) => c.kind === kind && c.name !== KIND_LABEL[kind]).map(({ id, name }) => toOption({ categoryId: id, title: name })));
+    options.push(...categories.filter((c) => c.kind === kind).map(({ id, name }) => toOption({ categoryId: id, title: name })));
   }
   // правим старую запись: её цель уже куплена или платёж удалён, но выбор должен остаться виден
   const own = initial.kind === kind ? toOption(initial) : null;
   return own && !options.some(({ id }) => id === own.id) ? [own, ...options] : options;
 }
 
+// Без валюты — это сумма из чата, где её не назвали: сервер считает миллионы сумами, остальное — валютой счёта
+const currencyKnown = ({ currency, value }) => Boolean(currency) || value >= 1e6;
+
 export default function RecordForm({ initial = {}, submitLabel, onSubmit, children }) {
   const { state, open } = useApp();
+  const { accounts, rates } = state;
   const [kind, setKind] = useState(initial.kind);
-  const [amount, setAmount] = useState(initial.amount || 0);
+  const [amount, setAmount] = useState(initial.value || 0);
   const [choice, setChoice] = useState(toOption(initial)?.id);
+  const [picked, setPicked] = useState(initial.accountId || null);
   const [ownName, setOwnName] = useState(null);
   const [note, setNote] = useState(initial.note || '');
 
   const options = kind ? optionsOf(state, kind, initial) : [];
   const chosen = options.find(({ id }) => id === choice);
+  // у платежа своя сумма и валюта, но у прошлой оплаты они уже записаны
+  const planned = chosen?.id === toOption(initial)?.id ? null : chosen;
+
+  // ── Счёт: расход по умолчанию с основного, а куда пришёл доход, спрашиваем ──
+  const asks = kind === 'income' && accounts.length > 1;
+  const accountId = picked || planned?.accountId || (asks ? null : accounts[0]?.id) || null;
+  const currencyWith = (id) => planned?.currency || accounts.find((account) => account.id === id)?.currency || initial.currency || BASE;
+  const currency = currencyWith(accountId);
+  // записи закрытого счёта остаются на нём
+  const closed = initial.accountId && !accounts.some(({ id }) => id === initial.accountId) ? [{ id: initial.accountId, text: t.closedAccount }] : [];
+  const accountChoice = [...closed, ...accountOptions(accounts)];
 
   const pickKind = (next) => {
     setKind(next);
@@ -55,6 +70,11 @@ export default function RecordForm({ initial = {}, submitLabel, onSubmit, childr
     // сумма платежа известна заранее; введённую вручную не трогаем
     if (option.amount && (!amount || amount === chosen?.amount)) setAmount(option.amount);
   };
+  // Прежнюю сумму переводим в валюту другого счёта, а набранную сейчас оставляем
+  const pickAccount = (id) => {
+    if (amount === initial.value && currencyKnown(initial)) setAmount(convert(amount, currency, currencyWith(id), rates));
+    setPicked(id);
+  };
   const add = () => {
     if (kind === 'fixed') return open('payment');
     if (kind === 'goal') return open('goal');
@@ -63,28 +83,31 @@ export default function RecordForm({ initial = {}, submitLabel, onSubmit, childr
   };
   const submit = (event) => {
     event.preventDefault();
-    onSubmit({ kind, amount, note, title: ownName || '', ...chosen?.fields });
+    onSubmit({ kind, amount, currency, accountId, note, title: ownName || '', ...chosen?.fields });
   };
 
   return (
     <form className="stack" onSubmit={submit}>
-      <AmountField value={amount} onChange={setAmount} />
-      <Chips label="Что это" options={KIND_OPTIONS} value={kind} onPick={pickKind} />
+      <AmountField value={amount} currency={currency} onChange={setAmount} />
+      <Chips label={t.whatIsIt} options={KINDS.map((id) => ({ id, text: t.kinds[id] }))} value={kind} onPick={pickKind} />
       {kind && (
         <div className="choice">
-          <Chips label="На что" options={options} value={choice} onPick={pickOption}>
+          <Chips label={t.whatFor} options={options} value={choice} onPick={pickOption}>
             {ownName === null
-              ? <button type="button" className="chip add" aria-label="Добавить" onClick={add}><Plus size={18} /></button>
-              : <input className="chip" autoFocus aria-label="Название" placeholder="Название" maxLength={40} value={ownName} onChange={(event) => setOwnName(event.target.value)} onBlur={() => ownName.trim() || setOwnName(null)} />}
+              ? <button type="button" className="chip add" aria-label={t.add} onClick={add}><Plus size={18} /></button>
+              : <input className="chip" autoFocus aria-label={t.name} placeholder={t.name} maxLength={40} value={ownName} onChange={(event) => setOwnName(event.target.value)} onBlur={() => ownName.trim() || setOwnName(null)} />}
           </Chips>
-          {chosen?.due && <p><small>Закроет срок: {dayLabel(chosen.due)}</small></p>}
+          {planned?.due && <p><small>{t.closesDue(dayLabel(planned.due))}</small></p>}
         </div>
       )}
+      {kind && accountChoice.length > 1 && (
+        <Choice label={kind === 'income' ? t.cameTo : t.paidFrom} options={accountChoice} value={accountId} onPick={pickAccount} />
+      )}
       {kind && (
-        <input className="line" aria-label="Комментарий" placeholder="Комментарий" maxLength={120} value={note} onChange={(event) => setNote(event.target.value)} />
+        <input className="line" aria-label={t.note} placeholder={t.note} maxLength={120} value={note} onChange={(event) => setNote(event.target.value)} />
       )}
       {children}
-      <Submit disabled={!amount || !kind}>{submitLabel}</Submit>
+      <Submit disabled={!amount || !kind || (asks && !accountId)}>{submitLabel}</Submit>
     </form>
   );
 }

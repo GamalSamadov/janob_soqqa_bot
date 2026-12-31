@@ -56,4 +56,4 @@ export const KINDS = {
   goal: { label: 'Цели', type: 'SAVING' },
   invest: { label: 'Инвестиции', type: 'SAVING' },
 };
-export const SOURCE_LABEL = { app: 'Mini App', bot: 'Бот', checkin: 'Итог дня', auto: 'Автосписание', purchase: 'Покупка цели', admin: 'Админка' };
+export const SOURCE_LABEL = { app: 'Mini App', bot: 'Бот', voice: 'Голос', checkin: 'Итог дня', auto: 'Автосписание', purchase: 'Покупка цели', admin: 'Админка' };

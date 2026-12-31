@@ -1,23 +1,13 @@
 const config = require('../config/default');
+const { BASE, CURRENCIES, currencyOf, roundTo } = require('./currency');
 
 // ── Деньги ─────────────────────────────────────────────────────
-function formatNumber(value) {
-  const rounded = Math.round(Number(value) || 0);
-  const sign = rounded < 0 ? '−' : '';
-  return sign + String(Math.abs(rounded)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-}
-
-function formatMoney(value) {
-  return `${formatNumber(value)} ${config.currency}`;
-}
-
-function plural(n, forms) {
-  const abs = Math.abs(n) % 100;
-  const last = abs % 10;
-  if (abs > 10 && abs < 20) return forms[2];
-  if (last > 1 && last < 5) return forms[1];
-  if (last === 1) return forms[0];
-  return forms[2];
+function formatNumber(value, currency = BASE) {
+  const { digits } = CURRENCIES[currency];
+  const rounded = roundTo(value || 0, currency);
+  const [whole, cents] = Math.abs(rounded).toFixed(digits).split('.');
+  const text = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + (Number(cents) ? `,${cents}` : '');
+  return rounded < 0 ? `−${text}` : text;
 }
 
 function escapeHtml(text = '') {
@@ -25,9 +15,6 @@ function escapeHtml(text = '') {
 }
 
 // ── Даты (все дни хранятся строкой YYYY-MM-DD в часовом поясе пользователя) ──
-const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
-const MONTHS_NOM = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
-
 function todayStr(timezone = config.timezone, date = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 }
@@ -53,6 +40,11 @@ function addDays(day, n) {
 
 function daysBetween(from, to) {
   return Math.round((parseDay(to) - parseDay(from)) / 86400000);
+}
+
+function partsOf(day) {
+  const date = parseDay(day);
+  return { day: date.getUTCDate(), month: date.getUTCMonth() };
 }
 
 function monthStart(day) {
@@ -91,23 +83,6 @@ function nextDue(day, period, dueDay) {
   return `${start.slice(0, 7)}-${String(Math.min(dueDay, daysInMonth(start))).padStart(2, '0')}`;
 }
 
-function dueLabel(day, today) {
-  const left = daysBetween(today, day);
-  if (left === 0) return 'сегодня';
-  if (left === 1) return 'завтра';
-  if (left < 0) return `просрочен на ${-left} ${plural(left, ['день', 'дня', 'дней'])}`;
-  return formatDay(day);
-}
-
-function formatDay(day) {
-  const date = parseDay(day);
-  return `${date.getUTCDate()} ${MONTHS_GEN[date.getUTCMonth()]}`;
-}
-
-function monthName(day) {
-  return MONTHS_NOM[parseDay(day).getUTCMonth()];
-}
-
 function isValidTimezone(timezone) {
   try {
     return Boolean(timezone && new Intl.DateTimeFormat('en', { timeZone: timezone }));
@@ -120,35 +95,44 @@ function isValidDay(day) {
   return typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) && toDay(parseDay(day)) === day;
 }
 
-// ── Разбор сумм: «250000», «250 000», «250к», «2,5 млн», «+3 млн зарплата» ──
-const AMOUNT_RE = /([+-])?\s*(\d{1,3}(?:[  ]\d{3})+|\d+)(?:[.,](\d+))?\s*(млрд|миллиард[а-я]*|млн|миллион[а-я]*|mln|m|м|тыс[а-я]*|k|к)?(?![a-zа-яё0-9])/gi;
+// ── Разбор сумм: «250000», «250 000», «250к», «2,5 млн», «300$», «+3 млн зарплата» ──
+const AMOUNT_RE = /([+-])?\s*([$€₴₽₺])?\s*(\d{1,3}(?:[ \u00a0]\d{3})+|\d+)(?:[.,](\d+))?\s*(млрд|миллиард[а-я]*|mlrd|milliard|млн|миллион[а-я]*|mln|million|m|м|тыс[а-я]*|ming|k|к)?(?![a-zа-яё0-9])(?:\s*([$€₴₽₺]|[a-zа-яё']+))?/gi;
 
 function multiplierFor(suffix = '') {
   const s = suffix.toLowerCase();
   if (!s) return 1;
-  if (s.startsWith('млрд') || s.startsWith('миллиард')) return 1e9;
-  if (s.startsWith('млн') || s.startsWith('миллион') || s === 'mln' || s === 'm' || s === 'м') return 1e6;
+  if (/^(млрд|миллиард|mlrd|milliard)/.test(s)) return 1e9;
+  if (/^(млн|миллион|mln|million|m$|м$)/.test(s)) return 1e6;
   return 1e3;
 }
 
+// Апострофы в узбекских словах пишут по-разному: o‘zim, oʻzim, o`zim
+function sameQuotes(text) {
+  return String(text).replace(/[‘’ʻʼ`´]/g, "'");
+}
+
 function normalizeText(text) {
-  return String(text).replace(/(\d)[,.](?=\d{3}(?!\d))/g, '$1');
+  return sameQuotes(text).replace(/(\d)[,.](?=\d{3}(?!\d))/g, '$1');
 }
 
 function extractAmount(chunk) {
   const text = normalizeText(chunk);
   let best = null;
   for (const match of text.matchAll(AMOUNT_RE)) {
-    const intPart = match[2].replace(/[  ]/g, '');
-    const value = Number(`${intPart}${match[3] ? `.${match[3]}` : ''}`) * multiplierFor(match[4]);
-    if (!Number.isFinite(value) || value <= 0) continue;
+    const [all, plusMinus, before, whole, cents, suffix, after = ''] = match;
+    const value = Number(`${whole.replace(/\D/g, '')}.${cents || 0}`) * multiplierFor(suffix);
+    if (!(value > 0)) continue;
+    const named = currencyOf(after.toLowerCase());
     // «зарплата - 3 млн»: тире посреди строки — это не минус
-    const sign = match[1] === '-' && match.index > 0 ? '' : match[1] || '';
-    if (!best || value > best.value) best = { value: Math.round(value), sign, raw: match[0] };
+    const sign = plusMinus === '-' && match.index > 0 ? '' : plusMinus || '';
+    if (!best || value > best.amount) {
+      // слово после суммы убираем, только если это валюта
+      best = { amount: value, currency: named || (before && currencyOf(before)), sign, raw: named ? all : all.slice(0, all.length - after.length) };
+    }
   }
   if (!best) return null;
-  const note = text.replace(best.raw, ' ').replace(/[\s,.;:—-]+/g, ' ').trim();
-  return { amount: best.value, sign: best.sign, note };
+  const { raw, ...entry } = best;
+  return { ...entry, note: text.replace(raw, ' ').replace(/[\s,.;:—-]+/g, ' ').trim() };
 }
 
 function splitEntries(text) {
@@ -166,9 +150,9 @@ function parseEntries(text) {
 const STOP_WORDS = new Set(['для', 'на', 'за', 'из', 'от', 'до', 'по', 'со', 'во', 'про', 'под', 'или']);
 
 function wordsOf(text = '') {
-  return String(text)
+  return sameQuotes(text)
     .toLowerCase()
-    .split(/[^a-zа-яё0-9ʻ']+/i)
+    .split(/[^a-zа-яё0-9']+/i)
     .filter((word) => word.length > 1 && !STOP_WORDS.has(word));
 }
 
@@ -180,7 +164,7 @@ function sameWord(a, b) {
 }
 
 function keywordsOf(category) {
-  return String(category.keywords || '')
+  return sameQuotes(category.keywords || '')
     .toLowerCase()
     .split(',')
     .map((k) => k.trim())
@@ -209,11 +193,12 @@ function detectCategory(note, categories) {
 
 module.exports = {
   formatNumber,
-  formatMoney,
   escapeHtml,
   todayStr,
   nowHM,
   addDays,
+  daysBetween,
+  partsOf,
   monthStart,
   monthEnd,
   prevMonthStart,
@@ -221,11 +206,9 @@ module.exports = {
   weekday,
   PERIODS,
   nextDue,
-  dueLabel,
-  formatDay,
-  monthName,
   isValidTimezone,
   isValidDay,
+  sameQuotes,
   parseEntries,
   wordsOf,
   sameWord,

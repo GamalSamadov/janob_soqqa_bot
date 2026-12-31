@@ -12,6 +12,15 @@ router.get('/state', reply());
 router.post('/records', reply(client.createRecord));
 router.put('/records/:id', reply(client.updateRecord));
 router.delete('/records/:id', reply(client.removeRecord));
+router.post('/records/:id/account', reply(client.moveRecord));
+
+router.post('/accounts', reply(client.createAccount));
+router.put('/accounts/:id', reply(client.updateAccount));
+router.delete('/accounts/:id', reply(client.removeAccount));
+
+router.post('/transfers', reply(client.createTransfer));
+router.put('/transfers/:id', reply(client.updateTransfer));
+router.delete('/transfers/:id', reply(client.removeTransfer));
 
 router.post('/payments', reply(client.createPayment));
 router.put('/payments/:id', reply(client.updatePayment));

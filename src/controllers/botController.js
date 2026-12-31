@@ -1,30 +1,39 @@
 const { GrammyError, HttpError } = require('grammy');
 const bot = require('../core/bot');
 const User = require('../models/User');
+const Account = require('../models/Account');
 const Category = require('../models/Category');
 const Payment = require('../models/Payment');
 const Goal = require('../models/Goal');
+const Transaction = require('../models/Transaction');
 const ledger = require('../core/ledger');
-const { classifyAll } = require('../core/classify');
-const { balanceOf, periodOf } = require('../core/overview');
+const { accountsOf } = require('../core/accounts');
+const { classifyAll, pickAccount } = require('../core/classify');
+const { BASE } = require('../core/currency');
+const { periodOf, totalOf } = require('../core/overview');
 const { KINDS, SPENDING, titleOf, spentOf } = require('../core/kinds');
 const { InputError } = require('../core/input');
-const { getWebAppUrl } = require('../core/webapp');
+const { getWebAppUrl, applyLanguage } = require('../core/webapp');
+const { LANGUAGES, textsFor } = require('../i18n');
 const h = require('../core/helpers');
 
 const e = h.escapeHtml;
 const HTML = { parse_mode: 'HTML' };
-const SKIP_WORDS = ['0', 'нет', 'ноль', 'ничего', 'не было', 'пропустить', 'yo‘q', "yo'q", 'yoq'];
-const EXAMPLES = ['бензин 120к', 'маме 500к, энергетик 15к', '+3 млн зарплата'];
+const SKIP_WORDS = ['0', 'нет', 'ноль', 'ничего', 'не было', 'пропустить', "yo'q", 'yoq', 'nol', 'hech narsa', "bo'lmadi"];
 const MAX_LINES = 15;
 
 // ── Тексты ─────────────────────────────────────────────────────
-function examples() {
-  return EXAMPLES.map((text) => `<code>${text}</code>`).join('\n');
+function examples(t) {
+  return t.examples.map((text) => `<code>${text}</code>`).join('\n');
 }
 
 function keyboard(...rows) {
-  return { reply_markup: { inline_keyboard: rows.filter(Boolean) } };
+  return { reply_markup: { inline_keyboard: rows.filter((row) => row?.length) } };
+}
+
+// Кнопки по две в ряд
+function pairs(buttons) {
+  return buttons.flatMap((button, i) => (i % 2 ? [] : [buttons.slice(i, i + 2)]));
 }
 
 function appButton(text, path = '') {
@@ -32,42 +41,57 @@ function appButton(text, path = '') {
   return url ? [{ text, web_app: { url: url + path } }] : null;
 }
 
-function entryLine(tx) {
+function entryLine(tx, t) {
   const note = tx.note ? `, ${e(tx.note)}` : '';
-  return `${e(titleOf(tx))}${note}: ${tx.type === 'INCOME' ? '+' : '−'}${h.formatNumber(tx.amount)}`;
+  return `${e(titleOf(tx, t))}${note}: ${tx.type === 'INCOME' ? '+' : '−'}${t.money(tx.value ?? tx.amount, tx.currency || BASE)}`;
 }
 
-function paymentLine(payment, today) {
-  return `${e(payment.title)}, ${h.formatMoney(payment.amount)}: ${h.dueLabel(payment.nextDue, today)}`;
+function transferLine({ from, to, sent, received }, t) {
+  const got = from.currency === to.currency ? '' : ` → ${t.money(received, to.currency)}`;
+  return `${e(from.title)} → ${e(to.title)}: ${t.money(sent, from.currency)}${got}`;
 }
 
-function totalLines(sums) {
-  return [`Доход: <b>${h.formatMoney(sums.income)}</b>`, `Расходы: <b>${h.formatMoney(spentOf(sums))}</b>`];
+function paymentLine(payment, today, t) {
+  return `${e(payment.title)}, ${t.money(payment.amount, payment.currency)}: ${t.due(payment.nextDue, today)}`;
 }
 
-// Пока человек не указал, сколько у него денег, остаток ничего не значит
-async function leftLines(user) {
-  return user.balance === null ? [] : [`Осталось: <b>${h.formatMoney(await balanceOf(user))}</b>`];
+function accountName({ title, digits }) {
+  return digits ? `${title} •• ${digits}` : title;
 }
 
-async function dayText(user, day, title) {
-  const { sums, rows } = await periodOf(user, day, day);
-  const lines = rows.slice(0, MAX_LINES).map(entryLine);
-  if (rows.length > MAX_LINES) lines.push(`…и ещё ${rows.length - MAX_LINES}`);
-  return [`<b>${title}</b>`, '', ...(lines.length ? lines : ['Ничего не записано.']), '', ...totalLines(sums), ...(await leftLines(user))].join('\n');
+function accountLine(account, t) {
+  return `${e(accountName(account))}: <b>${t.money(account.balance, account.currency)}</b>`;
 }
 
-async function periodText(user, from, to, title) {
-  const { sums, rows } = await periodOf(user, from, to);
+function totalLines(sums, t) {
+  return [`${t.income}: <b>${t.money(sums.income)}</b>`, `${t.spent}: <b>${t.money(spentOf(sums))}</b>`];
+}
+
+// Общий остаток складывается по курсу, поэтому с другими валютами он приблизительный
+function totalText(accounts, t) {
+  const foreign = accounts.some(({ currency, balance }) => currency !== BASE && balance);
+  return `<b>${foreign ? '≈ ' : ''}${t.money(totalOf(accounts))}</b>`;
+}
+
+// Пока счетов нет, остаток ничего не значит
+function leftLines(accounts, t) {
+  return accounts.length ? [`${t.left}: ${totalText(accounts, t)}`] : [];
+}
+
+async function dayText(user, day, title, t) {
+  const [{ sums, rows }, accounts] = await Promise.all([periodOf(user, day, day), accountsOf(user)]);
+  const lines = rows.slice(0, MAX_LINES).map((tx) => entryLine(tx, t));
+  if (rows.length > MAX_LINES) lines.push(t.more(rows.length - MAX_LINES));
+  return [`<b>${title}</b>`, '', ...(lines.length ? lines : [t.nothingToday]), '', ...totalLines(sums, t), ...leftLines(accounts, t)].join('\n');
+}
+
+async function periodText(user, from, to, title, t) {
+  const [{ sums, rows }, accounts] = await Promise.all([periodOf(user, from, to), accountsOf(user)]);
   if (!rows.length) return null;
   const spent = spentOf(sums);
   const groups = SPENDING.filter((kind) => sums[kind] > 0)
-    .map((kind) => `${KINDS[kind].label}: ${h.formatNumber(sums[kind])}, ${Math.round((sums[kind] / spent) * 100)}%`);
-  return [`<b>${title}</b>`, '', ...totalLines(sums), ...(groups.length ? ['', ...groups] : []), '', ...(await leftLines(user))].join('\n').trim();
-}
-
-function daysTitle(name, from, to) {
-  return `${name}: ${h.formatDay(from)} — ${h.formatDay(to)}`;
+    .map((kind) => `${t.kinds[kind]}: ${h.formatNumber(sums[kind])}, ${Math.round((sums[kind] / spent) * 100)}%`);
+  return [`<b>${title}</b>`, '', ...totalLines(sums, t), ...(groups.length ? ['', ...groups] : []), '', ...leftLines(accounts, t)].join('\n').trim();
 }
 
 // ── Команды ────────────────────────────────────────────────────
@@ -78,60 +102,85 @@ async function clearState(ctx) {
 // Кнопки первой версии остались у человека под полем ввода, убираем их
 const NO_KEYBOARD = { reply_markup: { remove_keyboard: true } };
 
+function languageButtons() {
+  return Object.entries(LANGUAGES).map(([code, { language }]) => ({ text: language, callback_data: `lang:${code}` }));
+}
+
 async function start(ctx) {
+  const { user, t } = ctx;
   await clearState(ctx);
-  const name = ctx.from.first_name ? `, ${e(ctx.from.first_name)}` : '';
-  const question = ctx.user.remindersOn
-    ? `Каждый вечер в ${ctx.user.reminderTime} я спрошу, сколько заработано и потрачено.`
-    : 'Вечерний вопрос сейчас выключен, его можно включить в настройках приложения.';
+  await applyLanguage(user);
   const text = [
-    `Привет${name}.`,
+    t.hello(e(ctx.from.first_name)),
     '',
-    `${question} О платежах напомню накануне, в срок и каждый день после, пока не отметишь оплату.`,
+    `${user.remindersOn ? t.everyEvening(user.reminderTime) : t.eveningOff} ${t.aboutPayments}`,
     '',
-    'Записать можно и прямо здесь, одним сообщением:',
-    examples(),
+    t.writeHere,
+    examples(t),
   ].join('\n');
   await ctx.reply(text, { ...HTML, ...NO_KEYBOARD });
-  const button = appButton('Открыть');
-  if (button) await ctx.reply('Куда уходят деньги и сколько осталось — в приложении.', keyboard(button));
+  await ctx.reply(t.inApp, keyboard(appButton(t.buttons.open), languageButtons()));
+}
+
+async function chooseLanguage(ctx) {
+  await ctx.reply(ctx.t.commands.language, keyboard(languageButtons()));
+}
+
+async function setLanguage(ctx, language) {
+  if (!Object.hasOwn(LANGUAGES, language)) return;
+  const t = textsFor(language);
+  await applyLanguage(await User.update(ctx.user.id, { language }));
+  await ctx.reply([t.languageSet, '', t.writeHere, examples(t)].join('\n'), { ...HTML, ...keyboard(appButton(t.buttons.open)) });
 }
 
 async function help(ctx) {
+  const { t } = ctx;
   await clearState(ctx);
   const text = [
-    '<b>Записать</b>',
-    'Напиши, на что и сколько:',
-    examples(),
+    t.help.write,
+    examples(t),
     '',
-    'Регулярный платёж закроется сам, если назвать его и сумму: <code>аренда дома 3 млн</code>.',
+    t.help.currency,
+    `<code>${t.help.currencyExample}</code>`,
     '',
-    '/checkin — записать день',
-    '/today — что записано сегодня',
-    '/week — последние 7 дней',
+    t.help.payment,
+    `<code>${t.help.paymentExample}</code>`,
     '',
-    'Платежи, цели, остаток и время вечернего вопроса — в приложении, кнопка слева от поля ввода.',
+    ...Object.entries(t.commands).filter(([name]) => name !== 'help').map(([name, text]) => `/${name} — ${text}`),
+    '',
+    t.help.app,
   ].join('\n');
   await ctx.reply(text, HTML);
 }
 
-async function today(ctx) {
+async function showAccounts(ctx) {
+  const { user, t } = ctx;
   await clearState(ctx);
-  const day = h.todayStr(ctx.user.timezone);
-  await ctx.reply(await dayText(ctx.user, day, `Сегодня, ${h.formatDay(day)}`), HTML);
+  const accounts = await accountsOf(user);
+  if (!accounts.length) return ctx.reply(t.noAccounts, keyboard(appButton(t.buttons.open)));
+  const total = accounts.length > 1 ? ['', `${t.total}: ${totalText(accounts, t)}`] : [];
+  return ctx.reply([`<b>${t.accounts}</b>`, '', ...accounts.map((account) => accountLine(account, t)), ...total].join('\n'), HTML);
+}
+
+async function today(ctx) {
+  const { user, t } = ctx;
+  await clearState(ctx);
+  const day = h.todayStr(user.timezone);
+  await ctx.reply(await dayText(user, day, t.todayTitle(day), t), HTML);
 }
 
 async function week(ctx) {
+  const { user, t } = ctx;
   await clearState(ctx);
-  const to = h.todayStr(ctx.user.timezone);
+  const to = h.todayStr(user.timezone);
   const from = h.addDays(to, -6);
-  await ctx.reply((await periodText(ctx.user, from, to, daysTitle('7 дней', from, to))) || 'За последние 7 дней ничего не записано.', HTML);
+  await ctx.reply((await periodText(user, from, to, t.last7(from, to), t)) || t.nothingLast7, HTML);
 }
 
 const OLD_MENU = { '📝 Итог дня': startCheckin, '📊 Сегодня': today, '💡 Совет': help, '📅 Неделя': week, '❓ Помощь': help };
 
 async function onOldMenu(ctx, handler) {
-  await ctx.reply('Этих кнопок больше нет: приложение открывается слева от поля ввода, команды — в меню «/».', NO_KEYBOARD);
+  await ctx.reply(ctx.t.oldMenu, NO_KEYBOARD);
   return handler(ctx);
 }
 
@@ -145,23 +194,22 @@ function stepOf(user) {
 }
 
 async function ask(ctx, step, day) {
-  const { user } = ctx;
+  const { user, t } = ctx;
   const { sums } = await periodOf(user, day, day);
   await User.update(user.id, { botState: `${step}:${day}:${Date.now()}` });
 
-  const now = h.todayStr(user.timezone);
-  const when = day === now ? 'сегодня' : day === h.addDays(now, -1) ? 'вчера' : h.formatDay(day);
   const income = step === 'income';
+  const when = t.when(day, h.todayStr(user.timezone));
   const done = income ? sums.income : spentOf(sums);
   const lines = [
-    `<b>Сколько ${income ? 'заработано' : 'потрачено'} ${when}?</b>`,
-    ...(done ? [`Уже записано: ${h.formatMoney(done)}`] : []),
+    `<b>${income ? t.askIncome(when) : t.askSpent(when)}</b>`,
+    ...(done ? [t.already(t.money(done))] : []),
     '',
-    income ? 'Например: <code>зарплата 3 млн</code>' : 'Можно списком: <code>бензин 120к, маме 500к, энергетик 15к</code>',
+    income ? t.incomeExample : t.spentExample,
   ];
   await ctx.reply(lines.join('\n'), {
     ...HTML,
-    ...keyboard([{ text: done ? 'Больше ничего' : 'Ничего', callback_data: `ci:${income ? 'spent' : 'done'}:${day}` }]),
+    ...keyboard([{ text: done ? t.buttons.nothingMore : t.buttons.nothing, callback_data: `ci:${income ? 'spent' : 'done'}:${day}` }]),
   });
 }
 
@@ -170,71 +218,127 @@ function startCheckin(ctx) {
 }
 
 async function answer(ctx, text, { step, day }) {
-  if (!SKIP_WORDS.includes(text.toLowerCase())) {
-    const created = await saveEntries(ctx.user, text, day, step === 'income');
-    if (!created.length) return ctx.reply('Не вижу суммы. Например: <code>250к</code>. Если ничего не было, напиши <code>0</code>.', HTML);
+  if (!SKIP_WORDS.includes(h.sameQuotes(text).toLowerCase())) {
+    const created = await saveEntries(ctx, text, day, step === 'income');
+    if (!created.length) return ctx.reply(ctx.t.noAmountInAnswer, HTML);
+    if (created.some(isWaiting)) await replySaved(ctx, created);
   }
   return step === 'income' ? ask(ctx, 'spent', day) : finishCheckin(ctx, day);
 }
 
 async function finishCheckin(ctx, day) {
-  await User.addCheckin(ctx.user, day, { botState: null });
-  const button = appButton('Исправить', '/?tab=day');
-  await ctx.reply(await dayText(ctx.user, day, `${h.formatDay(day)}: день записан`), { ...HTML, ...(button ? keyboard(button) : {}) });
+  const { user, t } = ctx;
+  await User.addCheckin(user, day, { botState: null });
+  await ctx.reply(await dayText(user, day, t.dayDone(day), t), { ...HTML, ...keyboard(appButton(t.buttons.fix, '/?tab=day')) });
 }
 
-// ── Быстрая запись ─────────────────────────────────────────────
-async function saveEntries(user, text, day, expected) {
+// ── Запись одним сообщением ────────────────────────────────────
+async function saveEntries({ user, batch }, text, day, expected) {
   const entries = h.parseEntries(text);
   if (!entries.length) return [];
-  const [categories, payments, goals] = await Promise.all([Category.listFor(user.id), Payment.listActive(user.id), Goal.listByUser(user.id)]);
-  const book = { categories, payments, goals: goals.filter((goal) => !goal.doneAt) };
+  const [accounts, categories, payments, goals] = await Promise.all([
+    Account.listActive(user.id), Category.listFor(user.id), Payment.listActive(user.id), Goal.listByUser(user.id),
+  ]);
+  const book = { accounts, categories, payments, goals: goals.filter((goal) => !goal.doneAt) };
   const inputs = classifyAll(entries, book, expected).map((input) => ({ ...input, date: day }));
-  return ledger.recordAll(user, inputs, 'bot');
+  return ledger.recordAll(user, inputs, { source: 'bot', batch });
 }
 
 async function quickEntry(ctx, text) {
+  const { user, t } = ctx;
   const entries = h.parseEntries(text);
-  if (!entries.length) return ctx.reply(`Не вижу суммы. Напиши, например:\n${examples()}`, HTML);
-  const [{ amount, note, sign }] = entries;
-  if (entries.length === 1 && !note && !sign) return askKind(ctx, amount);
-  return replySaved(ctx, await saveEntries(ctx.user, text, h.todayStr(ctx.user.timezone)));
+  if (!entries.length) {
+    return (await answerAccount(ctx, text)) || ctx.reply(`${t.noAmount}\n${examples(t)}`, HTML);
+  }
+  const [{ amount, currency, note, sign }] = entries;
+  if (entries.length === 1 && !note && !sign) return askKind(ctx, amount, currency);
+  return replySaved(ctx, await saveEntries(ctx, text, h.todayStr(user.timezone)));
 }
 
-async function replySaved(ctx, created) {
-  const next = created
-    .filter((tx) => tx.payment)
-    .map(({ payment, paymentDue }) => `${e(payment.title)}, следующий платёж: ${h.formatDay(h.nextDue(paymentDue, payment.period, payment.dueDay))}`);
-  const lines = ['<b>Записано</b>', ...created.map(entryLine), ...(next.length ? ['', ...next] : []), '', ...(await leftLines(ctx.user))];
-  const undo = `undo:${created.map((tx) => tx.id).join('.')}`;
-  // Telegram принимает в кнопке не больше 64 байт
-  const button = undo.length <= 64 ? keyboard([{ text: 'Отменить', callback_data: undo }]) : {};
-  await ctx.reply(lines.join('\n').trim(), { ...HTML, ...button });
-}
-
-// Прислали одно число: спрашиваем, что это
-function askKind(ctx, amount) {
-  const buttons = Object.entries(KINDS).map(([kind, { label }]) => ({ text: label, callback_data: `qa:${kind}:${amount}` }));
-  return ctx.reply(`${h.formatMoney(amount)}. Что это?`, keyboard(buttons.slice(0, 2), buttons.slice(2, 4), buttons.slice(4)));
-}
-
-async function onKind(ctx, kind, amount, ref) {
+// Одно название счёта без суммы — это ответ на вопрос, куда пришли деньги
+async function answerAccount(ctx, text) {
   const { user } = ctx;
+  const [accounts, [waiting]] = await Promise.all([Account.listActive(user.id), Transaction.listWithoutAccount(user.id)]);
+  const account = waiting && pickAccount(accounts, text);
+  return account ? replySaved(ctx, await moveWaiting(user, waiting.id, account.id)) : null;
+}
+
+// ── Что записано и сколько теперь на счетах ────────────────────
+// Доход записан, но пользователь не сказал, на какой счёт он пришёл
+const isWaiting = (tx) => tx.type === 'INCOME' && !tx.accountId;
+
+// Счета, где уже лежат деньги в этой валюте, идут первыми
+function accountButtons(accounts, action, currency) {
+  const other = (account) => Number(account.currency !== currency);
+  return pairs([...accounts].sort((a, b) => other(a) - other(b)).map((account) => ({ text: accountName(account), callback_data: `${action}:${account.id}` })));
+}
+
+async function savedMessage({ user, t }, records) {
+  const accounts = await accountsOf(user);
+  const [{ batch }] = records;
+  const waiting = accounts.length > 0 && records.find(isWaiting);
+  const touched = accounts.filter(({ id }) => records.some((tx) => tx.accountId === id));
+
+  const next = records.filter((tx) => tx.payment).map(({ payment, paymentDue }) => t.next(e(payment.title), h.nextDue(paymentDue, payment.period, payment.dueDay)));
+  const left = accounts.length > 1 ? touched.map((account) => accountLine(account, t)) : leftLines(accounts, t);
+  const question = waiting ? [`<b>${records.length > 1 ? `${e(titleOf(waiting, t))}. ` : ''}${t.whereTo}</b>`] : [];
+  const blocks = [[`<b>${t.saved}</b>`, ...records.map((tx) => entryLine(tx, t))], next, left, question];
+
+  const buttons = batch ? [{ text: t.buttons.undo, callback_data: `undo:${batch}` }] : [];
+  // перенести на другой счёт можно, если все записи с одного
+  if (batch && !waiting && accounts.length > 1 && touched.length === 1) buttons.push({ text: t.buttons.account, callback_data: `mv:${batch}` });
+  const rows = [...(waiting ? accountButtons(accounts, `to:${waiting.id}`, waiting.currency) : []), buttons];
+  return [blocks.filter((lines) => lines.length).map((lines) => lines.join('\n')).join('\n\n'), { ...HTML, ...keyboard(...rows) }];
+}
+
+async function replySaved(ctx, records) {
+  return ctx.reply(...(await savedMessage(ctx, records)));
+}
+
+// Ответили, куда пришёл доход. Возвращает всё, что записано вместе с ним: там мог остаться ещё один такой же
+async function moveWaiting(user, id, accountId) {
+  const [tx] = await ledger.moveTo(user, [id], accountId);
+  return tx.batch ? ledger.listBatch(user, tx.batch) : [tx];
+}
+
+async function onWhereTo(ctx, id, accountId) {
+  await ctx.editMessageText(...(await savedMessage(ctx, await moveWaiting(ctx.user, id, accountId))));
+}
+
+// «Другой счёт»: сначала список счетов, потом переносим туда всё, что записано этим сообщением
+async function onOtherAccount(ctx, batch, accountId) {
+  const { user, t } = ctx;
+  if (!accountId) return ctx.editMessageReplyMarkup(keyboard(...accountButtons(await Account.listActive(user.id), `mv:${batch}`)));
+  const records = await ledger.listBatch(user, Number(batch));
+  if (!records.length) return ctx.editMessageText(t.gone);
+  await ledger.moveTo(user, records.filter((tx) => tx.accountId !== Number(accountId)).map((tx) => tx.id), accountId);
+  return ctx.editMessageText(...(await savedMessage(ctx, await ledger.listBatch(user, Number(batch)))));
+}
+
+// ── Прислали одно число: спрашиваем, что это ───────────────────
+function askKind(ctx, amount, currency = '') {
+  const { t } = ctx;
+  const buttons = Object.keys(KINDS).map((kind) => ({ text: t.kinds[kind], callback_data: `qa:${kind}:${amount}:${currency}` }));
+  return ctx.reply(t.whatIsIt(currency ? t.money(amount, currency) : h.formatNumber(amount)), keyboard(...pairs(buttons)));
+}
+
+async function onKind(ctx, kind, amount, currency, ref) {
+  const { user, batch, t } = ctx;
   if (ref === undefined && (kind === 'fixed' || kind === 'goal')) {
     const items = kind === 'fixed' ? await Payment.listActive(user.id) : (await Goal.listByUser(user.id)).filter((goal) => !goal.doneAt);
     if (items.length) {
-      const rows = [...items, { id: 0, title: 'Другое' }].map((item) => [{ text: item.title, callback_data: `qa:${kind}:${amount}:${item.id}` }]);
-      return ctx.editMessageText(`${h.formatMoney(Number(amount))}. ${KINDS[kind].label}:`, keyboard(...rows));
+      const buttons = [...items, { id: 0, title: t.buttons.other }].map(({ id, title }) => ({ text: title, callback_data: `qa:${kind}:${amount}:${currency}:${id}` }));
+      return ctx.editMessageReplyMarkup(keyboard(...pairs(buttons)));
     }
   }
   if (!(await takeButtons(ctx))) return null;
-  const input = { kind, amount };
+  const input = { kind, amount, currency };
   if (Number(ref) && kind === 'fixed') {
     const payment = await Payment.findActive(user.id, Number(ref));
-    Object.assign(input, { paymentId: Number(ref), due: payment?.nextDue });
+    Object.assign(input, { paymentId: Number(ref), due: payment?.nextDue, currency: currency || payment?.currency });
   }
   if (Number(ref) && kind === 'goal') input.goalId = Number(ref);
-  return replySaved(ctx, await ledger.recordAll(user, [input], 'bot'));
+  return replySaved(ctx, [await ledger.record(user, input, { source: 'bot', batch })]);
 }
 
 // ── Нажатия на кнопки ──────────────────────────────────────────
@@ -248,25 +352,22 @@ async function takeButtons(ctx) {
   }
 }
 
-async function undo(ctx, ids) {
+async function undo(ctx, batch) {
+  const { user, t } = ctx;
   if (!(await takeButtons(ctx))) return;
-  const removed = [];
-  for (const id of ids) {
-    const tx = await ledger.remove(ctx.user, id).catch((error) => {
-      if (!(error instanceof InputError)) throw error;
-    });
-    if (tx) removed.push(entryLine(tx));
-  }
-  await ctx.reply(removed.length ? ['<b>Отменено</b>', ...removed].join('\n') : 'Эти записи уже удалены.', HTML);
+  const { records, transfers } = await ledger.removeBatch(user, Number(batch));
+  const lines = [...records.map((tx) => entryLine(tx, t)), ...transfers.map((transfer) => transferLine(transfer, t))];
+  await ctx.reply(lines.length ? [`<b>${t.cancelled}</b>`, ...lines].join('\n') : t.gone, HTML);
 }
 
 async function payFromReminder(ctx, id, due) {
-  const payment = await Payment.findActive(ctx.user.id, Number(id));
-  if (!payment) throw new InputError('Этого платежа больше нет в списке');
+  const { user, batch, t } = ctx;
+  const payment = await Payment.findActive(user.id, Number(id));
+  if (!payment) throw new InputError('payment');
   try {
-    await replySaved(ctx, [await ledger.pay(ctx.user, payment, due, 'bot')]);
+    await replySaved(ctx, [await ledger.pay(user, payment, due, { source: 'bot', batch })]);
   } finally {
-    const { text, extra } = (await paymentReminder(ctx.user)) || { text: 'Все платежи отмечены.', extra: {} };
+    const { text, extra } = (await paymentReminder(user, t)) || { text: t.allPaid, extra: {} };
     await ctx.editMessageText(text, { ...HTML, ...extra }).catch(() => {});
   }
 }
@@ -283,10 +384,16 @@ async function onCallback(ctx) {
   } else if (action === 'checkin' || action === 'ci') {
     // кнопка из сообщения первой версии
     await startCheckin(ctx);
+  } else if (action === 'lang') {
+    await setLanguage(ctx, args[0]);
   } else if (action === 'qa') {
     await onKind(ctx, ...args);
+  } else if (action === 'to') {
+    await onWhereTo(ctx, ...args);
+  } else if (action === 'mv') {
+    await onOtherAccount(ctx, ...args);
   } else if (action === 'undo') {
-    await undo(ctx, args[0].split('.'));
+    await undo(ctx, args[0]);
   } else if (action === 'pay') {
     await payFromReminder(ctx, ...args);
   }
@@ -303,15 +410,18 @@ async function onText(ctx) {
 async function loadUser(ctx, next) {
   if (ctx.chat?.type !== 'private' || !ctx.from || ctx.from.is_bot) return;
   ctx.user = await User.findOrCreate(ctx.from);
+  ctx.t = textsFor(ctx.user.language);
+  // всё, что записано из этого сообщения, можно отменить вместе
+  ctx.batch = ctx.update.update_id;
   try {
     await next();
   } catch (error) {
     if (error instanceof InputError) {
-      await ctx.reply(error.message);
+      await ctx.reply(ctx.t.errors[error.message]);
       return;
     }
     // запись могла успеть сохраниться, поэтому не просим отправить ещё раз вслепую
-    if (!(error instanceof GrammyError || error instanceof HttpError)) await ctx.reply('Что-то пошло не так. Проверь, что записано: /today');
+    if (!(error instanceof GrammyError || error instanceof HttpError)) await ctx.reply(ctx.t.crashed);
     throw error;
   }
 }
@@ -325,48 +435,53 @@ async function unpaidOf(user, until) {
   return (await Payment.listActive(user.id)).filter((payment) => !payment.auto && payment.nextDue <= until);
 }
 
-async function paymentReminder(user) {
+async function paymentReminder(user, t) {
   const day = h.todayStr(user.timezone);
   const payments = await unpaidOf(user, h.addDays(day, 1));
   if (!payments.length) return null;
   return {
-    text: ['<b>Платежи</b>', ...payments.map((payment) => paymentLine(payment, day))].join('\n'),
-    extra: keyboard(...payments.map((payment) => [{ text: `Оплачено: ${payment.title}`, callback_data: `pay:${payment.id}:${payment.nextDue}` }])),
+    text: [`<b>${t.kinds.fixed}</b>`, ...payments.map((payment) => paymentLine(payment, day, t))].join('\n'),
+    extra: keyboard(...payments.map((payment) => [{ text: t.buttons.paid(payment.title), callback_data: `pay:${payment.id}:${payment.nextDue}` }])),
   };
 }
 
 async function sendPaymentReminder(user) {
-  const reminder = await paymentReminder(user);
+  const reminder = await paymentReminder(user, textsFor(user.language));
   if (reminder) await send(user, reminder.text, reminder.extra);
 }
 
 async function sendDailyQuestion(user) {
+  const t = textsFor(user.language);
   const day = h.todayStr(user.timezone);
   const [{ sums, rows }, unpaid] = await Promise.all([periodOf(user, day, day), unpaidOf(user, day)]);
-  const lines = ['<b>Сколько сегодня заработано и потрачено?</b>'];
-  if (rows.length) lines.push('', `Уже записано: доход ${h.formatNumber(sums.income)}, расходы ${h.formatNumber(spentOf(sums))}`);
-  if (unpaid.length) lines.push('', 'Не оплачено:', ...unpaid.map((payment) => paymentLine(payment, day)));
-  await send(user, lines.join('\n'), keyboard(appButton('Записать', '/?tab=day'), [{ text: 'Ответить здесь', callback_data: `ci:income:${day}` }]));
+  const lines = [`<b>${t.evening}</b>`];
+  if (rows.length) lines.push('', t.eveningAlready(t.money(sums.income), t.money(spentOf(sums))));
+  if (unpaid.length) lines.push('', t.unpaid, ...unpaid.map((payment) => paymentLine(payment, day, t)));
+  await send(user, lines.join('\n'), keyboard(appButton(t.buttons.write, '/?tab=day'), [{ text: t.buttons.answer, callback_data: `ci:income:${day}` }]));
 }
 
 async function sendWeeklyReport(user) {
+  const t = textsFor(user.language);
   const day = h.todayStr(user.timezone);
   const from = h.addDays(day, -7);
   const to = h.addDays(day, -1);
-  const text = await periodText(user, from, to, daysTitle('Неделя', from, to));
+  const text = await periodText(user, from, to, t.weekTitle(from, to), t);
   if (text) await send(user, text);
 }
 
 async function sendMonthlyReport(user) {
+  const t = textsFor(user.language);
   const from = h.prevMonthStart(h.todayStr(user.timezone));
-  const text = await periodText(user, from, h.monthEnd(from), h.monthName(from));
+  const text = await periodText(user, from, h.monthEnd(from), t.month(from), t);
   if (text) await send(user, text);
 }
 
 module.exports = {
   loadUser,
   start,
+  chooseLanguage,
   help,
+  showAccounts,
   today,
   week,
   startCheckin,

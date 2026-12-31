@@ -33,7 +33,6 @@ module.exports = {
   // Без пароля админка закрыта
   adminPassword: process.env.ADMIN_PASSWORD || '',
   timezone: process.env.TIMEZONE || 'Asia/Tashkent',
-  currency: process.env.CURRENCY || 'сум',
   defaultReminderTime: process.env.DEFAULT_REMINDER_TIME || '20:00',
   miniAppPort: 5173,
   ngrokApiUrl: 'http://127.0.0.1:4040/api/tunnels',

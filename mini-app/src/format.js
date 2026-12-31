@@ -1,17 +1,51 @@
-const MONTHS_OF = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
-const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+import { t } from './i18n';
+
 const NBSP = '\u00a0';
 const MAX_AMOUNT = 1e12;
 
 // ── Деньги ──
-export function num(value) {
-  const rounded = Math.round(Number(value) || 0);
-  const digits = String(Math.abs(rounded)).replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
-  return rounded < 0 ? `−${digits}` : digits;
+// Те же валюты, что в src/core/currency.js на сервере. BASE — в ней общие итоги
+export const BASE = 'UZS';
+const SIGNS = { USD: '$', EUR: '€', UAH: '₴', RUB: '₽', TRY: '₺' };
+export const CURRENCIES = [BASE, ...Object.keys(SIGNS)];
+
+const digitsOf = (currency) => (SIGNS[currency] ? 2 : 0);
+
+export function signOf(currency) {
+  return SIGNS[currency] || t.sum;
+}
+
+function group(digits) {
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
+}
+
+export function num(value, currency) {
+  const digits = digitsOf(currency);
+  const rounded = Number((Number(value) || 0).toFixed(digits));
+  const [whole, cents] = Math.abs(rounded).toFixed(digits).split('.');
+  return (rounded < 0 ? '−' : '') + group(whole) + (Number(cents) ? `,${cents}` : '');
+}
+
+// В списках подписываем только чужую валюту: остальное и так в сумах
+export function short(value, currency) {
+  return SIGNS[currency] ? num(value, currency) + NBSP + SIGNS[currency] : num(value);
+}
+
+export function convert(value, from = BASE, to = BASE, rates) {
+  return from === to ? value : Number(((value * rates[from]) / rates[to]).toFixed(digitsOf(to)));
+}
+
+// То, что набирают в поле суммы: цифры с пробелами между разрядами и одна запятая, если в валюте есть копейки
+export function typing(text, currency) {
+  const digits = digitsOf(currency);
+  const clean = digits ? text.replace(/\./g, ',') : text.replace(/(\d)[,.](?=\d{3}(?!\d))/g, '$1').replace('.', ',');
+  const [whole, ...cents] = clean.replace(/[^\d,]/g, '').split(',');
+  const grouped = group(whole.replace(/^0+(?=\d)/, ''));
+  return digits && cents.length ? `${grouped || 0},${cents.join('').slice(0, digits)}` : grouped;
 }
 
 export function parseAmount(text) {
-  return Math.min(Number(String(text).replace(/\D/g, '')), MAX_AMOUNT);
+  return Math.min(Number(text.replace(/[^\d,]/g, '').replace(',', '.')) || 0, MAX_AMOUNT);
 }
 
 export function percent(share) {
@@ -47,32 +81,24 @@ export function shiftMonth(month, count) {
 
 export function monthTitle(month, today) {
   const date = parse(month);
-  const name = MONTHS[date.getUTCMonth()];
+  const name = t.months[date.getUTCMonth()];
   return month.slice(0, 4) === today.slice(0, 4) ? name : `${name} ${date.getUTCFullYear()}`;
 }
 
 export function dayLabel(day) {
   const date = parse(day);
-  return `${date.getUTCDate()} ${MONTHS_OF[date.getUTCMonth()]}`;
+  return t.day(date.getUTCDate(), date.getUTCMonth());
 }
 
 export function dayTitle(day, today) {
   const ago = daysBetween(day, today);
-  if (ago === 0) return 'Сегодня';
-  return ago === 1 ? 'Вчера' : dayLabel(day);
-}
-
-function plural(count, [one, few, many]) {
-  const tens = count % 100;
-  const last = count % 10;
-  if (tens > 10 && tens < 20) return many;
-  if (last === 1) return one;
-  return last > 1 && last < 5 ? few : many;
+  if (ago === 0) return t.today;
+  return ago === 1 ? t.yesterday : dayLabel(day);
 }
 
 export function dueLabel(day, today) {
   const left = daysBetween(today, day);
-  if (left === 0) return 'сегодня';
-  if (left === 1) return 'завтра';
-  return left < 0 ? `просрочен на ${-left} ${plural(-left, ['день', 'дня', 'дней'])}` : dayLabel(day);
+  if (left === 0) return t.dueToday;
+  if (left === 1) return t.dueTomorrow;
+  return left < 0 ? t.late(-left) : dayLabel(day);
 }

@@ -1,14 +1,20 @@
 const User = require('../models/User');
 const Payment = require('../models/Payment');
 const Goal = require('../models/Goal');
+const accounts = require('../core/accounts');
 const ledger = require('../core/ledger');
+const { BASE, isCurrency } = require('../core/currency');
 const { refreshSchedule } = require('../core/scheduler');
 const { stateOf } = require('../core/overview');
-const { MAX_AMOUNT, InputError, readAmount, readText } = require('../core/input');
+const { applyLanguage } = require('../core/webapp');
+const { InputError, readAmount, readText } = require('../core/input');
+const { LANGUAGES } = require('../i18n');
 const config = require('../config/default');
 const h = require('../core/helpers');
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+const readCurrency = ({ currency }) => (isCurrency(currency) ? currency : BASE);
 
 // Любой ответ — это свежий экран целиком: после изменения приложению не нужен второй запрос.
 // change меняет данные и может добавить к ответу свои поля
@@ -17,7 +23,7 @@ function reply(change = async () => {}) {
     req.body ||= {};
     const extra = await change(req);
     await ledger.settleAuto(req.user);
-    res.json({ ...(await stateOf(req.user, req.query.month)), currency: config.currency, botOff: !config.botToken, ...extra });
+    res.json({ ...(await stateOf(req.user, req.query.month)), botOff: !config.botToken, ...extra });
   };
 }
 
@@ -34,27 +40,62 @@ async function removeRecord({ user, params }) {
   await ledger.remove(user, params.id);
 }
 
+// Сказали, на какой счёт пришли деньги
+async function moveRecord({ user, params, body }) {
+  await ledger.moveTo(user, [params.id], (await accounts.findAccount(user, body.accountId)).id);
+}
+
+// ── Счета и переводы ───────────────────────────────────────────
+async function createAccount({ user, body }) {
+  await accounts.createAccount(user, body);
+}
+
+async function updateAccount({ user, params, body }) {
+  await accounts.updateAccount(user, params.id, body);
+}
+
+async function removeAccount({ user, params }) {
+  await accounts.closeAccount(user, params.id);
+}
+
+async function createTransfer({ user, body }) {
+  await accounts.transfer(user, body);
+}
+
+async function updateTransfer({ user, params, body }) {
+  await accounts.updateTransfer(user, params.id, body);
+}
+
+async function removeTransfer({ user, params }) {
+  await accounts.removeTransfer(user, params.id);
+}
+
 // ── Регулярные платежи ─────────────────────────────────────────
 async function findPayment(req) {
   const payment = await Payment.findActive(req.user.id, Number(req.params.id) || 0);
-  if (!payment) throw new InputError('Платёж не найден', 404);
+  if (!payment) throw new InputError('payment', 404);
   return payment;
 }
 
-function readPayment(user, body, old = null) {
+async function readPayment(user, body, old = null) {
   const today = h.todayStr(user.timezone);
   const title = readText(body.title, 40);
-  if (!title) throw new InputError('Напиши, за что платишь');
-  if (!h.PERIODS.includes(body.period)) throw new InputError('Выбери, как часто платишь');
-  if (!h.isValidDay(body.nextDue)) throw new InputError('Выбери дату платежа');
+  if (!title) throw new InputError('paymentTitle');
+  if (!h.PERIODS.includes(body.period)) throw new InputError('period');
+  if (!h.isValidDay(body.nextDue)) throw new InputError('paymentDate');
   const auto = Boolean(body.auto);
   const moved = old?.nextDue !== body.nextDue;
   if ((moved || auto !== old.auto) && body.nextDue < h.addDays(today, auto ? 0 : -366)) {
-    throw new InputError(auto ? 'Эта дата уже прошла, выбери следующее списание' : 'Слишком давняя дата');
+    throw new InputError(auto ? 'autoPast' : 'tooOld');
   }
+  // платим со своего счёта, поэтому и сумма в его валюте
+  const account = body.accountId ? await accounts.findAccount(user, body.accountId) : null;
+  const currency = account?.currency || readCurrency(body);
   return {
     title,
-    amount: readAmount(body.amount),
+    amount: readAmount(body.amount, currency),
+    currency,
+    accountId: account?.id ?? null,
     period: body.period,
     nextDue: body.nextDue,
     // дату не меняли — оставляем и число: 31-е не должно превратиться в 28-е из-за правки в феврале
@@ -66,13 +107,13 @@ function readPayment(user, body, old = null) {
 }
 
 async function createPayment({ user, body }) {
-  await Payment.create({ ...readPayment(user, body), userId: user.id });
+  await Payment.create({ ...(await readPayment(user, body)), userId: user.id });
   refreshSchedule();
 }
 
 async function updatePayment(req) {
   const old = await findPayment(req);
-  await Payment.update(old.id, readPayment(req.user, req.body, old));
+  await Payment.update(old.id, await readPayment(req.user, req.body, old));
   refreshSchedule();
 }
 
@@ -92,14 +133,15 @@ async function pay(req) {
 // ── Цели ───────────────────────────────────────────────────────
 async function findGoal(req) {
   const goal = await Goal.findActive(req.user.id, Number(req.params.id) || 0);
-  if (!goal) throw new InputError('Цель не найдена', 404);
+  if (!goal) throw new InputError('goal', 404);
   return goal;
 }
 
 function readGoal(body) {
   const title = readText(body.title, 40);
-  if (!title) throw new InputError('Напиши, на что копишь');
-  return { title, amount: readAmount(body.amount) };
+  if (!title) throw new InputError('goalTitle');
+  const currency = readCurrency(body);
+  return { title, amount: readAmount(body.amount, currency), currency };
 }
 
 async function createGoal({ user, body }) {
@@ -130,21 +172,18 @@ async function updateSettings(req) {
   const data = {};
 
   if (body.reminderTime !== undefined) {
-    if (!TIME_RE.test(body.reminderTime)) throw new InputError('Время в формате ЧЧ:ММ');
+    if (!TIME_RE.test(body.reminderTime)) throw new InputError('time');
     data.reminderTime = body.reminderTime;
     // новое время сегодня уже прошло — первый вопрос придёт завтра, а не сразу
     data.lastReminderDate = body.reminderTime <= h.nowHM(user.timezone) ? h.todayStr(user.timezone) : null;
   }
   if (body.remindersOn !== undefined) data.remindersOn = Boolean(body.remindersOn);
-  if (body.balance !== undefined) {
-    const balance = Math.round(Number(body.balance));
-    if (!(Math.abs(balance) <= MAX_AMOUNT)) throw new InputError('Укажи сумму');
-    data.balance = balance;
-    data.balanceAt = new Date();
-  }
+  if (Object.hasOwn(LANGUAGES, String(body.language))) data.language = body.language;
 
   req.user = await User.update(user.id, data);
   refreshSchedule();
+  // команды и кнопка в чате тоже меняют язык
+  if (data.language) applyLanguage(req.user);
 }
 
 module.exports = {
@@ -152,6 +191,13 @@ module.exports = {
   createRecord,
   updateRecord,
   removeRecord,
+  moveRecord,
+  createAccount,
+  updateAccount,
+  removeAccount,
+  createTransfer,
+  updateTransfer,
+  removeTransfer,
   createPayment,
   updatePayment,
   removePayment,

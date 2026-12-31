@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const h = require('../src/core/helpers');
 const { classifyAll } = require('../src/core/classify');
 const { dueTasks } = require('../src/core/scheduler');
+const { convert } = require('../src/core/currency');
 
 // Сравниваем только перечисленные поля
 function has(actual, expected) {
@@ -23,11 +24,14 @@ test('срок платежа: 31-е число переживает корот�
   assert.equal(h.nextDue('2026-12-28', 'week', 28), '2027-01-04');
 });
 
-test('подпись срока', () => {
-  assert.equal(h.dueLabel('2026-12-30', '2026-12-30'), 'сегодня');
-  assert.equal(h.dueLabel('2026-12-31', '2026-12-30'), 'завтра');
-  assert.equal(h.dueLabel('2026-12-28', '2026-12-30'), 'просрочен на 2 дня');
-  assert.equal(h.dueLabel('2027-01-05', '2026-12-30'), '5 января');
+test('деньги: у каждой валюты свои копейки', () => {
+  assert.equal(h.formatNumber(1234567.6), '1 234 568');
+  assert.equal(h.formatNumber(1234567.891, 'USD'), '1 234 567,89');
+  assert.equal(h.formatNumber(-300, 'UAH'), '−300');
+  const rates = { UZS: 1, USD: 12000, UAH: 300 };
+  assert.equal(convert(1200000, 'UZS', 'USD', rates), 100);
+  assert.equal(convert(10, 'USD', 'UAH', rates), 400);
+  assert.equal(convert(0.333, 'USD', 'USD', rates), 0.333);
 });
 
 test('разбор сумм', () => {
@@ -40,6 +44,17 @@ test('разбор сумм', () => {
   assert.deepEqual(parse('привет'), []);
 });
 
+test('валюта в сообщении', () => {
+  const parse = (text) => h.parseEntries(text).map(({ amount, currency, note }) => [amount, currency, note]);
+  assert.deepEqual(parse('клиент 300$ на фоп'), [[300, 'USD', 'клиент на фоп']]);
+  assert.deepEqual(parse('$1 200,50 проект'), [[1200.5, 'USD', 'проект']]);
+  assert.deepEqual(parse('ФОП 12 500 грн, аренда 500 долларов'), [[12500, 'UAH', 'ФОП'], [500, 'USD', 'аренда']]);
+  assert.deepEqual(parse('oylik 3 million so‘m'), [[3000000, 'UZS', 'oylik']]);
+  assert.deepEqual(parse('benzin 120 ming'), [[120000, undefined, 'benzin']]);
+  // «сумка», «somsa» и «рубашка» — не валюты
+  assert.deepEqual(parse('300к сумка, 15 ming somsa, 90к рубашка'), [[300000, undefined, 'сумка'], [15000, undefined, 'somsa'], [90000, undefined, 'рубашка']]);
+});
+
 // ── Куда бот относит запись ──
 const category = (id, name, kind, type, keywords = '') => ({ id, name, kind, type, keywords, isActive: true });
 const book = {
@@ -49,6 +64,7 @@ const book = {
     category(3, 'Дом и счета', 'fixed', 'EXPENSE', 'аренд, свет'),
     category(4, 'Кафе и рестораны', 'extra', 'EXPENSE', 'обед, кофе'),
     category(5, 'Транспорт', 'vital', 'EXPENSE', 'такси, машин'),
+    category(11, 'Образование', 'vital', 'EXPENSE', 'школ'),
     category(6, 'Другое', 'extra', 'EXPENSE', 'другое'),
     category(7, 'Зарплата', 'income', 'INCOME', 'зарплат'),
     category(8, 'Другие доходы', 'income', 'INCOME', 'другое'),
@@ -56,11 +72,18 @@ const book = {
     category(10, 'Инвестиции', 'invest', 'SAVING', 'инвест, акци'),
   ],
   payments: [
-    { id: 1, title: 'Аренда дома', amount: 3000000, nextDue: '2027-01-05' },
-    { id: 2, title: 'Аренда машины', amount: 2000000, nextDue: '2027-01-10' },
-    { id: 3, title: 'Школа', amount: 1500000, nextDue: '2027-01-15' },
+    { id: 1, title: 'Аренда дома', amount: 3000000, currency: 'UZS', nextDue: '2027-01-05' },
+    { id: 2, title: 'Аренда машины', amount: 2000000, currency: 'UZS', nextDue: '2027-01-10' },
+    { id: 3, title: 'Школа', amount: 1500000, currency: 'UZS', nextDue: '2027-01-15' },
+    { id: 4, title: 'Хостинг', amount: 10, currency: 'USD', nextDue: '2027-01-15' },
   ],
   goals: [{ id: 1, title: 'MacBook' }, { id: 2, title: 'Машина' }],
+  accounts: [
+    { id: 1, title: 'Uzcard', kind: 'card', currency: 'UZS' },
+    { id: 2, title: 'ФОП', kind: 'card', currency: 'UAH' },
+    { id: 3, title: 'Кошелёк', kind: 'cash', currency: 'UZS' },
+    { id: 4, title: 'Сейф', kind: 'cash', currency: 'USD' },
+  ],
 };
 const sort = (text, expected) => classifyAll(h.parseEntries(text), book, expected);
 
@@ -72,6 +95,22 @@ test('платёж узнаём по названию и сумме', () => {
   has(sort('обед дома 45к'), [{ kind: 'extra', categoryId: 4, note: 'обед дома' }]);
   has(sort('аренда дома 300к'), [{ kind: 'fixed', categoryId: 3 }]);
   has(sort('такси домой 30к'), [{ kind: 'vital', categoryId: 5 }]);
+});
+
+test('платёж в другой валюте', () => {
+  has(sort('хостинг 10'), [{ paymentId: 4, currency: 'USD' }]);
+  has(sort('хостинг 10$'), [{ paymentId: 4, currency: 'USD' }]);
+  has(sort('школа 1500000$'), [{ kind: 'vital', paymentId: undefined, currency: 'USD' }]);
+});
+
+test('счёт узнаём по названию, а «карту» и «наличные» — если такой счёт один', () => {
+  has(sort('зарплата 500$ на фоп'), [{ kind: 'income', accountId: 2, currency: 'USD', note: '' }]);
+  has(sort('бензин 120к с узкард'), [{ accountId: undefined }]);
+  has(sort('бензин 120 ming uzcarddan'), [{ kind: 'vital', categoryId: 2, accountId: 1, note: '' }]);
+  has(sort('кофе 20к наличными'), [{ kind: 'extra', categoryId: 4, accountId: undefined }]);
+  has(sort('кофе 5$ наличными'), [{ kind: 'extra', categoryId: 4, accountId: 4, note: 'кофе' }]);
+  has(sort('такси 300 грн с карты'), [{ kind: 'vital', categoryId: 5, accountId: 2, note: 'такси' }]);
+  has(sort('картошка 20к'), [{ accountId: undefined, note: 'картошка' }]);
 });
 
 test('один платёж не закрывается дважды из одного сообщения', () => {

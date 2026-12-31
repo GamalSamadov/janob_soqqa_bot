@@ -22,11 +22,11 @@ model User {
   username          String?
   phone             String?
   timezone          String        @default("Asia/Tashkent")
+  language          String        @default("ru") // ru | uz, см. src/i18n
+  // Голосовые разбирает платный ИИ, поэтому они только для владельца
+  isOwner           Boolean       @default(false)
   reminderTime      String        @default("20:00")
   remindersOn       Boolean       @default(true)
-  // Сколько денег было на руках (balance) в момент balanceAt; null — пользователь ещё не указал
-  balance           Float?
-  balanceAt         DateTime      @default(now())
   checkins          Json          @default("[]")
   botState          String?
   lastReminderDate  String?
@@ -34,17 +34,74 @@ model User {
   lastMonthlyReport String?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
+  accounts          Account[]
+  transfers         Transfer[]
   transactions      Transaction[]
   categories        Category[]
   payments          Payment[]
   goals             Goal[]
 
-  // Поля первой версии: новый код их не читает. Удалить отдельной миграцией, когда откат уже не понадобится
-  monthlyBudget  Float   @default(0)
-  savingsPercent Int     @default(10)
+  // Поля прежних версий: новый код их не читает. Удалить отдельной миграцией, когда откат уже не понадобится
+  balance        Float?
+  balanceAt      DateTime @default(now())
+  monthlyBudget  Float    @default(0)
+  savingsPercent Int      @default(10)
   goalTitle      String?
-  goalAmount     Float   @default(0)
-  onboarded      Boolean @default(false)
+  goalAmount     Float    @default(0)
+  onboarded      Boolean  @default(false)
+}
+
+// Где лежат деньги: карта или наличные, у каждого счёта своя валюта (src/core/currency.js)
+model Account {
+  id           Int           @id @default(autoincrement())
+  userId       Int
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title        String
+  kind         String        @default("card") // card | cash
+  currency     String        @default("UZS")
+  digits       String? // последние 4 цифры карты. Номер целиком не храним
+  tone         Int           @default(0) // цвет карточки в приложении
+  isMain       Boolean       @default(false) // с него списываются расходы, если счёт не назвали
+  isActive     Boolean       @default(true)
+  // Сколько денег было на счёте в момент balanceAt. balanceDay — тот же момент по календарю пользователя
+  balance      Float         @default(0)
+  balanceAt    DateTime      @default(now())
+  balanceDay   String
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  transactions Transaction[]
+  payments     Payment[]
+  sent         Transfer[]    @relation("from")
+  received     Transfer[]    @relation("to")
+
+  @@index([userId, isActive])
+}
+
+// Перевод между своими счетами или обмен валюты: это не доход и не расход
+model Transfer {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fromId    Int
+  from      Account  @relation("from", fields: [fromId], references: [id], onDelete: Cascade)
+  toId      Int
+  to        Account  @relation("to", fields: [toId], references: [id], onDelete: Cascade)
+  sent      Float // в валюте счёта from
+  received  Float // в валюте счёта to
+  date      String
+  batch     Int? // как в Transaction
+  createdAt DateTime @default(now())
+
+  @@index([userId, date])
+  @@index([fromId])
+  @@index([toId])
+}
+
+// Сколько сумов стоит единица валюты
+model Rate {
+  currency  String   @id
+  value     Float
+  updatedAt DateTime @updatedAt
 }
 
 model Category {
@@ -76,6 +133,9 @@ model Payment {
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   title        String
   amount       Float
+  currency     String        @default("UZS")
+  accountId    Int? // с какого счёта платим; null — с основного
+  account      Account?      @relation(fields: [accountId], references: [id], onDelete: SetNull)
   period       String        @default("month") // week | month | quarter | year
   dueDay       Int // число месяца: 31-е в феврале станет 28-м, а в марте снова 31-м
   nextDue      String // YYYY-MM-DD
@@ -96,6 +156,7 @@ model Goal {
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   title        String
   amount       Float
+  currency     String        @default("UZS")
   doneAt       DateTime? // куплено
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
@@ -117,9 +178,14 @@ model Transaction {
   paymentDue String? // за какой срок заплатили
   goalId     Int?
   goal       Goal?     @relation(fields: [goalId], references: [id], onDelete: Cascade)
-  amount     Float
+  accountId  Int? // null — счетов ещё нет или бот ждёт ответа, куда пришли деньги
+  account    Account?  @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  value      Float? // сумма в валюте счёта
+  currency   String?
+  amount     Float // то же в сумах по курсу на день записи: из этого складываются все итоги
   note       String?
   source     String    @default("app")
+  batch      Int? // номер сообщения в чате: отсюда бот знает, что было записано вместе
   date       String
   createdAt  DateTime  @default(now())
 
@@ -127,4 +193,5 @@ model Transaction {
   @@index([categoryId])
   @@index([paymentId])
   @@index([goalId])
+  @@index([accountId])
 }

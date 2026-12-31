@@ -4,14 +4,16 @@ const Category = require('../models/Category');
 const Transaction = require('../models/Transaction');
 const { checkAdminPassword } = require('../middlewares/auth.middleware');
 const ledger = require('../core/ledger');
+const { BASE, roundTo } = require('../core/currency');
 const { KINDS, FALLBACK, kindOf, titleOf } = require('../core/kinds');
+const { LANGUAGES: { ru } } = require('../i18n');
 const config = require('../config/default');
 const h = require('../core/helpers');
 
 const TYPES = ['INCOME', 'EXPENSE', 'SAVING'];
 
 function toRow(tx) {
-  return { ...tx, title: titleOf(tx), group: KINDS[kindOf(tx)].label };
+  return { ...tx, title: titleOf(tx, ru), group: ru.kinds[kindOf(tx)] };
 }
 
 function login(req, res) {
@@ -47,7 +49,7 @@ async function dashboard(req, res) {
   // Категории с лимитом видны всегда, остальные расходы — если по ним что-то потрачено
   const expenses = new Map(categories.map((c) => [c.name, { name: c.name, limit: c.monthlyLimit, amount: 0 }]));
   for (const row of rows.filter((r) => r.type === 'EXPENSE')) {
-    const name = titleOf(row);
+    const name = titleOf(row, ru);
     if (!expenses.has(name)) expenses.set(name, { name, limit: 0, amount: 0 });
     expenses.get(name).amount += row.amount;
   }
@@ -70,7 +72,6 @@ async function dashboard(req, res) {
     days,
     byCategory,
     users,
-    currency: config.currency,
   });
 }
 
@@ -119,10 +120,10 @@ async function createTransaction(req, res) {
     const userId = Number(req.body?.userId) || (await prisma.user.findFirst({ orderBy: { id: 'asc' } }))?.id;
     if (!userId) return res.status(400).json({ error: 'Сначала запусти бота в Telegram (/start)' });
     const data = await transactionPayload(req.body || {});
-    const tx = await Transaction.create({ ...data, userId, source: 'admin' });
-    res.status(201).json({ transaction: tx });
+    const tx = await ledger.record(await User.findById(userId), { ...data, currency: BASE }, { source: 'admin' });
+    res.status(201).json({ transaction: toRow(tx) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    res.status(400).json({ error: ru.errors[error.message] || error.message });
   }
 }
 
@@ -131,6 +132,9 @@ async function updateTransaction(req, res) {
     const data = await transactionPayload(req.body || {}, { partial: true });
     const id = Number(req.params.id);
     if (data.categoryId) Object.assign(data, { paymentId: null, paymentDue: null, goalId: null });
+    // сумму здесь правят в сумах, а на счёте она может быть в другой валюте
+    const { value, currency, amount } = await Transaction.findById(id);
+    if (data.amount) data.value = currency && currency !== BASE ? roundTo((value * data.amount) / amount, currency) : data.amount;
     res.json({ transaction: toRow(await Transaction.update(id, data)) });
   } catch (error) {
     res.status(400).json({ error: error.message });
@@ -151,13 +155,16 @@ function csvCell(value) {
 
 async function exportCsv(req, res) {
   const rows = await Transaction.listForAdmin({ ...txFilters(req.query), limit: 100000 });
-  const lines = [['Дата', 'Группа', 'Название', 'Сумма', 'Комментарий', 'Пользователь', 'Источник'].join(';')];
+  const lines = [['Дата', 'Группа', 'Название', 'Сумма в сумах', 'Счёт', 'Сумма на счёте', 'Валюта', 'Комментарий', 'Пользователь', 'Источник'].join(';')];
   for (const r of rows.map(toRow)) {
     lines.push([
       r.date,
       r.group,
       r.title,
-      Math.round(r.amount),
+      r.amount,
+      r.account?.title || '',
+      r.value ?? r.amount,
+      r.currency || BASE,
       r.note || '',
       r.user?.firstName || r.user?.username || '',
       r.source,

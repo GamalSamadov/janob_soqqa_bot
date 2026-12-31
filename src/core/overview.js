@@ -1,26 +1,23 @@
-// Всё, что пользователь видит: остаток, деньги по группам за месяц и за всё время, платежи и цели
+// Всё, что пользователь видит: счета, деньги по группам за месяц и за всё время, платежи и цели
 const Transaction = require('../models/Transaction');
+const Transfer = require('../models/Transfer');
 const Category = require('../models/Category');
 const Payment = require('../models/Payment');
 const Goal = require('../models/Goal');
-const { kindOf, titleOf, sumByKind } = require('./kinds');
+const { textsFor } = require('../i18n');
+const { accountsOf } = require('./accounts');
+const { ratesOf } = require('./rates');
+const { kindOf, nameOf, titleOf, sumByKind } = require('./kinds');
 const h = require('./helpers');
 
-// Остаток = сколько было на руках + всё, что пришло и ушло с того момента
-async function balanceOf(user) {
-  const day = h.todayStr(user.timezone, user.balanceAt);
-  const later = { createdAt: { gt: user.balanceAt } };
-  const sums = await Transaction.sumByType({
-    userId: user.id,
-    // запись задним числом остаток не меняет: эти деньги ушли раньше, чем пользователь их пересчитал
-    ...(user.balance === null ? later : { OR: [{ date: { gt: day } }, { date: day, ...later }] }),
-  });
-  return (user.balance || 0) + (sums.INCOME || 0) - (sums.EXPENSE || 0) - (sums.SAVING || 0);
-}
+const totalOf = (accounts) => accounts.reduce((total, { base }) => total + base, 0);
 
-function toItem(tx) {
-  const { id, amount, date, note, categoryId, paymentId, goalId } = tx;
-  return { id, kind: kindOf(tx), title: titleOf(tx), amount, date, note, categoryId, paymentId, goalId };
+function toItem(tx, t) {
+  const { id, amount, date, note, categoryId, paymentId, goalId, accountId } = tx;
+  return {
+    id, kind: kindOf(tx), title: titleOf(tx, t), amount, value: tx.value ?? amount, currency: tx.currency,
+    date, note, categoryId, paymentId, goalId, accountId,
+  };
 }
 
 async function periodOf(user, from, to) {
@@ -28,39 +25,56 @@ async function periodOf(user, from, to) {
   return { sums: sumByKind(rows), rows };
 }
 
-async function monthOf(user, day) {
-  const { sums, rows } = await periodOf(user, h.monthStart(day), h.monthEnd(day));
-  return { month: day.slice(0, 7), sums, items: rows.map(toItem) };
+async function monthOf(user, day, t) {
+  const from = h.monthStart(day);
+  const to = h.monthEnd(day);
+  const [{ sums, rows }, transfers] = await Promise.all([periodOf(user, from, to), Transfer.listByUser(user.id, { from, to })]);
+  return {
+    month: day.slice(0, 7),
+    sums,
+    items: rows.map((tx) => toItem(tx, t)),
+    transfers: transfers.map(({ id, fromId, toId, sent, received, date, from: source, to: target }) => ({
+      id, fromId, toId, sent, received, date, from: source.title, to: target.title,
+    })),
+  };
 }
 
-async function totalOf(user) {
+async function allTimeOf(user, t) {
   const rows = await Transaction.totalsByTitle(user.id);
-  const items = rows.map((row) => ({ kind: kindOf(row), title: row.title || titleOf(row), amount: row.amount }));
-  return { sums: sumByKind(rows), items };
+  return { sums: sumByKind(rows), items: rows.map((row) => ({ kind: kindOf(row), title: titleOf(row, t), amount: row.amount })) };
 }
 
 async function stateOf(user, month) {
+  const t = textsFor(user.language);
   const today = h.todayStr(user.timezone);
   const day = h.isValidDay(`${month}-01`) ? `${month}-01` : today;
-  const [balance, monthData, total, categories, payments, goals] = await Promise.all([
-    balanceOf(user),
-    monthOf(user, day),
-    totalOf(user),
+  const [accounts, rates, monthData, total, lost, categories, payments, goals] = await Promise.all([
+    accountsOf(user),
+    ratesOf(),
+    monthOf(user, day, t),
+    allTimeOf(user, t),
+    Transaction.listWithoutAccount(user.id),
     Category.listFor(user.id),
     Payment.listActive(user.id),
     Goal.listByUser(user.id),
   ]);
   return {
     today,
-    balance,
-    balanceKnown: user.balance !== null,
+    accounts,
+    balance: totalOf(accounts),
+    rates,
     month: monthData,
     total,
-    categories: categories.map(({ id, name, kind }) => ({ id, name, kind })),
-    payments: payments.map(({ id, title, amount, period, nextDue, auto }) => ({ id, title, amount, period, nextDue, auto })),
-    goals: goals.map(({ id, title, amount, saved, doneAt }) => ({ id, title, amount, saved, done: Boolean(doneAt) })),
-    settings: { reminderTime: user.reminderTime, remindersOn: user.remindersOn },
+    // доход записан, но пользователь ещё не сказал, на какой счёт он пришёл
+    unassigned: lost.map((tx) => toItem(tx, t)),
+    // категорию, которая называется так же, как вся группа, выбирать незачем
+    categories: categories
+      .map((category) => ({ id: category.id, name: nameOf(category, t), kind: category.kind }))
+      .filter(({ name, kind }) => name !== t.kinds[kind]),
+    payments: payments.map(({ id, title, amount, currency, accountId, period, nextDue, auto }) => ({ id, title, amount, currency, accountId, period, nextDue, auto })),
+    goals: goals.map(({ id, title, amount, currency, saved, doneAt }) => ({ id, title, amount, currency, saved, done: Boolean(doneAt) })),
+    settings: { language: user.language, reminderTime: user.reminderTime, remindersOn: user.remindersOn },
   };
 }
 
-module.exports = { balanceOf, periodOf, stateOf };
+module.exports = { totalOf, periodOf, stateOf };

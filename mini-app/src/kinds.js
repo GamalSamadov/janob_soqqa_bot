@@ -1,15 +1,6 @@
-// Доход и пять видов расходов: те же группы, что в src/core/kinds.js на сервере
-export const KIND_LABEL = {
-  income: 'Доход',
-  fixed: 'Платежи',
-  vital: 'Важное',
-  extra: 'Необязательное',
-  goal: 'Цели',
-  invest: 'Инвестиции',
-};
-
-export const KINDS = Object.keys(KIND_LABEL);
-export const SPENDING = KINDS.filter((kind) => kind !== 'income');
+// Доход и пять видов расходов: те же группы, что в src/core/kinds.js на сервере. Названия — в i18n, поле kinds
+export const SPENDING = ['fixed', 'vital', 'extra', 'goal', 'invest'];
+export const KINDS = ['income', ...SPENDING];
 
 export function spentOf(sums) {
   return SPENDING.reduce((total, kind) => total + sums[kind], 0);

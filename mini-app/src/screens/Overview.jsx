@@ -1,21 +1,25 @@
 import { useState } from 'react';
-import { ChevronLeft, ChevronRight, Settings } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Settings } from 'lucide-react';
 import { useApp } from '../context';
-import { dueLabel, monthOf, monthTitle, num, percent, shiftMonth } from '../format';
-import { KIND_LABEL, SPENDING, spentOf } from '../kinds';
-import { AmountField, Bar, Header, Money, RoundButton, Submit } from '../ui';
+import { BASE, dueLabel, monthOf, monthTitle, num, percent, shiftMonth, short } from '../format';
+import { t } from '../i18n';
+import { SPENDING, spentOf } from '../kinds';
+import { accountOptions, BankCard, Bar, Chips, Header, Money, RoundButton, Submit } from '../ui';
 import { usePay } from '../usePay';
 
 export default function Overview() {
   const { state, busy, open, showMonth } = useApp();
   const [allTime, setAllTime] = useState(false);
-  const { today, balance, balanceKnown, payments, month: { month } } = state;
+  const { today, accounts, balance, unassigned, payments, month: { month } } = state;
   const { sums } = allTime ? state.total : state.month;
   const current = month === monthOf(today);
   const untilNow = allTime || current;
-  const known = untilNow && balanceKnown;
+  const known = untilNow && accounts.length > 0;
   const spent = spentOf(sums);
   const left = known ? balance : sums.income - spent;
+  // Другие валюты посчитаны по курсу, поэтому сумма приблизительная
+  const foreign = known && accounts.some((account) => account.currency !== BASE && account.balance);
+  const before = (foreign && '≈ ') || (!known && left > 0 && '+') || '';
   // Все деньги за это время: потраченные и оставшиеся. Каждая полоска — доля от этой суммы
   const whole = known ? spent + Math.max(0, balance) : Math.max(sums.income, spent);
   const share = (value) => (whole > 0 ? Math.max(0, value) / whole : 0);
@@ -23,37 +27,38 @@ export default function Overview() {
 
   return (
     <>
-      <Header title={allTime ? 'Всё время' : monthTitle(month, today)}>
+      <Header title={allTime ? t.allTime : monthTitle(month, today)}>
         {!allTime && (
           <>
-            <RoundButton Icon={ChevronLeft} label="Прошлый месяц" disabled={busy} onClick={() => showMonth(shiftMonth(month, -1))} />
-            <RoundButton Icon={ChevronRight} label="Следующий месяц" disabled={busy || current} onClick={() => showMonth(shiftMonth(month, 1))} />
+            <RoundButton Icon={ChevronLeft} label={t.prevMonth} disabled={busy} onClick={() => showMonth(shiftMonth(month, -1))} />
+            <RoundButton Icon={ChevronRight} label={t.nextMonth} disabled={busy || current} onClick={() => showMonth(shiftMonth(month, 1))} />
           </>
         )}
-        <RoundButton Icon={Settings} label="Настройки" onClick={() => open('settings')} />
+        <RoundButton Icon={Settings} label={t.settings} onClick={() => open('settings')} />
       </Header>
 
-      {untilNow && !balanceKnown && <BalanceCard />}
+      {accounts.length > 0 ? <Accounts /> : untilNow && <NoAccounts />}
+      {untilNow && accounts.length > 0 && unassigned.length > 0 && <WhereTo item={unassigned[0]} />}
       {due.length > 0 && <DueCard payments={due} />}
 
       <section className="card">
         <div className="hero">
           <div className="period">
-            {known ? 'Осталось' : 'Итог'}
-            <button type="button" className="chip" aria-pressed={allTime} onClick={() => setAllTime(!allTime)}>Всё время</button>
+            {known ? t.left : t.result}
+            <button type="button" className="chip" aria-pressed={allTime} onClick={() => setAllTime(!allTime)}>{t.allTime}</button>
           </div>
-          <strong className={num(left).length > 10 ? 'long' : ''}><Money value={left} plus={!known} /></strong>
+          <strong className={(before + num(left)).length > 10 ? 'long' : ''}><Money value={left} before={before} /></strong>
           <Bar share={share(left)} tone="lime" />
           <div className="pair">
             <button type="button" disabled={!sums.income} onClick={() => open('group', { kind: 'income', allTime })}>
-              <small>Доход</small>{sums.income > 0 ? '+' : ''}{num(sums.income)}
+              <small>{t.kinds.income}</small>{sums.income > 0 ? '+' : ''}{num(sums.income)}
             </button>
-            <p><small>Расход</small>{num(spent)}</p>
+            <p><small>{t.spent}</small>{num(spent)}</p>
           </div>
         </div>
         {SPENDING.map((kind) => (
           <button key={kind} type="button" className="row flow" disabled={!sums[kind]} onClick={() => open('group', { kind, allTime })}>
-            <span className="name">{KIND_LABEL[kind]}</span>
+            <span className="name">{t.kinds[kind]}</span>
             {share(sums[kind]) > 0 && <small>{percent(share(sums[kind]))}</small>}
             <span className="number">{num(sums[kind])}</span>
             <Bar share={share(sums[kind])} />
@@ -64,20 +69,39 @@ export default function Overview() {
   );
 }
 
-function BalanceCard() {
-  const { change } = useApp();
-  const [amount, setAmount] = useState(0);
-  const submit = (event) => {
-    event.preventDefault();
-    change('PATCH', '/settings', { balance: amount });
-  };
+// Где сейчас деньги: счета картами, как в банке
+function Accounts() {
+  const { state: { accounts }, open } = useApp();
   return (
-    <form className="card cream padded" onSubmit={submit}>
-      <h2>Сколько денег у тебя сейчас?</h2>
-      <p>Наличные и карты вместе. Дальше остаток посчитается сам.</p>
-      <AmountField value={amount} onChange={setAmount} />
-      <Submit disabled={!amount}>Сохранить</Submit>
-    </form>
+    <section className="banks" aria-label={t.accounts}>
+      {accounts.map((account) => (
+        <button key={account.id} type="button" onClick={() => open('account', { id: account.id })}><BankCard account={account} /></button>
+      ))}
+      <button type="button" className="add" aria-label={t.addAccount} onClick={() => open('accountForm')}><Plus size={22} /></button>
+    </section>
+  );
+}
+
+function NoAccounts() {
+  const { open } = useApp();
+  return (
+    <section className="card cream padded">
+      <h2>{t.whereMoney}</h2>
+      <p>{t.whereMoneyText}</p>
+      <Submit onClick={() => open('accountForm')}>{t.addAccount}</Submit>
+    </section>
+  );
+}
+
+// Доход записан, но не сказано, на какой счёт он пришёл
+function WhereTo({ item }) {
+  const { state: { accounts }, change } = useApp();
+  return (
+    <section className="card cream padded">
+      <h2>{t.whereTo}</h2>
+      <p>{[item.title, item.note].filter(Boolean).join(', ')}: +{short(item.value, item.currency)}</p>
+      <Chips label={t.whereTo} options={accountOptions(accounts)} onPick={(accountId) => change('POST', `/records/${item.id}/account`, { accountId })} />
+    </section>
   );
 }
 
@@ -88,8 +112,8 @@ function DueCard({ payments }) {
     <section className="card cream">
       {payments.map((payment) => (
         <div key={payment.id} className="row">
-          <span className="name">{payment.title}<small>{num(payment.amount)}, {dueLabel(payment.nextDue, state.today)}</small></span>
-          <button type="button" className="chip" disabled={busy} onClick={() => pay(payment)}>Оплачено</button>
+          <span className="name">{payment.title}<small>{short(payment.amount, payment.currency)}, {dueLabel(payment.nextDue, state.today)}</small></span>
+          <button type="button" className="chip" disabled={busy} onClick={() => pay(payment)}>{t.paid}</button>
         </div>
       ))}
     </section>

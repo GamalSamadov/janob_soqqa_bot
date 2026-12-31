@@ -3,6 +3,7 @@ const BACKGROUND = '#202124';
 
 export const initData = tg?.initData || '';
 export const insideTelegram = Boolean(initData);
+export const languageCode = tg?.initDataUnsafe?.user?.language_code;
 // В старых версиях Telegram своей кнопки «Назад» нет, тогда рисуем её сами
 export const hasBackButton = insideTelegram && Boolean(tg.isVersionAtLeast?.('6.1'));
 

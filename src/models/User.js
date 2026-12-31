@@ -1,6 +1,7 @@
 const { prisma } = require('../database/connection');
 const config = require('../config/default');
 const { isValidTimezone } = require('../core/helpers');
+const { languageOf } = require('../i18n');
 
 function serialize(user) {
   if (!user) return null;
@@ -24,6 +25,7 @@ async function findOrCreate(tgUser, timezone) {
       telegramId,
       timezone: config.timezone,
       reminderTime: config.defaultReminderTime,
+      language: languageOf(tgUser.language_code),
       ...profile,
     },
   });

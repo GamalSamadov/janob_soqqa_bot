@@ -3,6 +3,7 @@ import { CalendarCheck, PenLine, Target, Wallet } from 'lucide-react';
 import { request } from './api';
 import { AppContext } from './context';
 import { monthOf } from './format';
+import { setLanguage, t } from './i18n';
 import { insideTelegram, onBackButton, vibrate } from './telegram';
 import Overview from './screens/Overview';
 import Day from './screens/Day';
@@ -12,17 +13,21 @@ import Group from './pages/Group';
 import RecordPage from './pages/RecordPage';
 import PaymentPage from './pages/PaymentPage';
 import GoalPage from './pages/GoalPage';
+import AccountPage from './pages/AccountPage';
+import AccountForm from './pages/AccountForm';
+import TransferPage from './pages/TransferPage';
 import Settings from './pages/Settings';
 
 const TABS = [
-  { id: 'overview', label: 'Обзор', Icon: Wallet },
-  { id: 'day', label: 'Записать', Icon: PenLine },
-  { id: 'payments', label: 'Платежи', Icon: CalendarCheck },
-  { id: 'goals', label: 'Цели', Icon: Target },
+  { id: 'overview', Icon: Wallet },
+  { id: 'day', Icon: PenLine },
+  { id: 'payments', Icon: CalendarCheck },
+  { id: 'goals', Icon: Target },
 ];
 const SCREENS = {
   overview: Overview, day: Day, payments: Payments, goals: Goals,
   group: Group, record: RecordPage, payment: PaymentPage, goal: GoalPage, settings: Settings,
+  account: AccountPage, accountForm: AccountForm, transfer: TransferPage,
 };
 const REFRESH_MS = 60 * 1000;
 
@@ -49,6 +54,7 @@ export default function App() {
     try {
       const next = await request(...args);
       loadedAt.current = Date.now();
+      setLanguage(next.settings.language);
       setState(next);
       return next;
     } finally {
@@ -120,15 +126,15 @@ export default function App() {
   }, [stack]);
   useEffect(() => (nested ? onBackButton(back) : undefined), [nested, back]);
 
-  if (!insideTelegram) return <Message title="Открой в Telegram" text="Приложение открывается из бота, кнопкой слева от поля ввода." />;
+  if (!insideTelegram) return <Message title={t.outside} text={t.outsideText} />;
   if (!state && problem) {
     return (
-      <Message title="Не загрузилось" text={problem}>
-        <button type="button" className="chip" onClick={start}>Ещё раз</button>
+      <Message title={t.failed} text={problem}>
+        <button type="button" className="chip" onClick={start}>{t.again}</button>
       </Message>
     );
   }
-  if (!state) return <div className="message"><p>Загружаю</p></div>;
+  if (!state) return <div className="message"><p>{t.loading}</p></div>;
 
   // На iPhone клавиатура сама не закрывается, если нажать мимо поля
   const closeKeyboard = ({ target }) => {
@@ -146,16 +152,16 @@ export default function App() {
         {notice && (
           <div className="notice" role="status">
             <span>{notice.text}</span>
-            {notice.undo && <button type="button" onClick={() => { setNotice(null); notice.undo(); }}>Отменить</button>}
+            {notice.undo && <button type="button" onClick={() => { setNotice(null); notice.undo(); }}>{t.undo}</button>}
           </div>
         )}
 
         {!nested && (
           <nav className="tabbar">
-            {TABS.map(({ id, label, Icon }) => (
+            {TABS.map(({ id, Icon }) => (
               <button key={id} type="button" aria-current={id === stack[0].name ? 'page' : undefined} onClick={() => go(id)}>
                 <Icon size={24} strokeWidth={1.75} />
-                {label}
+                {t.tabs[id]}
               </button>
             ))}
           </nav>

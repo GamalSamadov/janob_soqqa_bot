@@ -1,6 +1,6 @@
 import { useApp } from '../context';
 import { monthTitle, num, percent } from '../format';
-import { KIND_LABEL } from '../kinds';
+import { t } from '../i18n';
 import { Bar, Header, Money, Records } from '../ui';
 
 // allTime — вся история: в ней только суммы по названиям, без отдельных записей
@@ -14,8 +14,8 @@ export default function Group({ kind, allTime }) {
 
   return (
     <>
-      <Header title={KIND_LABEL[kind]} />
-      <p className="total"><Money value={sum} /> <small>{allTime ? 'за всё время' : monthTitle(month.month, today).toLowerCase()}</small></p>
+      <Header title={t.kinds[kind]} />
+      <p className="total"><Money value={sum} /> <small>{allTime ? t.forAllTime : monthTitle(month.month, today).toLowerCase()}</small></p>
       {(allTime || parts.length > 1) && (
         <section className="card">
           {parts.map(([title, amount]) => (

@@ -1,13 +1,20 @@
 const { prisma } = require('../database/connection');
+const { roundTo } = require('../core/currency');
+const { ratesOf } = require('../core/rates');
 
-// Цели вместе с тем, сколько на них уже отложено
-async function listByUser(userId) {
-  const [goals, sums] = await Promise.all([
-    prisma.goal.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
-    prisma.transaction.groupBy({ by: ['goalId'], where: { userId, goalId: { not: null } }, _sum: { amount: true } }),
+// Цели вместе с тем, сколько на них уже отложено. Отложенное в другой валюте считаем по сегодняшнему курсу
+async function listByUser(userId, db = prisma) {
+  const [goals, sums, rates] = await Promise.all([
+    db.goal.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
+    db.transaction.groupBy({ by: ['goalId', 'currency'], where: { userId, goalId: { not: null } }, _sum: { amount: true, value: true } }),
+    ratesOf(db),
   ]);
-  const saved = new Map(sums.map((s) => [s.goalId, s._sum.amount || 0]));
-  return goals.map((goal) => ({ ...goal, saved: saved.get(goal.id) || 0 }));
+  return goals.map((goal) => {
+    const saved = sums
+      .filter((sum) => sum.goalId === goal.id)
+      .reduce((total, { currency, _sum }) => total + (currency === goal.currency ? _sum.value : _sum.amount / rates[goal.currency]), 0);
+    return { ...goal, saved: roundTo(saved, goal.currency) };
+  });
 }
 
 function findActive(userId, id) {

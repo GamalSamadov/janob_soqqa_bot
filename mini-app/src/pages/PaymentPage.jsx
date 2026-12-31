@@ -1,28 +1,30 @@
 import { useState } from 'react';
 import { useApp } from '../context';
-import { AmountField, Chips, DeleteButton, Field, Header, Submit, Toggle } from '../ui';
+import { convert } from '../format';
+import { t } from '../i18n';
+import { accountOptions, AmountField, Chips, Choice, DeleteButton, Field, Header, Submit, Toggle } from '../ui';
 
-const PERIODS = [
-  { id: 'week', text: 'Неделя' },
-  { id: 'month', text: 'Месяц' },
-  { id: 'quarter', text: 'Квартал' },
-  { id: 'year', text: 'Год' },
-];
 // Подписки обычно списываются с карты сами
-const IDEAS = [
-  { id: 'Аренда дома', text: 'Аренда дома' },
-  { id: 'Аренда машины', text: 'Аренда машины' },
-  { id: 'Школа', text: 'Школа' },
-  { id: 'iCloud', text: 'iCloud', auto: true },
-  { id: 'YouTube Premium', text: 'YouTube Premium', auto: true },
-];
+const ideasFor = () => [
+  { id: t.rent }, { id: t.carRent }, { id: t.school }, { id: 'iCloud', auto: true }, { id: 'YouTube Premium', auto: true },
+].map((idea) => ({ ...idea, text: idea.id }));
 
 export default function PaymentPage({ payment }) {
   const { state, change, back } = useApp();
-  const [form, setForm] = useState(payment || { title: '', amount: 0, nextDue: state.today, period: 'month', auto: false });
+  const { accounts, payments, rates, today } = state;
+  const [form, setForm] = useState(payment || { title: '', amount: 0, nextDue: today, period: 'month', auto: false });
   const set = (fields) => setForm((old) => ({ ...old, ...fields }));
   const path = payment ? `/payments/${payment.id}` : '/payments';
-  const ideas = IDEAS.filter(({ id }) => !state.payments.some(({ title }) => title === id));
+  const ideas = ideasFor().filter(({ id }) => !payments.some(({ title }) => title === id));
+  // новый платёж по умолчанию с основного счёта. Сумма всегда в валюте счёта
+  const accountId = form.accountId ?? (payment ? null : accounts[0]?.id ?? null);
+  const currencyWith = (id) => accounts.find((account) => account.id === id)?.currency || form.currency;
+  const currency = currencyWith(accountId);
+  const pickAccount = (id) => {
+    // прежнюю сумму переводим в валюту другого счёта, а набранную сейчас оставляем
+    const kept = form.amount === payment?.amount ? convert(form.amount, currency, currencyWith(id), rates) : form.amount;
+    set({ accountId: id, amount: kept });
+  };
 
   const send = async (method, body) => {
     if (await change(method, path, body)) back();
@@ -30,29 +32,29 @@ export default function PaymentPage({ payment }) {
   const submit = (event) => {
     event.preventDefault();
     const { title, amount, nextDue, period, auto } = form;
-    send(payment ? 'PUT' : 'POST', { title, amount, nextDue, period, auto });
+    send(payment ? 'PUT' : 'POST', { title, amount, currency, accountId, nextDue, period, auto });
   };
 
   return (
     <>
-      <Header title={payment ? 'Платёж' : 'Новый платёж'} />
+      <Header title={payment ? t.payment : t.newPayment} />
       <form className="stack" onSubmit={submit}>
-        <Field label="За что">
-          <input className="box" maxLength={40} placeholder="Аренда дома" value={form.title} onChange={(event) => set({ title: event.target.value })} />
+        <Field label={t.paymentFor}>
+          <input className="box" maxLength={40} placeholder={t.rent} value={form.title} onChange={(event) => set({ title: event.target.value })} />
         </Field>
         {!payment && !form.title && ideas.length > 0 && (
-          <Chips label="Подсказки" options={ideas} onPick={(id) => set({ title: id, auto: Boolean(IDEAS.find((idea) => idea.id === id).auto) })} />
+          <Chips label={t.ideas} options={ideas} onPick={(id) => set({ title: id, auto: Boolean(ideas.find((idea) => idea.id === id).auto) })} />
         )}
-        <AmountField label="Сколько" value={form.amount} onChange={(amount) => set({ amount })} />
-        <Field label="Следующий платёж">
+        <AmountField label={t.howMuch} value={form.amount} currency={currency} onChange={(amount) => set({ amount })} />
+        {(accounts.length > 1 || (accounts.length === 1 && !accountId)) && (
+          <Choice label={t.paidFrom} options={accountOptions(accounts)} value={accountId} onPick={pickAccount} />
+        )}
+        <Field label={t.nextPayment}>
           <input className="box" type="date" value={form.nextDue} onChange={(event) => set({ nextDue: event.target.value })} />
         </Field>
-        <div className="field">
-          <span>Как часто</span>
-          <Chips label="Как часто" options={PERIODS} value={form.period} onPick={(period) => set({ period })} />
-        </div>
-        <Toggle label="Списывается само" hint="Запишется в расходы без напоминаний" value={form.auto} onChange={(auto) => set({ auto })} />
-        <Submit disabled={!form.title.trim() || !form.amount || !form.nextDue}>Сохранить</Submit>
+        <Choice label={t.howOften} options={Object.entries(t.periods).map(([id, text]) => ({ id, text }))} value={form.period} onPick={(period) => set({ period })} />
+        <Toggle label={t.auto} hint={t.autoHint} value={form.auto} onChange={(auto) => set({ auto })} />
+        <Submit disabled={!form.title.trim() || !form.amount || !form.nextDue}>{t.save}</Submit>
       </form>
       {payment && <DeleteButton onDelete={() => send('DELETE')} />}
     </>
