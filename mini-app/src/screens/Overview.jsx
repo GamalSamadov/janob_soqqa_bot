@@ -1,13 +1,14 @@
 import { Fragment, useState } from 'react';
-import { HandCoins, Plus, Settings } from 'lucide-react';
+import { Settings } from 'lucide-react';
 import { useApp } from '../context';
-import { dueText, openDebts, owed, wordsFor } from '../debts';
-import { convert, dueLabel, money, monthOf, num, percent, short, shown } from '../format';
+import { openDebts, owed, wordsFor } from '../debts';
+import { dueLabel, money, monthOf, num, percent, short, shown } from '../format';
 import { t } from '../i18n';
 import { SPENDING, spentOf } from '../kinds';
 import Period from '../Period';
-import { accountOptions, BankCard, Bar, Chips, Money, RoundButton, Submit, Total } from '../ui';
+import { accountOptions, Bar, Chips, RoundButton, Submit, Total } from '../ui';
 import { PaidFrom, usePay } from '../usePay';
+import Wallet from '../Wallet';
 
 export default function Overview() {
   const { state, open } = useApp();
@@ -40,7 +41,7 @@ export default function Overview() {
         <RoundButton Icon={Settings} label={t.settings} onClick={() => open('settings')} />
       </Period>
 
-      {accounts.length + lent.length > 0 && <Accounts lent={lent} />}
+      {accounts.length + lent.length > 0 && <Wallet />}
       {accounts.length === 0 && untilNow && <NoAccounts />}
       {untilNow && accounts.length > 0 && unassigned.length > 0 && <WhereTo item={unassigned[0]} />}
       {due.length + dueDebts.length > 0 && <DueCard payments={due} debts={dueDebts} />}
@@ -51,7 +52,7 @@ export default function Overview() {
             {known ? t.left : t.result}
             <button type="button" className="chip" aria-pressed={allTime} onClick={() => setAllTime(!allTime)}>{t.allTime}</button>
           </div>
-          <strong className={(before + num(left, shown)).length > 10 ? 'long' : ''}><Total value={left} before={before} /></strong>
+          <strong><Total value={left} before={before} /></strong>
           {untilNow && lent.length > 0 && <small>{t.lentToo(lentTotal.before + money(lentTotal.value, shown))}</small>}
           <Bar share={share(left)} tone="lime" />
           <div className="pair">
@@ -71,37 +72,6 @@ export default function Overview() {
         ))}
       </section>
     </>
-  );
-}
-
-// Где сейчас деньги: счета картами, как в банке, а за ними то, что дано в долг
-function Accounts({ lent }) {
-  const { state: { accounts }, open } = useApp();
-  return (
-    <section className="banks" aria-label={t.accounts}>
-      {accounts.map((account) => (
-        <button key={account.id} type="button" onClick={() => open('account', { id: account.id })}><BankCard account={account} /></button>
-      ))}
-      {lent.map((debt) => (
-        <button key={`debt-${debt.id}`} type="button" onClick={() => open('debt', { id: debt.id })}><LentCard debt={debt} /></button>
-      ))}
-      <button type="button" className="add" aria-label={t.addAccount} onClick={() => open('accountForm')}><Plus size={22} /></button>
-    </section>
-  );
-}
-
-function LentCard({ debt }) {
-  const { state: { today, rates } } = useApp();
-  const { title, left, currency, due } = debt;
-  return (
-    <span className="bank lent">
-      <span className="bank-title"><span>{title}</span><HandCoins size={22} strokeWidth={1.75} /></span>
-      <strong className={num(left, currency).length > 11 ? 'long' : ''}><Money value={left} currency={currency} /></strong>
-      <small className={`bank-more ${due && due < today ? 'danger' : ''}`}>
-        {due ? <span>{dueText(debt, today)}</span> : <span>{wordsFor(debt).more}</span>}
-        {!due && currency !== shown && <Money value={convert(left, currency, shown, rates)} currency={shown} before="≈ " />}
-      </small>
-    </span>
   );
 }
 

@@ -1,7 +1,8 @@
+import { HandCoins } from 'lucide-react';
 import { useApp } from './context';
 import { convert, dueLabel, short, shown } from './format';
 import { t } from './i18n';
-import { Amount, Bar } from './ui';
+import { Amount, Bar, Card, Money } from './ui';
 
 // lent — деньги, которые должны нам
 export const openDebts = ({ debts }, lent = false) => debts.filter((debt) => debt.lent === lent && !debt.done);
@@ -21,6 +22,21 @@ export function owed({ debts, rates }, lent) {
 // «просрочен на 2 дня», «отдать 15 января», «вернут 15 января»
 export function dueText(debt, today) {
   return debt.due < today ? dueLabel(debt.due, today) : wordsFor(debt).due(dueLabel(debt.due, today));
+}
+
+// Деньги, данные в долг, стоят среди карт
+export function LentCard({ debt, photo }) {
+  const { state: { today, rates } } = useApp();
+  const { title, left, currency, due, picture } = debt;
+  return (
+    <Card title={title} Icon={HandCoins} picture={picture} photo={photo} className="lent">
+      <Money value={left} currency={currency} />
+      <>
+        <span className={due && due < today ? 'danger' : ''}>{due ? dueText(debt, today) : wordsFor(debt).more}</span>
+        {!due && currency !== shown && <Money value={convert(left, currency, shown, rates)} currency={shown} before="≈ " />}
+      </>
+    </Card>
+  );
 }
 
 export function DebtList({ debts }) {

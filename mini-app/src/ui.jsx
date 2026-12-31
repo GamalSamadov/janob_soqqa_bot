@@ -11,7 +11,7 @@ export function Header({ title, children }) {
   return (
     <header className="header">
       {nested && !hasBackButton && <RoundButton Icon={ArrowLeft} label={t.back} onClick={back} />}
-      <h1>{title}</h1>
+      <h1 className={children && title.length > 16 ? 'long' : ''}>{title}</h1>
       {children}
     </header>
   );
@@ -49,10 +49,16 @@ export function DeleteButton({ onDelete, warning, label = t.remove, sure = t.rem
 }
 
 // ── Суммы ──
-// before — знак перед суммой: «+» или «≈». С onPick знак валюты можно нажать
+// before — знак перед суммой: «+» или «≈». С onPick знак валюты можно нажать.
+// Сколько знаков в сумме, знает и styles.css: на карте длинная становится мельче
 export function Money({ value, currency, before = '', onPick }) {
-  const sign = onPick ? <Currency value={currency} amount={value} onPick={onPick} /> : signOf(currency);
-  return <span className="money">{before}{num(value, currency)} <small>{sign}</small></span>;
+  const text = before + num(value, currency);
+  const sign = signOf(currency);
+  return (
+    <span className="money" style={{ '--chars': text.length + sign.length + (onPick ? 3 : 1) }}>
+      {text} <small>{onPick ? <Currency value={currency} amount={value} onPick={onPick} /> : sign}</small>
+    </span>
+  );
 }
 
 // Знак валюты, который можно нажать. Список рисует сам телефон, в нём сразу видно, сколько это в других валютах
@@ -102,22 +108,33 @@ export function accountOptions(accounts) {
   return accounts.map((account) => ({ id: account.id, text: accountName(account) }));
 }
 
-const TONES = 6;
+export const TONES = 6;
+
+// Карта: сверху название, внизу сумма. Под ними картинка, а без неё цвет из className. photo — картинка, которую только выбирают
+export function Card({ title, Icon, picture, photo, className, children }) {
+  const back = photo || (picture && { backgroundImage: `url(/api/pictures/${picture})` });
+  return (
+    <span className={`bank ${back ? 'photo' : className}`}>
+      {back && <span className="bank-back" style={back} />}
+      <span className="bank-title"><span>{title}</span><Icon size={22} strokeWidth={1.75} /></span>
+      <strong>{children[0]}</strong>
+      <small className="bank-more">{children[1]}</small>
+    </span>
+  );
+}
 
 // Счёт картой, как в приложении банка. На странице счёта (whole) валюту общих сумм можно сменить и здесь
-export function BankCard({ account: { title, kind, digits, balance, currency, worth, tone }, whole }) {
-  const Icon = kind === 'cash' ? Banknote : CreditCard;
+export function BankCard({ account: { title, kind, digits, balance, currency, worth, tone, picture }, whole, photo }) {
   const Shown = whole ? Total : Money;
   const Own = currency === shown ? Shown : Money;
   return (
-    <span className={`bank tone-${tone % TONES}`}>
-      <span className="bank-title"><span>{title}</span><Icon size={22} strokeWidth={1.75} /></span>
-      <strong className={num(balance, currency).length > 11 ? 'long' : ''}><Own value={balance} currency={currency} /></strong>
-      <small className="bank-more">
+    <Card title={title} Icon={kind === 'cash' ? Banknote : CreditCard} picture={picture} photo={photo} className={`tone-${tone % TONES}`}>
+      <Own value={balance} currency={currency} />
+      <>
         <span>{digits ? `•• ${digits}` : t.accountKinds[kind]}</span>
         {currency !== shown && balance !== 0 && <Shown value={worth} currency={shown} before="≈ " />}
-      </small>
-    </span>
+      </>
+    </Card>
   );
 }
 

@@ -59,6 +59,17 @@ export default {
 
   // ── Счета ──
   accounts: 'Hisoblar',
+  showCards: (count) => `Hamma kartalarni ko‘rsatish: ${count}`,
+  collapse: 'Yig‘ish',
+  holdToMove: 'Joyini almashtirish uchun kartani bosib turing',
+  look: 'Fon',
+  choosePicture: 'Rasm tanlash',
+  otherPicture: 'Boshqa rasm tanlash',
+  noPicture: 'Rasmsiz',
+  movePicture: 'Kartada nima ko‘rinishini tanlash uchun rasmni suring',
+  badPicture: 'Rasm ochilmadi, boshqasini tanlang',
+  orColor: 'Yoki rang',
+  colorNumber: (number) => `${number}-rang`,
   account: 'Hisob',
   addAccount: 'Hisob qo‘shish',
   accountKinds: { card: 'Karta', cash: 'Naqd pul' },

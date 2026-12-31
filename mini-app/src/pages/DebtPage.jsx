@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CalendarDays, Pencil } from 'lucide-react';
+import { CalendarDays, Image, Pencil } from 'lucide-react';
 import { useApp } from '../context';
 import { dueText, wordsFor } from '../debts';
 import { short } from '../format';
@@ -35,6 +35,7 @@ export default function DebtPage({ id }) {
   return (
     <>
       <Header title={title}>
+        {lent && !done && <RoundButton Icon={Image} label={t.look} onClick={() => open('look', { id, lent })} />}
         <RoundButton Icon={Pencil} label={t.edit} onClick={() => open('debtForm', { debt })} />
       </Header>
       <div className="debt">

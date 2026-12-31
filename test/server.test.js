@@ -105,7 +105,7 @@ test('остаток счёта считается от названной су�
   await open(me, { title: 'Uzcard', digits: '8600 1234 5678 4455', balance: 5000000 });
   let state = await me.state();
   const { id, ...card } = state.accounts[0];
-  assert.deepEqual(card, { title: 'Uzcard', kind: 'card', currency: 'UZS', digits: '4455', tone: 0, isMain: true, balance: 5000000, worth: 5000000 });
+  assert.deepEqual(card, { title: 'Uzcard', kind: 'card', currency: 'UZS', digits: '4455', tone: 0, position: null, picture: null, isMain: true, balance: 5000000, worth: 5000000 });
 
   await me.post('/records', { kind: 'income', amount: 1000000 });
   await me.post('/records', { kind: 'vital', amount: 200000 });

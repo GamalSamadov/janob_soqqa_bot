@@ -16,6 +16,8 @@ router.post('/records/:id/account', reply(client.moveRecord));
 
 router.post('/accounts', reply(client.createAccount));
 router.put('/accounts/:id', reply(client.updateAccount));
+router.put('/accounts/:id/look', reply(client.lookAccount));
+router.put('/cards', reply(client.orderCards));
 router.delete('/accounts/:id', reply(client.removeAccount));
 
 router.post('/transfers', reply(client.createTransfer));
@@ -35,6 +37,7 @@ router.post('/goals/:id/reopen', reply(client.reopenGoal));
 
 router.post('/debts', reply(client.createDebt));
 router.put('/debts/:id', reply(client.updateDebt));
+router.put('/debts/:id/look', reply(client.lookDebt));
 router.delete('/debts/:id', reply(client.removeDebt));
 router.post('/debts/:id/done', reply(client.closeDebt));
 router.post('/debts/:id/reopen', reply(client.reopenDebt));

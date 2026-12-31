@@ -34,6 +34,7 @@ export default function AccountPage({ id }) {
       <div className="actions">
         {accounts.length > 1 && <button type="button" className="quiet" onClick={() => open('transfer', { fromId: id })}>{t.transfer}</button>}
         <button type="button" className="quiet" onClick={() => open('accountForm', { account })}>{t.edit}</button>
+        <button type="button" className="quiet" onClick={() => open('look', { id })}>{t.look}</button>
       </div>
       <Period Title="h2" />
       {items.length > 0 ? <Records items={items} withDay /> : <p className="hint">{t.nothingInMonth}</p>}

@@ -5,6 +5,7 @@ const ledger = require('./ledger');
 const { isCurrency } = require('./currency');
 const { debtKinds } = require('./kinds');
 const { InputError, readAmount, readText } = require('./input');
+const { setPicture } = require('./pictures');
 const h = require('./helpers');
 
 async function findDebt(user, id, db = prisma) {
@@ -46,6 +47,11 @@ async function updateDebt(user, id, body, db = prisma) {
   await ledger.settleDebt(db, user, debt.id);
 }
 
+async function setDebtLook(user, id, { picture }) {
+  const debt = await findDebt(user, id);
+  if (picture !== undefined) await setPicture({ debtId: debt.id }, picture);
+}
+
 // Долг закрыт, но деньги прошли мимо счетов или остаток простили: остатки счетов не меняются
 async function closeDebt(user, id) {
   const { count } = await prisma.debt.updateMany({ where: { id: Number(id) || 0, userId: user.id, closedAt: null }, data: { closedAt: new Date() } });
@@ -63,4 +69,4 @@ async function removeDebt(user, id) {
   if (!count) throw new InputError('debt', 404);
 }
 
-module.exports = { createDebt, updateDebt, closeDebt, reopenDebt, removeDebt };
+module.exports = { createDebt, updateDebt, setDebtLook, closeDebt, reopenDebt, removeDebt };

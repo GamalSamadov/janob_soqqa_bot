@@ -17,6 +17,7 @@ import AccountPage from './pages/AccountPage';
 import AccountForm from './pages/AccountForm';
 import DebtForm from './pages/DebtForm';
 import DebtPage from './pages/DebtPage';
+import Look from './pages/Look';
 import TransferPage from './pages/TransferPage';
 import Settings from './pages/Settings';
 import Voice from './pages/Voice';
@@ -30,7 +31,7 @@ const TABS = [
 const SCREENS = {
   overview: Overview, day: Day, payments: Payments, goals: Goals,
   group: Group, record: RecordPage, payment: PaymentPage, goal: GoalPage, settings: Settings,
-  account: AccountPage, accountForm: AccountForm, transfer: TransferPage, debt: DebtPage, debtForm: DebtForm,
+  account: AccountPage, accountForm: AccountForm, look: Look, transfer: TransferPage, debt: DebtPage, debtForm: DebtForm,
   voice: Voice,
 };
 const REFRESH_MS = 60 * 1000;

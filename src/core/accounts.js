@@ -2,6 +2,7 @@
 const { prisma } = require('../database/connection');
 const Account = require('../models/Account');
 const { isCurrency, roundTo, convert } = require('./currency');
+const { setPicture } = require('./pictures');
 const { ratesOf } = require('./rates');
 const { MAX_AMOUNT, InputError, readAmount, readText, readDay } = require('./input');
 const h = require('./helpers');
@@ -60,12 +61,20 @@ async function updateAccount(user, id, body, db = prisma) {
   return updated;
 }
 
+// Как выглядит карта: цвет и картинка поверх него
+async function setAccountLook(user, id, { tone, picture }) {
+  const account = await findAccount(user, id);
+  if (Number.isInteger(tone)) await prisma.account.update({ where: { id: account.id }, data: { tone: Math.abs(tone) % 100 } });
+  if (picture !== undefined) await setPicture({ accountId: account.id }, picture);
+}
+
 // Счёт убираем из списка, но не из базы: прошлые записи помнят, откуда ушли деньги
 async function closeAccount(user, id) {
   await prisma.$transaction(async (db) => {
     const account = await findAccount(user, id, db);
     await db.account.update({ where: { id: account.id }, data: { isActive: false, isMain: false } });
     await db.payment.updateMany({ where: { accountId: account.id }, data: { accountId: null } });
+    await db.picture.updateMany({ where: { accountId: account.id }, data: { accountId: null } });
     if (account.isMain) await Account.keepMain(user.id, db);
   });
 }
@@ -102,4 +111,10 @@ async function removeTransfer(user, id) {
   return found;
 }
 
-module.exports = { accountsOf, findAccount, createAccount, updateAccount, closeAccount, transfer, updateTransfer, removeTransfer };
+// Порядок карт на главном экране: a12 — счёт, d5 — деньги, данные в долг
+async function orderCards(user, order) {
+  const cards = [].concat(order ?? []).slice(0, 300).map((card, position) => ({ kind: String(card)[0], id: Number(String(card).slice(1)) || 0, position }));
+  await prisma.$transaction(cards.map(({ kind, id, position }) => prisma[kind === 'd' ? 'debt' : 'account'].updateMany({ where: { id, userId: user.id }, data: { position } })));
+}
+
+module.exports = { accountsOf, findAccount, createAccount, updateAccount, setAccountLook, orderCards, closeAccount, transfer, updateTransfer, removeTransfer };

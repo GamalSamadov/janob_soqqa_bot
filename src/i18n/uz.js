@@ -236,6 +236,7 @@ module.exports = {
     goal: 'Maqsad topilmadi',
     goalTitle: 'Nimaga yig‘ayotganingizni yozing',
     time: 'Vaqtni SS:DD shaklida yozing',
+    picture: 'Rasm to‘g‘ri kelmadi, boshqasini tanlang',
     keyFormat: 'Bu OpenAI kalitiga o‘xshamaydi, u sk- bilan boshlanadi',
     aiKey: 'OpenAI kalitni qabul qilmayapti: uni to‘liq nusxalang yoki yangisini yarating',
     aiMoney: 'OpenAI hisobida pul yo‘q',

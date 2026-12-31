@@ -1,12 +1,14 @@
 const { prisma } = require('../database/connection');
 
-const MAIN_FIRST = [{ isMain: 'desc' }, { id: 'asc' }];
+// Основной счёт первый: на него записываем, если другой не назвали. Остальные по порядку карт на главном экране
+const MAIN_FIRST = [{ isMain: 'desc' }, { position: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }];
 
 // Остаток = сколько назвал пользователь + всё, что пришло и ушло с того момента.
 // Запись задним числом остаток не меняет: эти деньги ушли раньше, чем их пересчитали
 function listWithBalance(userId, db = prisma) {
   return db.$queryRaw`
-    SELECT a."id", a."title", a."kind", a."currency", a."digits", a."tone", a."isMain", a."balance" + COALESCE(SUM(m."value"), 0) AS "balance"
+    SELECT a."id", a."title", a."kind", a."currency", a."digits", a."tone", a."position", a."isMain", a."balance" + COALESCE(SUM(m."value"), 0) AS "balance",
+      (SELECT p."id" FROM "Picture" p WHERE p."accountId" = a."id") AS "picture"
     FROM "Account" a
     LEFT JOIN (
       SELECT "accountId", "date", "createdAt", CASE WHEN "type" IN ('INCOME', 'LOAN') THEN "value" ELSE -"value" END AS "value"
@@ -17,7 +19,7 @@ function listWithBalance(userId, db = prisma) {
       AND (m."date" > a."balanceDay" OR (m."date" = a."balanceDay" AND m."createdAt" > a."balanceAt"))
     WHERE a."userId" = ${userId} AND a."isActive"
     GROUP BY a."id"
-    ORDER BY a."isMain" DESC, a."id"`;
+    ORDER BY a."isMain" DESC, a."position" NULLS LAST, a."id"`;
 }
 
 function listActive(userId, db = prisma) {

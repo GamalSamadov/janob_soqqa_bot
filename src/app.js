@@ -7,6 +7,7 @@ const { webhookCallback, GrammyError, HttpError } = require('grammy');
 const config = require('./config/default');
 const bot = require('./core/bot');
 const { InputError } = require('./core/input');
+const { findPicture } = require('./core/pictures');
 const { textsFor } = require('./i18n');
 const clientRoutes = require('./routes/client.routes');
 const adminRoutes = require('./routes/admin.routes');
@@ -50,6 +51,12 @@ if (config.serverUrl && config.botToken) {
   }));
 }
 app.use('/api/client', clientRoutes);
+// Картинка карты. Подпись Telegram к ней не приложить, поэтому открывается только по случайному id
+app.get('/api/pictures/:id', async (req, res, next) => {
+  const picture = await findPicture(req.params.id);
+  if (!picture) return next();
+  res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' }).send(picture);
+});
 app.use('/api/admin', adminRoutes);
 app.use('/admin', website('admin-panel'));
 app.use(website('mini-app'));

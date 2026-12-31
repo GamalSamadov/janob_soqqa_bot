@@ -64,7 +64,8 @@ model Account {
   kind         String        @default("card") // card | cash
   currency     String        @default("UZS")
   digits       String? // последние 4 цифры карты. Номер целиком не храним
-  tone         Int           @default(0) // цвет карточки в приложении
+  tone         Int           @default(0) // цвет карточки в приложении, его видно, пока нет картинки
+  position     Int? // место на главном экране; null — ещё не переставляли, такие идут в конце
   isMain       Boolean       @default(false) // с него списываются расходы, если счёт не назвали
   isActive     Boolean       @default(true)
   // Сколько денег было на счёте в момент balanceAt. balanceDay — тот же момент по календарю пользователя
@@ -78,6 +79,7 @@ model Account {
   payments     Payment[]
   sent         Transfer[]    @relation("from")
   received     Transfer[]    @relation("to")
+  picture      Picture?
 
   @@index([userId, isActive])
 }
@@ -186,12 +188,25 @@ model Debt {
   due          String? // YYYY-MM-DD, когда отдать или получить
   remindedOn   String? // день, когда бот напоминал в последний раз
   closedAt     DateTime? // отдан или возвращён
+  position     Int? // место среди карт на главном экране, как в Account
   batch        Int? // как в Transaction
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   transactions Transaction[]
+  picture      Picture?
 
   @@index([userId])
+}
+
+// Картинка на фоне карты: счёта или долга. Не нужна ни тому, ни другому — её удалят (src/core/pictures.js)
+model Picture {
+  id        String   @id // случайный: по нему картинку и показываем
+  accountId Int?     @unique
+  account   Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  debtId    Int?     @unique
+  debt      Debt?    @relation(fields: [debtId], references: [id], onDelete: SetNull)
+  data      Bytes? // null — лежит в хранилище S3
+  createdAt DateTime @default(now())
 }
 
 model Transaction {

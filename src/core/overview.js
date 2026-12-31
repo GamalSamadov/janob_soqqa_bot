@@ -61,8 +61,8 @@ async function allTimeOf(user, t) {
 async function debtsOf(user, t) {
   const [debts, found, rates] = await Promise.all([Debt.listByUser(user.id), Transaction.listForDebts(user.id), ratesOf()]);
   const rows = priced(found, user, rates);
-  return debts.map(({ id, title, lent, currency, due, amount, left, before, closedAt }) => ({
-    id, title, lent, currency, due, amount, left, before, done: Boolean(closedAt),
+  return debts.map(({ id, title, lent, currency, due, amount, left, before, position, picture, closedAt }) => ({
+    id, title, lent, currency, due, amount, left, before, position, picture, done: Boolean(closedAt),
     items: rows.filter((tx) => tx.debtId === id).map((tx) => toItem(tx, t)),
   }));
 }

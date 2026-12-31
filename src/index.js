@@ -4,6 +4,7 @@ const { app, WEBHOOK_PATH, webhookSecret } = require('./app');
 const { connectDatabase, disconnectDatabase } = require('./database/connection');
 const { settled } = require('./controllers/assistantController');
 const { registerBotRoutes } = require('./routes/bot.routes');
+const { tidy } = require('./core/pictures');
 const { startRates } = require('./core/rates');
 const { startScheduler } = require('./core/scheduler');
 const { applyCommands, startWebAppWatcher } = require('./core/webapp');
@@ -31,9 +32,11 @@ async function launchBot() {
 async function main() {
   await connectDatabase();
   startRates();
+  tidy();
   registerBotRoutes();
   app.listen(config.port, () => console.log(`🚀 API запущен: ${config.serverUrl || `http://localhost:${config.port}`}`));
   console.log(`🔐 Бот открыт ${config.allowedIds.length ? `только ID из ALLOWED_TELEGRAM_IDS: ${config.allowedIds.length}` : 'только владельцу из базы: не указан ALLOWED_TELEGRAM_IDS'}`);
+  console.log(`🖼  Картинки карт: ${config.s3 ? 'в хранилище S3' : 'в базе, для хранилища S3 нужны S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY и S3_SECRET_KEY'}`);
   if (!config.adminPassword) console.log('🔒 Админка закрыта: не указан ADMIN_PASSWORD');
 
   try {

@@ -67,6 +67,17 @@ export default {
 
   // ── Счета ──
   accounts: 'Счета',
+  showCards: (count) => `Показать все карты: ${count}`,
+  collapse: 'Свернуть',
+  holdToMove: 'Задержи палец на карте, чтобы её переставить',
+  look: 'Фон',
+  choosePicture: 'Выбрать картинку',
+  otherPicture: 'Выбрать другую картинку',
+  noPicture: 'Без картинки',
+  movePicture: 'Двигай картинку пальцем, чтобы выбрать, что видно на карте',
+  badPicture: 'Картинка не открылась, выбери другую',
+  orColor: 'Или цвет',
+  colorNumber: (number) => `Цвет ${number}`,
   account: 'Счёт',
   addAccount: 'Добавить счёт',
   accountKinds: { card: 'Карта', cash: 'Наличные' },

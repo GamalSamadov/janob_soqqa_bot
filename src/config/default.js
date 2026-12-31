@@ -10,6 +10,10 @@ const botToken = process.env.BOT_TOKEN || saved(tokenFile);
 // Номер бота, первая часть токена. С ним сервер запускается и без токена: Mini App работает, а бот пока молчит
 const botId = process.env.BOT_ID || botToken.split(':')[0];
 
+// Ключи хранилища S3 нужны все сразу
+const { S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY, S3_REGION = 'auto' } = process.env;
+const s3 = { endpoint: (S3_ENDPOINT || '').replace(/\/+$/, ''), bucket: S3_BUCKET, accessKey: S3_ACCESS_KEY, secretKey: S3_SECRET_KEY, region: S3_REGION };
+
 for (const [key, value] of [['DATABASE_URL', process.env.DATABASE_URL], ['BOT_TOKEN', botId]]) {
   if (!value) {
     console.error(`❌ Не указан ${key} — добавь его в .env (на сервере: Dokploy → Environment)`);
@@ -40,6 +44,8 @@ module.exports = {
   // Пока ключа нет, голосовые не разбираем, а сообщения понимаем по простым правилам
   openaiKey: process.env.OPENAI_API_KEY || saved(openaiKeyFile),
   openaiKeyFile: process.env.OPENAI_API_KEY ? null : openaiKeyFile,
+  // Здесь лежат картинки карт. Без ключей они остаются в базе
+  s3: Object.values(s3).every(Boolean) ? s3 : null,
   timezone: process.env.TIMEZONE || 'Asia/Tashkent',
   defaultReminderTime: process.env.DEFAULT_REMINDER_TIME || '20:00',
   miniAppPort: 5173,

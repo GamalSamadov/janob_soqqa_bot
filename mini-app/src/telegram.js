@@ -54,3 +54,12 @@ export function vibrate(type) {
     // вибрация недоступна
   }
 }
+
+// Лёгкий толчок: карту взяли или она встала на новое место
+export function tick() {
+  try {
+    tg?.HapticFeedback?.selectionChanged();
+  } catch {
+    // вибрация недоступна
+  }
+}

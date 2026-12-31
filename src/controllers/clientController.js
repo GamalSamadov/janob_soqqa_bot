@@ -51,6 +51,14 @@ async function updateAccount({ user, params, body }) {
   await accounts.updateAccount(user, params.id, body);
 }
 
+async function lookAccount({ user, params, body }) {
+  await accounts.setAccountLook(user, params.id, body);
+}
+
+async function orderCards({ user, body }) {
+  await accounts.orderCards(user, body.order);
+}
+
 async function removeAccount({ user, params }) {
   await accounts.closeAccount(user, params.id);
 }
@@ -122,6 +130,10 @@ async function updateDebt({ user, params, body }) {
   refreshSchedule();
 }
 
+async function lookDebt({ user, params, body }) {
+  await debts.setDebtLook(user, params.id, body);
+}
+
 async function removeDebt({ user, params }) {
   await debts.removeDebt(user, params.id);
   refreshSchedule();
@@ -160,6 +172,8 @@ module.exports = {
   moveRecord,
   createAccount,
   updateAccount,
+  lookAccount,
+  orderCards,
   removeAccount,
   createTransfer,
   updateTransfer,
@@ -175,6 +189,7 @@ module.exports = {
   reopenGoal,
   createDebt,
   updateDebt,
+  lookDebt,
   removeDebt,
   closeDebt,
   reopenDebt,

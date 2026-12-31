@@ -7,6 +7,7 @@ const h = require('../src/core/helpers');
 const { classifyAll, isBorrowing, isLending } = require('../src/core/classify');
 const { dueTasks } = require('../src/core/scheduler');
 const { convert } = require('../src/core/currency');
+const { sign } = require('../src/core/s3');
 
 // Сравниваем только перечисленные поля
 function has(actual, expected) {
@@ -213,4 +214,10 @@ test('автосписание записываем в день срока', () 
   const payments = [{ auto: true, nextDue: '2026-12-30' }];
   assert.equal(dueTasks(user({ payments }), at('2026-12-29T23:59')).settle, false);
   assert.equal(dueTasks(user({ payments }), at('2026-12-30T00:00')).settle, true);
+});
+
+test('запрос к хранилищу S3 подписан, как в примере из документации AWS', () => {
+  const keys = { accessKey: 'AKIAIOSFODNN7EXAMPLE', secretKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', region: 'us-east-1' };
+  const { authorization } = sign(keys, 'GET', new URL('https://examplebucket.s3.amazonaws.com/?lifecycle'), '', new Date('2013-05-24T00:00:00Z'));
+  assert.match(authorization, /Signature=fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543$/);
 });
