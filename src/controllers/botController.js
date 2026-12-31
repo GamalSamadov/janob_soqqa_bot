@@ -12,7 +12,7 @@ const { accountsOf } = require('../core/accounts');
 const { remember } = require('../core/assistant');
 const { listBatch, removeBatch } = require('../core/batch');
 const { classifyAll, pickAccount, isBorrowing } = require('../core/classify');
-const { BASE, convert } = require('../core/currency');
+const { convert } = require('../core/currency');
 const { ratesOf } = require('../core/rates');
 const { periodOf } = require('../core/overview');
 const { SPENDING, spentOf } = require('../core/kinds');
@@ -98,7 +98,7 @@ async function showAccounts(ctx) {
   await clearState(ctx);
   const accounts = await accountsOf(user);
   if (!accounts.length) return ctx.reply(t.noAccounts, keyboard(appButton(t.buttons.open)));
-  const total = accounts.length > 1 ? ['', `${t.total}: ${totalText(accounts, t)}`] : [];
+  const total = accounts.length > 1 ? ['', `${t.total}: ${totalText(accounts, user, t)}`] : [];
   return ctx.reply([`<b>${t.accounts}</b>`, '', ...accounts.map((account) => accountLine(account, t)), ...total].join('\n'), HTML);
 }
 
@@ -109,9 +109,9 @@ async function showDebts(ctx) {
   const inApp = keyboard(appButton(t.buttons.open, '/?tab=payments'));
   if (!debts.length) return ctx.reply(t.noDebts, inApp);
   const day = h.todayStr(user.timezone);
-  const foreign = debts.some(({ currency }) => currency !== BASE);
-  const sum = debts.reduce((all, { left, currency }) => all + convert(left, currency, BASE, rates), 0);
-  const total = debts.length > 1 ? ['', `${t.total}: <b>${foreign ? '≈ ' : ''}${t.money(sum)}</b>`] : [];
+  const foreign = debts.some(({ currency }) => currency !== user.currency);
+  const sum = debts.reduce((all, { left, currency }) => all + convert(left, currency, user.currency, rates), 0);
+  const total = debts.length > 1 ? ['', `${t.total}: <b>${foreign ? '≈ ' : ''}${t.money(sum, user.currency)}</b>`] : [];
   return ctx.reply([`<b>${t.kinds.debt}</b>`, '', ...debts.map((debt) => debtLine(debt, day, t)), ...total].join('\n'), { ...HTML, ...inApp });
 }
 
@@ -158,7 +158,7 @@ async function ask(ctx, step, day) {
   const done = income ? sums.income : spentOf(sums);
   const lines = [
     `<b>${income ? t.askIncome(when) : t.askSpent(when)}</b>`,
-    ...(done ? [t.already(t.money(done))] : []),
+    ...(done ? [t.already(t.money(done, user.currency))] : []),
     '',
     income ? t.incomeExample : t.spentExample,
   ];
@@ -306,25 +306,54 @@ async function undo(ctx, batch) {
   await ctx.reply(text, HTML);
 }
 
-// Отметили прямо в напоминании: в нём остаётся только то, что ещё не оплачено
-async function fromReminder(ctx, write) {
+// В напоминании остаётся только то, что ещё не оплачено
+async function showReminder(ctx) {
+  const { text, extra } = (await dueReminder(ctx.user, ctx.t)) || { text: ctx.t.allPaid, extra: {} };
+  await ctx.editMessageText(text, { ...HTML, ...extra }).catch(() => {});
+}
+
+// Отметили прямо в напоминании. Платят то с одного счёта, то с другого, поэтому сначала спрашиваем, с какого.
+// action — нажатая кнопка, к ней допишется счёт
+async function fromReminder(ctx, { action, title, currency, accountId }, write) {
   const { user, batch, t } = ctx;
+  const accounts = accountId ? [] : await Account.listActive(user.id);
+  if (accounts.length > 1) {
+    const buttons = [...accountButtons(accounts, action, currency), [{ text: t.buttons.back, callback_data: 'due' }]];
+    return ctx.editMessageText(`<b>${e(title)}</b>\n${t.whereFrom}`, { ...HTML, ...keyboard(...buttons) });
+  }
   try {
-    await replySaved(ctx, { record: [await write({ source: 'bot', batch })] });
+    return await replySaved(ctx, { record: [await write({ source: 'bot', batch })] });
   } finally {
-    const { text, extra } = (await dueReminder(user, t)) || { text: t.allPaid, extra: {} };
-    await ctx.editMessageText(text, { ...HTML, ...extra }).catch(() => {});
+    await showReminder(ctx);
   }
 }
 
-async function payFromReminder(ctx, id, due) {
+async function payFromReminder(ctx, id, due, accountId) {
   const payment = await Payment.findActive(ctx.user.id, Number(id));
-  if (!payment) throw new InputError('payment');
-  await fromReminder(ctx, (options) => ledger.pay(ctx.user, payment, due, options));
+  if (!payment || payment.nextDue !== due) {
+    await showReminder(ctx);
+    throw new InputError(payment ? 'paid' : 'payment');
+  }
+  const { title, amount, currency } = payment;
+  await fromReminder(
+    ctx,
+    { action: `pay:${id}:${due}`, title: `${title}, ${ctx.t.money(amount, currency)}`, currency, accountId },
+    (options) => ledger.pay(ctx.user, payment, { due, accountId }, options),
+  );
 }
 
-async function repayFromReminder(ctx, debtId) {
-  await fromReminder(ctx, (options) => ledger.record(ctx.user, { kind: 'debt', debtId }, options));
+async function repayFromReminder(ctx, debtId, accountId) {
+  const debt = await Debt.find(ctx.user.id, Number(debtId));
+  if (!debt || debt.closedAt) {
+    await showReminder(ctx);
+    throw new InputError(debt ? 'repaid' : 'debt');
+  }
+  const { title, left, currency } = debt;
+  await fromReminder(
+    ctx,
+    { action: `repay:${debtId}`, title: `${ctx.t.debtRecords.debt(title)}, ${ctx.t.money(left, currency)}`, currency, accountId },
+    (options) => ledger.record(ctx.user, { kind: 'debt', debtId, accountId }, options),
+  );
 }
 
 async function onCallback(ctx) {
@@ -352,7 +381,9 @@ async function onCallback(ctx) {
   } else if (action === 'pay') {
     await payFromReminder(ctx, ...args);
   } else if (action === 'repay') {
-    await repayFromReminder(ctx, args[0]);
+    await repayFromReminder(ctx, ...args);
+  } else if (action === 'due') {
+    await showReminder(ctx);
   }
 }
 
@@ -435,7 +466,7 @@ async function sendDailyQuestion(user) {
   const [{ sums, rows }, unpaid] = await Promise.all([periodOf(user, day, day), unpaidOf(user, day, t)]);
   const talks = assistant.canTalk();
   const lines = [`<b>${t.evening}</b>`, ...(talks ? [t.ai.evening] : [])];
-  if (rows.length) lines.push('', t.eveningAlready(t.money(sums.income), t.money(spentOf(sums))));
+  if (rows.length) lines.push('', t.eveningAlready(t.money(sums.income, user.currency), t.money(spentOf(sums), user.currency)));
   if (unpaid.length) lines.push('', t.unpaid, ...unpaid.map(({ line }) => line));
   const reply = talks ? { text: t.buttons.nothing, callback_data: `ci:done:${day}` } : { text: t.buttons.answer, callback_data: `ci:income:${day}` };
   if (talks) remember(user, { reply: t.evening });

@@ -72,17 +72,12 @@ async function perform(user, actions, options) {
     if (!tx) throw new InputError('record', 404);
     return tx;
   };
-  // Платёж хранит одну валюту со своим счётом. Назвали другую — счёт не запоминаем
-  const accountIn = async (ref, currency) => {
-    const id = idOf('account', ref);
-    return id && (await accounts.findAccount(user, id)).currency === currency ? id : null;
-  };
   // Остаток назвали на сейчас, поэтому ставим его после всех трат из этого же сообщения
   const setBalance = (id, balance) => isNamed(balance) && queue.push({ type: 'balance', id, balance });
 
   const handlers = {
-    async settings({ language, reminder_time: reminderTime, reminders_on: remindersOn }) {
-      const changes = named({ language, reminderTime, remindersOn });
+    async settings({ language, currency, reminder_time: reminderTime, reminders_on: remindersOn }) {
+      const changes = named({ language, currency, reminderTime, remindersOn });
       done.user = await saveSettings(done.user, changes);
       Object.assign(done.settings, changes);
       planned = true;
@@ -93,7 +88,7 @@ async function perform(user, actions, options) {
       setBalance(account.id, balance);
     },
     async new_payment({ ref, account, next_due: nextDue, ...body }) {
-      created('payment', ref, await plans.createPayment(user, { ...body, nextDue, accountId: await accountIn(account, body.currency) }, options));
+      created('payment', ref, await plans.createPayment(user, { ...body, nextDue, accountId: idOf('account', account) }, options));
       planned = true;
     },
     async new_goal({ ref, ...body }) {
@@ -121,11 +116,9 @@ async function perform(user, actions, options) {
       const what = isNamed(target) || isNamed(title) || isNamed(kind)
         ? await targetOf({ kind: kind || kindOf(old), target, title: title || titleOf(old, t) })
         : { kind: kindOf(old), categoryId, paymentId, goalId, debtId };
-      // «100 $» в комментарии — сколько заплатили в другой валюте. С новой суммой это уже неправда
-      const note = isNamed(amount) ? old.note?.replace(/(^|, )[\d\s,]+ ([$€₴₽₺]|сум|so‘m)$/, '') : old.note;
       const tx = await ledger.replace(user, old.id, {
         ...what, accountId: idOf('account', account) || accountId, amount: amount ?? old.value ?? old.amount,
-        currency: old.currency, date: old.date, note, ...named(fields),
+        currency: old.currency, date: old.date, note: old.note, ...named(fields),
       });
       done.changed.push(['record', tx]);
       planned ||= Boolean(old.paymentId || old.debtId || tx.paymentId || tx.debtId);
@@ -140,10 +133,8 @@ async function perform(user, actions, options) {
     },
     async change_payment({ id: ref, account, next_due: nextDue, ...fields }) {
       const old = await plans.findPayment(user, idOf('payment', ref));
-      const body = { ...old, ...named({ ...fields, nextDue }) };
-      const kept = old.currency === body.currency ? old.accountId : null;
-      const accountId = isNamed(account) ? await accountIn(account, body.currency) : kept;
-      done.changed.push(['payment', await plans.updatePayment(user, old.id, { ...body, accountId })]);
+      const body = { ...old, ...named({ ...fields, nextDue, accountId: idOf('account', account) }) };
+      done.changed.push(['payment', await plans.updatePayment(user, old.id, body)]);
       planned = true;
     },
     async change_goal({ id: ref, done: bought, ...fields }) {
@@ -165,10 +156,10 @@ async function perform(user, actions, options) {
       planned = true;
     },
 
-    async report({ from, to, kind, target }) {
+    async report({ from, to, kind, target, currency }) {
       const { letter, id } = isNamed(target) ? parse(target) : {};
       const match = (FIELDS[letter] && ((tx) => tx[FIELDS[letter]] === id)) || (kind && ((tx) => kindOf(tx) === kind));
-      done.reports.push({ from, to, match });
+      done.reports.push({ from, to, match, currency });
     },
   };
 

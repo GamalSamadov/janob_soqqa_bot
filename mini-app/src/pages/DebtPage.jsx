@@ -10,17 +10,17 @@ export default function DebtPage({ id }) {
   const { state, busy, change, back, open, notify } = useApp();
   const { accounts, debts, today } = state;
   const debt = debts.find((item) => item.id === id);
-  const [typed, setTyped] = useState(null); // пока сумму не исправили, отдаём всё
+  const [typed, setTyped] = useState(null); // { amount, currency }, пока сумму не исправили, отдаём всё
   const [picked, setPicked] = useState(null);
   if (!debt) return null; // долг только что удалили
 
   const { title, amount, left, currency, due, done, items } = debt;
-  const sum = typed ?? left;
-  const accountId = picked || (accounts.find((account) => account.currency === currency) || accounts[0])?.id || null;
+  const sum = typed || { amount: left, currency };
+  const account = accounts.find((item) => (picked ? item.id === picked : item.currency === currency)) || accounts[0];
 
   const repay = async (event) => {
     event.preventDefault();
-    if (!(await change('POST', '/records', { kind: 'debt', debtId: id, amount: sum, currency, accountId }))) return;
+    if (!(await change('POST', '/records', { kind: 'debt', debtId: id, ...sum, accountId: account?.id }))) return;
     notify({ text: t.recorded });
     back();
   };
@@ -41,9 +41,16 @@ export default function DebtPage({ id }) {
       </div>
       {!done && (
         <form className="stack" onSubmit={repay}>
-          <AmountField label={t.givingBack} value={sum} currency={currency} onChange={setTyped} />
-          {accounts.length > 1 && <Choice label={t.paidFrom} options={accountOptions(accounts)} value={accountId} onPick={setPicked} />}
-          <Submit disabled={!sum}>{t.giveBack}</Submit>
+          <AmountField
+            label={t.givingBack}
+            value={sum.amount}
+            currency={sum.currency}
+            into={account?.currency}
+            onChange={(value) => setTyped({ ...sum, amount: value })}
+            onCurrency={(code, value) => setTyped({ currency: code, amount: value })}
+          />
+          {accounts.length > 1 && <Choice label={t.paidFrom} options={accountOptions(accounts)} value={account.id} onPick={setPicked} />}
+          <Submit disabled={!sum.amount}>{t.giveBack}</Submit>
         </form>
       )}
       {items.length > 0 && (

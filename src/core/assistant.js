@@ -8,7 +8,8 @@ const Goal = require('../models/Goal');
 const Debt = require('../models/Debt');
 const { LANGUAGES, textsFor } = require('../i18n');
 const { accountsOf } = require('./accounts');
-const { BASE, CURRENCIES } = require('./currency');
+const { BASE, CURRENCIES, convert, roundTo } = require('./currency');
+const { ratesOf } = require('./rates');
 const { KINDS, kindOf, nameOf, titleOf } = require('./kinds');
 const openai = require('./openai');
 const h = require('./helpers');
@@ -46,8 +47,8 @@ const ACTIONS = {
   change_goal: { id: string, title: maybe(string), amount: maybe(number), done: maybe(flag) },
   change_debt: { id: string, title: maybe(string), due: maybe(date), done: maybe(flag) },
   remove: { id: string },
-  settings: { language: maybe(oneOf(Object.keys(LANGUAGES))), reminder_time: maybe({ type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }), reminders_on: maybe(flag) },
-  report: { from: date, to: date, kind: maybe(kind), target: maybe(string) },
+  settings: { language: maybe(oneOf(Object.keys(LANGUAGES))), currency: maybe(currency), reminder_time: maybe({ type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }), reminders_on: maybe(flag) },
+  report: { from: date, to: date, kind: maybe(kind), target: maybe(string), currency: maybe(currency) },
 };
 
 const object = (properties) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
@@ -85,20 +86,20 @@ records в data — то, что уже записано. Если за тот �
 ДРУГИЕ ДЕЙСТВИЯ
 - transfer — перевод между своими счетами, обмен валюты, снятие или внесение наличных. Это не расход и не доход. sent — в валюте from, received — в валюте to; чего не назвали, то null.
 - new_account, new_payment, new_goal, new_debt — завести новое. ref — «new1», «new2»: на него можно сослаться в других действиях этого же ответа.
-- new_payment — то, что платится регулярно. next_due — ближайший срок. Если за этот срок уже заплачено, добавь ещё record с target на этот платёж. auto — списывается само (подписки). Не назвали число или как часто — не заводи, а спроси.
+- new_payment — то, что платится регулярно. next_due — ближайший срок. Если за этот срок уже заплачено, добавь ещё record с target на этот платёж. auto — списывается само (подписки). account — откуда спишется, только для auto: остальное каждый раз платят с разных счетов, для них null. Не назвали число или как часто — не заводи, а спроси.
 - new_debt — человек должен. title — кто одолжил, имя в именительном падеже. received true — взял сейчас или на днях и деньги пришли: их приход программа запишет сама, record для этого не нужен. received false — давний долг. due — когда вернуть.
 - change_… — исправить то, что уже есть в data: заполни только то, что меняется, остальное null. «Нет, не 50, а 60» — это change_record последней записи. «На карту», «на ФОП» после дохода без счёта (waits_for_account) — change_record с account. Если назвали новую сумму дохода, это новый record.
 - change_account balance — сколько на счёте денег сейчас, если это сказали. change_goal done — цель куплена. change_debt done — долг простили или он закрыт без денег со счетов.
 - remove — удалить запись или перевод, только если человек сам просит удалить или отменить. Счета, платежи, цели и долги удаляются только в приложении.
-- settings — язык, время вечернего вопроса, включить или выключить его.
-- report — человек спрашивает, сколько потратил или заработал: период, при необходимости kind или target. Программа посчитает и ответит сама.
+- settings — язык, валюта, в которой показывать все деньги (currency), время вечернего вопроса, включить или выключить его.
+- report — человек спрашивает, сколько потратил или заработал: период, при необходимости kind или target. currency — только если просит посчитать в другой валюте. Программа посчитает и ответит сама.
 
 Если человек сам дал кому-то в долг: record extra, title «${textsFor(language).lent}», note — кому.
 Дни: «вчера», «в понедельник» бери из data.days. Не сказали — сегодня. Будущую трату не записывай.
 dialog — о чём вы уже говорили, это уже выполнено: не записывай второй раз, но учитывай, если человек отвечает на вопрос или поправляет.
 
 ANSWER — что сказать человеку, на языке: ${textsFor(language).language}. Коротко, без разметки, по-русски на «ты», по-узбекски на «siz». null, если всё понятно: о записанном программа скажет сама. Нужен, чтобы:
-- ответить на вопрос о счетах, платежах, целях и долгах по data;
+- ответить на вопрос о счетах, платежах, целях и долгах по data. all_money — все деньги на счетах, посчитанные в каждой валюте: отвечай в той, о которой спросили, иначе в shown_in;
 - спросить, если непонятно, сколько или за что. Всё понятное при этом всё равно запиши;
 - сказать, что этого ты не умеешь.
 Не пиши в answer, что ты что-то записал или посчитал траты. Советов, куда вложить деньги, не давай.
@@ -122,14 +123,16 @@ function daysOf(today, t) {
 async function dataOf(user, t) {
   const today = h.todayStr(user.timezone);
   const recent = { from: h.addDays(today, -RECENT_DAYS), to: today };
-  const [accounts, categories, payments, goals, debts, records, transfers, waiting] = await Promise.all([
-    accountsOf(user), Category.listFor(user.id), Payment.listActive(user.id), Goal.listByUser(user.id), Debt.listOpen(user.id),
+  const [accounts, rates, categories, payments, goals, debts, records, transfers, waiting] = await Promise.all([
+    accountsOf(user), ratesOf(), Category.listFor(user.id), Payment.listActive(user.id), Goal.listByUser(user.id), Debt.listOpen(user.id),
     Transaction.listByUser(user.id, recent), Transfer.listByUser(user.id, recent), Transaction.listWithoutAccount(user.id),
   ]);
   return {
     now: `${today} ${h.nowHM(user.timezone)}`,
     days: daysOf(today, t),
     accounts: accounts.map(({ id, title, kind: type, digits, currency: code, balance, isMain }) => compact({ id: refTo('account', id), title, kind: type, digits, currency: code, balance, main: isMain })),
+    all_money: Object.fromEntries(Object.keys(CURRENCIES).map((code) => [code, roundTo(accounts.reduce((sum, { balance, currency: own }) => sum + convert(balance, own, code, rates), 0), code)])),
+    shown_in: user.currency,
     categories: Object.fromEntries([...new Set(categories.map((category) => category.kind))].map((name) => [
       name,
       Object.fromEntries(categories.filter((category) => category.kind === name).map((category) => [refTo('category', category.id), hinted(nameOf(category, t), category.keywords)])),

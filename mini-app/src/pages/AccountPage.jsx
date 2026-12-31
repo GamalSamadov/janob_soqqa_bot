@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useApp } from '../context';
-import { BASE, monthOf, monthTitle, num, shiftMonth } from '../format';
+import { monthOf, monthTitle, shiftMonth } from '../format';
 import { t } from '../i18n';
 import { BankCard, Header, Records, RoundButton } from '../ui';
 
@@ -32,10 +32,7 @@ export default function AccountPage({ id }) {
   return (
     <>
       <Header title={t.account} />
-      <div className="whole-card">
-        <BankCard account={account} />
-        {account.currency !== BASE && <small>≈ {num(account.base)} {t.sum}</small>}
-      </div>
+      <div className="whole-card"><BankCard account={account} whole /></div>
       <div className="actions">
         {accounts.length > 1 && <button type="button" className="quiet" onClick={() => open('transfer', { fromId: id })}>{t.transfer}</button>}
         <button type="button" className="quiet" onClick={() => open('accountForm', { account })}>{t.edit}</button>

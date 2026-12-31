@@ -34,7 +34,7 @@ h1, h2, p { margin: 0; }
 h1 { font-size: 26px; line-height: 1.2; font-weight: 700; letter-spacing: -.01em; }
 h2 { font-size: 20px; line-height: 1.25; font-weight: 700; }
 small { font-size: 13px; line-height: 1.4; font-weight: 500; color: var(--sub); }
-button, input { font: inherit; color: inherit; border: 0; background: none; padding: 0; margin: 0; }
+button, input, select { font: inherit; color: inherit; border: 0; background: none; padding: 0; margin: 0; }
 button { cursor: pointer; text-align: left; touch-action: manipulation; transition: background-color .15s, color .15s; }
 button:disabled { cursor: default; }
 input { min-width: 0; outline: none; appearance: none; }
@@ -103,7 +103,9 @@ input.chip { width: 160px; font-size: 16px; }
 .row > .row { padding: 0; min-height: 40px; }
 .row .name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 16px; line-height: 1.35; font-weight: 600; }
 .row .name small { display: block; }
-.row .number { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.row .number { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.row .number small { display: block; }
+.asked { padding: 0 20px 20px; }
 .flow { flex-wrap: wrap; gap: 8px 12px; }
 @media (max-width: 350px) { .flow > small { display: none; } } /* иначе длинное название рвётся посреди слова */
 .flow:disabled .number, .flow:disabled .name { color: var(--sub); }
@@ -125,10 +127,11 @@ input.chip { width: 160px; font-size: 16px; }
 .bank strong { font-size: 24px; line-height: 1.3; font-weight: 700; letter-spacing: -.02em; }
 .bank strong.long { font-size: 19px; }
 .bank strong small { font-size: 15px; letter-spacing: 0; color: inherit; }
+.bank-more { display: flex; justify-content: space-between; gap: 12px; white-space: nowrap; }
 .whole-card .bank { width: 100%; height: 200px; padding: 22px 24px; }
 .whole-card .bank strong { font-size: 34px; }
 .whole-card .bank strong.long { font-size: min(28px, 7.4vw); }
-.whole-card > small { display: block; margin: 8px 0 0 4px; }
+.whole-card .bank-more { font-size: 15px; }
 .tone-0 { background: #cfe0d6; }
 .tone-1 { background: #c9dbe8; }
 .tone-2 { background: #ddd3ee; }
@@ -153,6 +156,11 @@ input.chip { width: 160px; font-size: 16px; }
 .pair > * { flex: 1; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .pair small { display: block; }
 .money { white-space: nowrap; }
+.row .money small, .bank-more .money small { display: inline; font-size: inherit; }
+/* поверх знака валюты лежит прозрачный список: по нему легко попасть пальцем */
+.currency { position: relative; display: inline-flex; align-items: center; gap: 2px; border-radius: 6px; }
+.currency select { position: absolute; inset: -14px -12px; width: calc(100% + 24px); font-size: 16px; opacity: 0; cursor: pointer; }
+.currency:has(:focus-visible) { outline: 2px solid var(--lime); outline-offset: 4px; }
 .total { font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -.02em; }
 .total small { font-size: 15px; letter-spacing: 0; }
 .debt { display: flex; flex-direction: column; gap: 8px; }
@@ -168,6 +176,7 @@ input.chip { width: 160px; font-size: 16px; }
 .amount input { flex: 1; font-size: 26px; font-weight: 700; letter-spacing: -.01em; }
 .amount button { height: 38px; padding: 0 12px; border-radius: 19px; background: var(--surface-2); font-size: 14px; font-weight: 700; }
 .amount span { color: var(--sub); }
+.field > small { padding-left: 20px; }
 .cream .box { background: #fff; }
 .cream .amount button { background: var(--cream); }
 .line { width: 100%; height: 44px; border-bottom: 1px solid var(--line); font-size: 16px; }

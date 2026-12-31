@@ -1,14 +1,16 @@
 import { Plus } from 'lucide-react';
 import { useApp } from '../context';
-import { num, short } from '../format';
+import { convert, money, num, shown } from '../format';
 import { t } from '../i18n';
-import { Bar, Empty, Header, RoundButton } from '../ui';
+import { Amount, Bar, Empty, Header, RoundButton, Total } from '../ui';
 
 export default function Goals() {
   const { state, open, go } = useApp();
-  const { goals, total } = state;
+  const { goals, rates, total } = state;
   const active = goals.filter((goal) => !goal.done);
   const bought = goals.filter((goal) => goal.done);
+  const progress = ({ saved, amount }, currency) => t.savedOf(num(saved, currency), money(amount, currency));
+  const near = ({ saved, amount, currency }) => ({ saved: convert(saved, currency, shown, rates), amount: convert(amount, currency, shown, rates) });
 
   return (
     <>
@@ -23,7 +25,10 @@ export default function Goals() {
           {active.map((goal) => (
             <div key={goal.id} className="row">
               <button type="button" className="row flow" onClick={() => open('goal', { goal })}>
-                <span className="name">{goal.title}<small>{t.savedOf(num(goal.saved, goal.currency), short(goal.amount, goal.currency))}</small></span>
+                <span className="name">
+                  {goal.title}<small>{progress(goal, goal.currency)}</small>
+                  {goal.currency !== shown && <small>≈ {progress(near(goal), shown)}</small>}
+                </span>
                 <Bar share={goal.saved / goal.amount} tone="lime" />
               </button>
               <RoundButton Icon={Plus} label={t.putAside(goal.title)} onClick={() => go('day', { preset: { kind: 'goal', goalId: goal.id, title: goal.title } })} />
@@ -34,7 +39,7 @@ export default function Goals() {
 
       <section className="card">
         <div className="row">
-          <span className="name">{t.kinds.invest}<small>{num(total.sums.invest)}</small></span>
+          <span className="name">{t.kinds.invest}<small><Total value={total.sums.invest} /></small></span>
           <RoundButton Icon={Plus} label={t.invest} onClick={() => go('day', { preset: { kind: 'invest' } })} />
         </div>
       </section>
@@ -46,7 +51,7 @@ export default function Goals() {
             {bought.map((goal) => (
               <button key={goal.id} type="button" className="row" onClick={() => open('goal', { goal })}>
                 <span className="name">{goal.title}</span>
-                <span className="number">{short(goal.amount, goal.currency)}</span>
+                <Amount value={goal.amount} currency={goal.currency} />
               </button>
             ))}
           </section>

@@ -1,12 +1,12 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { ChevronLeft, ChevronRight, Plus, Settings } from 'lucide-react';
 import { useApp } from '../context';
 import { openDebts, owed } from '../debts';
-import { BASE, dueLabel, monthOf, monthTitle, num, percent, shiftMonth, short } from '../format';
+import { dueLabel, monthOf, monthTitle, num, percent, shiftMonth, short, shown } from '../format';
 import { t } from '../i18n';
 import { SPENDING, spentOf } from '../kinds';
-import { accountOptions, BankCard, Bar, Chips, Header, Money, RoundButton, Submit } from '../ui';
-import { usePay } from '../usePay';
+import { accountOptions, BankCard, Bar, Chips, Header, RoundButton, Submit, Total } from '../ui';
+import { PaidFrom, usePay } from '../usePay';
 
 export default function Overview() {
   const { state, busy, open, showMonth } = useApp();
@@ -19,7 +19,7 @@ export default function Overview() {
   const spent = spentOf(sums);
   const left = known ? balance : sums.income - spent;
   // Другие валюты посчитаны по курсу, поэтому сумма приблизительная
-  const foreign = known && accounts.some((account) => account.currency !== BASE && account.balance);
+  const foreign = known && accounts.some((account) => account.currency !== shown && account.balance);
   const before = (foreign && '≈ ') || (!known && left > 0 && '+') || '';
   // Все деньги за это время: потраченные и оставшиеся. Каждая полоска — доля от этой суммы
   const whole = known ? spent + Math.max(0, balance) : Math.max(sums.income, spent);
@@ -53,20 +53,20 @@ export default function Overview() {
             {known ? t.left : t.result}
             <button type="button" className="chip" aria-pressed={allTime} onClick={() => setAllTime(!allTime)}>{t.allTime}</button>
           </div>
-          <strong className={(before + num(left)).length > 10 ? 'long' : ''}><Money value={left} before={before} /></strong>
+          <strong className={(before + num(left, shown)).length > 10 ? 'long' : ''}><Total value={left} before={before} /></strong>
           <Bar share={share(left)} tone="lime" />
           <div className="pair">
             <button type="button" disabled={!sums.income} onClick={() => open('group', { kind: 'income', allTime })}>
-              <small>{t.kinds.income}</small>{sums.income > 0 ? '+' : ''}{num(sums.income)}
+              <small>{t.kinds.income}</small>{sums.income > 0 ? '+' : ''}{num(sums.income, shown)}
             </button>
-            <p><small>{t.spent}</small>{num(spent)}</p>
+            <p><small>{t.spent}</small>{num(spent, shown)}</p>
           </div>
         </div>
         {flows.map((kind) => (
           <button key={kind} type="button" className="row flow" disabled={!sums[kind] && kind !== 'debt'} onClick={() => open('group', { kind, allTime })}>
-            <span className="name">{t.kinds[kind]}{kind === 'debt' && debts.length > 0 && <small>{t.stillOwe(total.before + num(total.value))}</small>}</span>
+            <span className="name">{t.kinds[kind]}{kind === 'debt' && debts.length > 0 && <small>{t.stillOwe(total.before + short(total.value, shown))}</small>}</span>
             {share(sums[kind]) > 0 && <small>{percent(share(sums[kind]))}</small>}
-            <span className="number">{num(sums[kind])}</span>
+            <span className="number">{num(sums[kind], shown)}</span>
             <Bar share={share(sums[kind])} />
           </button>
         ))}
@@ -113,14 +113,17 @@ function WhereTo({ item }) {
 
 function DueCard({ payments, debts }) {
   const { state, busy, open } = useApp();
-  const pay = usePay();
+  const { asked, pay } = usePay();
   return (
     <section className="card cream">
       {payments.map((payment) => (
-        <div key={payment.id} className="row">
-          <span className="name">{payment.title}<small>{short(payment.amount, payment.currency)}, {dueLabel(payment.nextDue, state.today)}</small></span>
-          <button type="button" className="chip" disabled={busy} onClick={() => pay(payment)}>{t.paid}</button>
-        </div>
+        <Fragment key={payment.id}>
+          <div className="row">
+            <span className="name">{payment.title}<small>{short(payment.amount, payment.currency)}, {dueLabel(payment.nextDue, state.today)}</small></span>
+            <button type="button" className="chip" aria-expanded={asked === payment.id} disabled={busy} onClick={() => pay(payment)}>{t.paid}</button>
+          </div>
+          {asked === payment.id && <PaidFrom onPick={(accountId) => pay(payment, accountId)} />}
+        </Fragment>
       ))}
       {debts.map(({ id, title, left, currency, due }) => (
         <div key={`debt-${id}`} className="row">

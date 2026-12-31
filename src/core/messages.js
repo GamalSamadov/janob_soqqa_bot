@@ -1,7 +1,7 @@
 // Сообщения бота: из чего складывается текст и какие под ним кнопки
 const Debt = require('../models/Debt');
 const { accountsOf } = require('./accounts');
-const { BASE } = require('./currency');
+const { BASE, roundTo } = require('./currency');
 const { SPENDING, isIncoming, titleOf, spentOf } = require('./kinds');
 const { periodOf, totalOf } = require('./overview');
 const { getWebAppUrl } = require('./webapp');
@@ -78,19 +78,20 @@ const LINES = {
   transfer: transferLine,
 };
 
-function totalLines(sums, t) {
-  return [`${t.income}: <b>${t.money(sums.income)}</b>`, `${t.spent}: <b>${t.money(spentOf(sums))}</b>`];
+// Общие суммы — в той валюте, которую выбрал пользователь
+function totalLines(sums, { currency }, t) {
+  return [`${t.income}: <b>${t.money(sums.income, currency)}</b>`, `${t.spent}: <b>${t.money(spentOf(sums), currency)}</b>`];
 }
 
 // Общий остаток складывается по курсу, поэтому с другими валютами он приблизительный
-function totalText(accounts, t) {
-  const foreign = accounts.some(({ currency, balance }) => currency !== BASE && balance);
-  return `<b>${foreign ? '≈ ' : ''}${t.money(totalOf(accounts))}</b>`;
+function totalText(accounts, user, t) {
+  const foreign = accounts.some(({ currency, balance }) => currency !== user.currency && balance);
+  return `<b>${foreign ? '≈ ' : ''}${t.money(totalOf(accounts), user.currency)}</b>`;
 }
 
 // Пока счетов нет, остаток ничего не значит
-function leftLines(accounts, t) {
-  return accounts.length ? [`${t.left}: ${totalText(accounts, t)}`] : [];
+function leftLines(accounts, user, t) {
+  return accounts.length ? [`${t.left}: ${totalText(accounts, user, t)}`] : [];
 }
 
 // Слова из голосового под ответом, свёрнутые: по ним видно, что расслышал бот
@@ -105,7 +106,7 @@ async function dayText(user, day, title, t) {
   const [{ sums, rows }, accounts] = await Promise.all([periodOf(user, day, day), accountsOf(user)]);
   const lines = rows.slice(0, MAX_LINES).map((tx) => entryLine(tx, t));
   if (rows.length > MAX_LINES) lines.push(t.more(rows.length - MAX_LINES));
-  return joinBlocks([[`<b>${title}</b>`], lines.length ? lines : [t.nothing], [...totalLines(sums, t), ...leftLines(accounts, t)]]);
+  return joinBlocks([[`<b>${title}</b>`], lines.length ? lines : [t.nothing], [...totalLines(sums, user, t), ...leftLines(accounts, user, t)]]);
 }
 
 async function periodText(user, from, to, title, t) {
@@ -113,8 +114,8 @@ async function periodText(user, from, to, title, t) {
   if (!rows.length) return null;
   const spent = spentOf(sums);
   const groups = SPENDING.filter((kind) => sums[kind] > 0)
-    .map((kind) => `${t.kinds[kind]}: ${h.formatNumber(sums[kind])}, ${Math.round((sums[kind] / spent) * 100)}%`);
-  return joinBlocks([[`<b>${title}</b>`], totalLines(sums, t), groups, leftLines(accounts, t)]);
+    .map((kind) => `${t.kinds[kind]}: ${t.money(sums[kind], user.currency)}, ${Math.round((sums[kind] / spent) * 100)}%`);
+  return joinBlocks([[`<b>${title}</b>`], totalLines(sums, user, t), groups, leftLines(accounts, user, t)]);
 }
 
 function periodName(from, to, today, t) {
@@ -126,24 +127,26 @@ function periodName(from, to, today, t) {
 
 function sumByTitle(rows, t) {
   const sums = new Map();
-  for (const tx of rows) sums.set(titleOf(tx, t), (sums.get(titleOf(tx, t)) || 0) + tx.amount);
+  for (const tx of rows) sums.set(titleOf(tx, t), (sums.get(titleOf(tx, t)) || 0) + tx.worth);
   return [...sums].sort(([, a], [, b]) => b - a);
 }
 
-// Сколько ушло и пришло за период. match оставляет только то, о чём спросили: например, бензин
-async function reportText(user, { from, to, match }, t) {
+// Сколько ушло и пришло за период. match оставляет только то, о чём спросили: например, бензин.
+// currency — если просили посчитать в другой валюте
+async function reportText(user, { from, to, match, currency: asked }, t) {
   const today = h.todayStr(user.timezone);
-  const { rows: all } = await periodOf(user, from, to);
+  const currency = asked || user.currency;
+  const { rows: all } = await periodOf({ ...user, currency }, from, to);
   const rows = match ? all.filter(match) : all;
   // «за всё время» начинается с первой записи
   const first = all.at(-1)?.date;
   const title = periodName(first && from < h.monthStart(first) ? first : from, to, today, t);
   if (!rows.length) return `<b>${title}</b>\n${t.nothing}`;
 
-  const total = (list) => t.money(list.reduce((sum, { amount }) => sum + amount, 0));
+  const total = (list) => t.money(roundTo(list.reduce((sum, { worth }) => sum + worth, 0), currency), currency);
   const lines = match
     ? rows.map((tx) => entryLine(tx, t, today))
-    : sumByTitle(rows.filter((tx) => !isIncoming(tx)), t).map(([name, sum]) => `${e(name)}: ${t.money(sum)}`);
+    : sumByTitle(rows.filter((tx) => !isIncoming(tx)), t).map(([name, sum]) => `${e(name)}: ${t.money(sum, currency)}`);
   const income = rows.filter(({ type }) => type === 'INCOME');
   const spent = rows.filter((tx) => !isIncoming(tx));
   return joinBlocks([
@@ -183,7 +186,8 @@ async function savedMessage({ user, t }, made, { changed = [], removed = [] } = 
 
   const paid = (made.record || []).filter((tx) => tx.payment).map(({ payment, paymentDue }) => t.next(e(payment.title), h.nextDue(paymentDue, payment.period, payment.dueDay)));
   const owed = debtsLeft(debts.filter(({ id }) => !(made.debt || []).some((debt) => debt.id === id)), records, t);
-  const left = accounts.length === 1 && records.length ? leftLines(accounts, t) : touched.map((account) => accountLine(account, t));
+  const only = accounts.length === 1 && records.length && accounts[0];
+  const left = only ? [`${t.left}: <b>${t.money(only.balance, only.currency)}</b>`] : touched.map((account) => accountLine(account, t));
   const waiting = accounts.length > 0 && recordsOf([...added, ...changed]).find(isWaiting);
   const question = waiting ? [`<b>${records.length > 1 ? `${e(titleOf(waiting, t))}. ` : ''}${t.whereTo}</b>`] : [];
   const text = joinBlocks([

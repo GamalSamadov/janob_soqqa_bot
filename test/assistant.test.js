@@ -196,8 +196,23 @@ test('исправить, доплатить и удалить то, что уж
   assert.deepEqual(balances(state), { Humo: 7000000, 'Наличные': 1000 + 200 - 300 - 800 });
   assert.deepEqual(state.debts.map(({ title, done }) => [title, done]), [['Акмаль', true], ['Kapitalbank', true]]);
   const rent = state.payments.find(({ title }) => title === 'Аренда');
-  assert.deepEqual([rent.amount, rent.period, rent.accountId], [650, 'quarter', ids['Наличные']]);
+  assert.deepEqual([rent.amount, rent.period, rent.accountId], [650, 'quarter', null]);
   assert.equal(state.month.transfers.length, 0);
+});
+
+test('валюта: общие суммы и отчёт в той, о которой просят', async () => {
+  const me = await owner({ title: 'Uzcard', balance: 12303850 }, { title: 'Ziraat', currency: 'TRY', balance: 0 });
+  await me.post('/records', { kind: 'extra', title: 'Кофе', amount: 123038.5 });
+  let known;
+  brain = (data) => {
+    known = data;
+    return { actions: [act('settings', { currency: 'USD' }), act('report', { from: today, to: today }), act('report', { from: today, to: today, currency: 'TRY' })] };
+  };
+  const [reply] = await say(me.id, 'показывай всё в долларах. сколько ушло сегодня и сколько это в лирах?');
+  assert.deepEqual([known.shown_in, known.all_money.UZS, known.all_money.USD], ['UZS', 12180811, 990]);
+  assert.match(reply.text, /^Готово, общие суммы теперь показываю в долларах\.\n\n<b>.*<\/b>\n\nДоход: <b>0 \$<\/b>\nРасходы: <b>10 \$<\/b>\n\nКофе: 10 \$/);
+  assert.match(reply.text, /Расходы: <b>517,04 ₺<\/b>/);
+  assert.equal((await me.state()).settings.currency, 'USD');
 });
 
 test('одно не получилось — остальное записано', async () => {

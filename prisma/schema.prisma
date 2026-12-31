@@ -24,6 +24,7 @@ model User {
   phone             String?
   timezone          String        @default("Asia/Tashkent")
   language          String        @default("ru") // ru | uz, см. src/i18n
+  currency          String        @default("UZS") // в ней показываем общие суммы: остаток, доход, расход
   // Голосовые разбирает платный ИИ, поэтому они только для владельца
   isOwner           Boolean       @default(false)
   reminderTime      String        @default("20:00")

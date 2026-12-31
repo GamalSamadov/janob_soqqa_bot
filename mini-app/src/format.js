@@ -4,10 +4,17 @@ const NBSP = '\u00a0';
 const MAX_AMOUNT = 1e12;
 
 // ── Деньги ──
-// Те же валюты, что в src/core/currency.js на сервере. BASE — в ней общие итоги
+// Те же валюты, что в src/core/currency.js на сервере. BASE — сумы
 export const BASE = 'UZS';
 const SIGNS = { USD: '$', EUR: '€', UAH: '₴', RUB: '₽', TRY: '₺' };
 export const CURRENCIES = [BASE, ...Object.keys(SIGNS)];
+
+// Валюта общих сумм: её выбирают нажатием на саму сумму. Меняется вместе с данными, как t в i18n
+export let shown = BASE;
+
+export function setShown(currency) {
+  shown = currency;
+}
 
 const digitsOf = (currency) => (SIGNS[currency] ? 2 : 0);
 
@@ -26,11 +33,16 @@ export function num(value, currency) {
   return (rounded < 0 ? '−' : '') + group(whole) + (Number(cents) ? `,${cents}` : '');
 }
 
-// В списках подписываем только чужую валюту: остальное и так в сумах
-export function short(value, currency) {
-  return SIGNS[currency] ? num(value, currency) + NBSP + SIGNS[currency] : num(value);
+export function money(value, currency) {
+  return num(value, currency) + NBSP + signOf(currency);
 }
 
+// В списках сумы не подписываем, пока и общие суммы в них
+export function short(value, currency = BASE) {
+  return currency === BASE && shown === BASE ? num(value) : money(value, currency);
+}
+
+// rates — сколько сумов стоит единица каждой валюты
 export function convert(value, from = BASE, to = BASE, rates) {
   return from === to ? value : Number(((value * rates[from]) / rates[to]).toFixed(digitsOf(to)));
 }

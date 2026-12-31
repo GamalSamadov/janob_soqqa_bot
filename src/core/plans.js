@@ -26,9 +26,9 @@ async function readPayment(user, body, old = null) {
   if ((moved || auto !== old.auto) && body.nextDue < h.addDays(today, auto ? 0 : -366)) {
     throw new InputError(auto ? 'autoPast' : 'tooOld');
   }
-  // платим со своего счёта, поэтому и сумма в его валюте
-  const account = body.accountId ? await findAccount(user, body.accountId) : null;
-  const currency = account?.currency || readCurrency(body);
+  // Заранее счёт нужен только тем, что списываются сами. За остальное каждый раз платят с разных, поэтому его спросим при оплате
+  const account = auto && body.accountId ? await findAccount(user, body.accountId) : null;
+  const currency = readCurrency(body);
   return {
     title,
     amount: readAmount(body.amount, currency),

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useApp } from './context';
-import { BASE, convert, dayLabel } from './format';
+import { BASE, convert, dayLabel, shown } from './format';
 import { t } from './i18n';
 import { isIncoming, KINDS } from './kinds';
 import { accountOptions, AmountField, Chips, Choice, Submit } from './ui';
@@ -17,9 +17,9 @@ function toOption({ paymentId, goalId, debtId, categoryId, title }) {
 function optionsOf({ payments, debts, goals, categories, accounts }, kind, initial) {
   let options = [];
   if (kind === 'fixed') {
-    options = payments.filter((payment) => !payment.auto).map(({ id, title, amount, currency, accountId, nextDue }) => {
+    options = payments.filter((payment) => !payment.auto).map(({ id, title, amount, currency, nextDue }) => {
       const option = toOption({ paymentId: id, title });
-      return { ...option, amount, currency, accountId, due: nextDue, fields: { ...option.fields, due: nextDue } };
+      return { ...option, amount, currency, due: nextDue, fields: { ...option.fields, due: nextDue } };
     });
   }
   if (kind === 'debt') {
@@ -47,6 +47,7 @@ export default function RecordForm({ initial = {}, submitLabel, onSubmit, childr
   const [amount, setAmount] = useState(initial.value || 0);
   const [choice, setChoice] = useState(toOption(initial)?.id);
   const [picked, setPicked] = useState(initial.accountId || null);
+  const [own, setOwn] = useState(null); // валюта, которую выбрали нажатием на неё: дальше от счёта она не зависит
   const [ownName, setOwnName] = useState(null);
   const [note, setNote] = useState(initial.note || '');
 
@@ -55,40 +56,57 @@ export default function RecordForm({ initial = {}, submitLabel, onSubmit, childr
   // у платежа своя сумма и валюта, но у прошлой оплаты они уже записаны
   const planned = chosen?.id === toOption(initial)?.id ? null : chosen;
 
-  // ── Счёт: расход по умолчанию с основного, а куда пришёл доход, спрашиваем ──
-  const asks = isIncoming(kind) && accounts.length > 1;
+  // ── Счёт: расход по умолчанию с основного. Куда пришёл доход и с какого счёта платёж, спрашиваем ──
+  const asks = (isIncoming(kind) || Boolean(planned?.due)) && accounts.length > 1;
   const accountId = picked || planned?.accountId || (asks ? null : accounts[0]?.id) || null;
-  const currencyWith = (id) => planned?.currency || accounts.find((account) => account.id === id)?.currency || initial.currency || BASE;
+  const currencyOf = (id) => accounts.find((account) => account.id === id)?.currency;
+  const currencyWith = (id) => own || planned?.currency || currencyOf(id) || initial.currency || (initial.id ? BASE : shown);
   const currency = currencyWith(accountId);
   // записи закрытого счёта остаются на нём
   const closed = initial.accountId && !accounts.some(({ id }) => id === initial.accountId) ? [{ id: initial.accountId, text: t.closedAccount }] : [];
   const accountChoice = [...closed, ...accountOptions(accounts)];
 
-  const pickKind = (next) => {
-    setKind(next);
+  // Сумму платежа или долга подставили сами: без него она ни к чему. Набранную не трогаем
+  const filled = Boolean(planned?.amount) && amount === convert(planned.amount, planned.currency, currency, rates);
+  const unpick = () => {
     setChoice(undefined);
     setOwnName(null);
+    if (!filled) return;
+    setAmount(0);
+    setOwn(null);
+  };
+  const pickKind = (next) => {
+    unpick();
+    setKind(next);
   };
   const pickOption = (id) => {
+    if (id === choice) return unpick();
     const option = options.find((item) => item.id === id);
-    setChoice(id === choice ? undefined : id);
+    setChoice(id);
     setOwnName(null);
-    if (!option.amount || id === choice) return;
-    // сумма платежа или долга известна заранее, введённую вручную не трогаем. Но если в другой валюте
-    // она больше, чем нужно, значит, набирали в прежней: миллион сумов не станет миллионом долларов
-    if (!amount || amount === chosen?.amount) setAmount(option.amount);
-    else if (option.currency !== currency && amount > option.amount) setAmount(convert(amount, currency, option.currency, rates));
+    if (option.amount && (!amount || filled)) {
+      setAmount(option.amount);
+      setOwn(null);
+    } else if (option.amount && !own && option.currency !== currency && amount > option.amount) {
+      // набирали в другой валюте: миллион сумов не станет миллионом долларов
+      setAmount(convert(amount, currency, option.currency, rates));
+    }
+    return undefined;
   };
   // Прежнюю сумму переводим в валюту другого счёта, а набранную сейчас оставляем
   const pickAccount = (id) => {
-    if (amount === initial.value && currencyKnown(initial)) setAmount(convert(amount, currency, currencyWith(id), rates));
+    if (!own && amount === initial.value && currencyKnown(initial)) setAmount(convert(amount, currency, currencyWith(id), rates));
     setPicked(id);
+  };
+  const pickCurrency = (next, value) => {
+    setOwn(next);
+    setAmount(value);
   };
   const add = () => {
     if (kind === 'fixed') return open('payment');
     if (kind === 'debt') return open('debtForm');
     if (kind === 'goal') return open('goal');
-    setChoice(undefined);
+    unpick();
     return setOwnName('');
   };
   const submit = (event) => {
@@ -98,7 +116,7 @@ export default function RecordForm({ initial = {}, submitLabel, onSubmit, childr
 
   return (
     <form className="stack" onSubmit={submit}>
-      <AmountField value={amount} currency={currency} onChange={setAmount} />
+      <AmountField value={amount} currency={currency} into={currencyOf(accountId)} onChange={setAmount} onCurrency={pickCurrency} />
       {/* взятое в долг остаётся в своём долге: меняются только сумма, счёт и дата */}
       {kind !== 'loan' && <Chips label={t.whatIsIt} options={KINDS.map((id) => ({ id, text: t.kinds[id] }))} value={kind} onPick={pickKind} />}
       {kind && kind !== 'loan' && (

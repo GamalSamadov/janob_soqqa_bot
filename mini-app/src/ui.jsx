@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Banknote, CreditCard } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Banknote, ChevronDown, CreditCard } from 'lucide-react';
 import { useApp } from './context';
-import { BASE, dayLabel, num, parseAmount, short, signOf, typing } from './format';
+import { BASE, convert, CURRENCIES, dayLabel, money, num, parseAmount, short, shown, signOf, typing } from './format';
 import { t } from './i18n';
 import { isIncoming } from './kinds';
 import { hasBackButton } from './telegram';
@@ -48,9 +48,45 @@ export function DeleteButton({ onDelete, warning, label = t.remove, sure = t.rem
   );
 }
 
-// before — знак перед суммой: «+» или «≈»
-export function Money({ value, currency, before = '' }) {
-  return <span className="money">{before}{num(value, currency)} <small>{signOf(currency)}</small></span>;
+// ── Суммы ──
+// before — знак перед суммой: «+» или «≈». С onPick знак валюты можно нажать
+export function Money({ value, currency, before = '', onPick }) {
+  const sign = onPick ? <Currency value={currency} amount={value} onPick={onPick} /> : signOf(currency);
+  return <span className="money">{before}{num(value, currency)} <small>{sign}</small></span>;
+}
+
+// Знак валюты, который можно нажать. Список рисует сам телефон, в нём сразу видно, сколько это в других валютах
+function Currency({ value, amount, onPick }) {
+  const { state: { rates } } = useApp();
+  return (
+    <span className="currency">
+      {signOf(value)}<ChevronDown size={16} />
+      <select aria-label={t.currency} value={value} onChange={(event) => onPick(event.target.value)}>
+        {CURRENCIES.map((code) => (
+          <option key={code} value={code}>{t.currencies[code]}{amount ? `: ${money(convert(amount, value, code, rates), code)}` : ''}</option>
+        ))}
+      </select>
+    </span>
+  );
+}
+
+// Общая сумма. Выбрали другую валюту — в ней сразу все общие суммы приложения
+export function Total(props) {
+  const { change } = useApp();
+  return <Money {...props} currency={shown} onPick={(currency) => change('PATCH', '/settings', { currency })} />;
+}
+
+// Сумма в строке списка. Если она в другой валюте, ниже — сколько это в валюте общих сумм.
+// worth — уже посчитано сервером по курсу того дня
+export function Amount({ value, currency, worth, before = '' }) {
+  const { state: { rates } } = useApp();
+  const foreign = currency && currency !== shown && value > 0;
+  return (
+    <span className="number">
+      {before}{short(value, currency || BASE)}
+      {foreign && <small>≈ {money(worth ?? convert(value, currency, shown, rates), shown)}</small>}
+    </span>
+  );
 }
 
 export function Bar({ share, tone = '' }) {
@@ -68,14 +104,19 @@ export function accountOptions(accounts) {
 
 const TONES = 6;
 
-// Счёт картой, как в приложении банка
-export function BankCard({ account: { title, kind, digits, balance, currency, tone } }) {
+// Счёт картой, как в приложении банка. На странице счёта (whole) валюту общих сумм можно сменить и здесь
+export function BankCard({ account: { title, kind, digits, balance, currency, worth, tone }, whole }) {
   const Icon = kind === 'cash' ? Banknote : CreditCard;
+  const Shown = whole ? Total : Money;
+  const Own = currency === shown ? Shown : Money;
   return (
     <span className={`bank tone-${tone % TONES}`}>
       <span className="bank-title"><span>{title}</span><Icon size={22} strokeWidth={1.75} /></span>
-      <strong className={num(balance, currency).length > 11 ? 'long' : ''}><Money value={balance} currency={currency} /></strong>
-      <small>{digits ? `•• ${digits}` : t.accountKinds[kind]}</small>
+      <strong className={num(balance, currency).length > 11 ? 'long' : ''}><Own value={balance} currency={currency} /></strong>
+      <small className="bank-more">
+        <span>{digits ? `•• ${digits}` : t.accountKinds[kind]}</span>
+        {currency !== shown && balance !== 0 && <Shown value={worth} currency={shown} before="≈ " />}
+      </small>
     </span>
   );
 }
@@ -90,15 +131,17 @@ export function Field({ label, children }) {
   );
 }
 
-// Сумма с пробелами между разрядами. Кнопка «000» дописывает тысячи: суммы в сумах длинные
-export function AmountField({ label, value, currency = BASE, onChange }) {
+// Сумма с пробелами между разрядами. Кнопка «000» дописывает тысячи: суммы в сумах длинные.
+// С onCurrency валюту можно сменить. into — валюта счёта, с которого заплатят: под полем видно, сколько это в ней
+export function AmountField({ label, value, currency = BASE, into, onChange, onCurrency }) {
+  const { state: { rates } } = useApp();
   const input = useRef(null);
   const afterCaret = useRef(null);
   const [text, setText] = useState('');
   // набранное помним как есть: в «12,» уже есть запятая, а в числе её нет
   const typed = typing(text, currency);
   const kept = parseAmount(typed) === value ? typed : '';
-  const shown = kept || (value ? num(value, currency) : '');
+  const near = into && into !== currency ? into : shown;
 
   const edit = (event) => {
     const { value: next, selectionStart } = event.target;
@@ -106,6 +149,9 @@ export function AmountField({ label, value, currency = BASE, onChange }) {
     setText(next);
     onChange(parseAmount(typing(next, currency)));
   };
+
+  // Набранное пересчитываем по курсу. Но трат меньше тысячи сумов не бывает: значит, число уже в новой валюте
+  const pick = (next) => onCurrency(next, currency === BASE && value < 1000 ? value : convert(value, currency, next, rates));
 
   // Пробелы переставились, поэтому возвращаем курсор к той же цифре
   useLayoutEffect(() => {
@@ -121,12 +167,13 @@ export function AmountField({ label, value, currency = BASE, onChange }) {
     <div className="field">
       {label && <span>{label}</span>}
       <div className="box amount">
-        <input ref={input} inputMode={currency === BASE ? 'numeric' : 'decimal'} autoComplete="off" aria-label={label || t.amount} placeholder="0" value={shown} onChange={edit} />
+        <input ref={input} inputMode={currency === BASE ? 'numeric' : 'decimal'} autoComplete="off" aria-label={label || t.amount} placeholder="0" value={kept || (value ? num(value, currency) : '')} onChange={edit} />
         {currency === BASE && value > 0 && value < 1e9 && (
           <button type="button" aria-label={t.addZeros} onPointerDown={(event) => event.preventDefault()} onClick={() => onChange(value * 1000)}>000</button>
         )}
-        <span>{signOf(currency)}</span>
+        {onCurrency ? <Currency value={currency} amount={value} onPick={pick} /> : <span>{signOf(currency)}</span>}
       </div>
+      {near !== currency && value > 0 && <small>≈ {money(convert(value, currency, near, rates), near)}</small>}
     </div>
   );
 }
@@ -181,12 +228,12 @@ export function Records({ items, withDay = false }) {
   return (
     <section className="card">
       {items.map((item) => {
-        const { transfer, id, kind, title, note, date, value, currency } = item;
+        const { transfer, id, kind, title, note, date, value, currency, amount } = item;
         const details = [withDay && dayLabel(date), note].filter(Boolean).join(', ');
         return (
           <button key={`${transfer ? 'transfer' : 'record'}-${id}`} type="button" className="row" onClick={() => (transfer ? open('transfer', { transfer }) : open('record', { item }))}>
             <span className="name">{title}{details && <small>{details}</small>}</span>
-            <span className="number">{isIncoming(kind) ? '+' : ''}{short(value, currency)}</span>
+            <Amount value={value} currency={currency} worth={amount} before={isIncoming(kind) ? '+' : ''} />
           </button>
         );
       })}

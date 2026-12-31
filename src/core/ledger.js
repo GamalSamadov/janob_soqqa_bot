@@ -55,6 +55,8 @@ async function settleDebt(db, user, id) {
 // На сколько запись меняет долг, в его валюте
 function debtValueOf(debt, { money, said, spoken, rates }, old) {
   if (spoken === debt.currency) return said;
+  // весь остаток, посчитанный в другой валюте, закрывает долг целиком, без копеек от округления
+  if (said === convert(debt.left, debt.currency, spoken, rates)) return debt.left;
   // правка записи не пересчитывает её по сегодняшнему курсу
   if (old.debtId === debt.id && old.currency === money.currency) return roundTo((old.debtValue * money.value) / old.value, debt.currency);
   return convert(said, spoken, debt.currency, rates);
@@ -143,6 +145,9 @@ async function moneyOf(db, user, input, old = {}) {
   };
 }
 
+// «300 $» в конце комментария: сколько заплатили в другой валюте
+const PAID = /(^|, )[\d\s,]+ ([$€₴₽₺]|сум|so‘m)$/;
+
 // ── Записи ─────────────────────────────────────────────────────
 async function findOwn(db, user, id) {
   const tx = await db.transaction.findFirst({ where: { id: Number(id) || 0, userId: user.id }, include: RELATIONS });
@@ -163,7 +168,9 @@ async function resolve(db, user, input, old = {}) {
   const named = debt ? debtInput(debt, input) : input;
   const { paid, ...sums } = await moneyOf(db, user, { ...named, accountId: input.accountId || payment?.accountId }, old);
   const debtValue = debt ? debtValueOf(debt, sums, old) : null;
-  const note = [readText(input.note, 120), paid].filter(Boolean).join(', ') || null;
+  // сумму исправили — прежнее «300 $» в комментарии уже неправда
+  const comment = old.value && old.value !== sums.money.value ? input.note?.replace(PAID, '') : input.note;
+  const note = [readText(comment, 120), paid].filter(Boolean).join(', ') || null;
   return { data: { kind: input.kind, type: KINDS[input.kind].type, date, note, debtValue, ...target, ...sums.money }, payment };
 }
 
@@ -229,7 +236,10 @@ function moveTo(user, ids, accountId, options = {}) {
     for (const id of ids) {
       const { value, amount, currency, note, ...tx } = await findOwn(db, user, id);
       const { money, paid } = await moneyOf(db, user, { kind: kindOf(tx), amount: value ?? amount, currency, accountId });
-      const data = { ...money, note: [note, paid].filter(Boolean).join(', ') || null };
+      // в комментарии остаётся то, что назвали сначала, если это не та же самая сумма
+      const said = note?.match(PAID)?.[0].replace(/^, /, '') || paid;
+      const comment = note?.replace(PAID, '');
+      const data = { ...money, note: [comment, said !== textsFor(user.language).money(money.value, money.currency) && said].filter(Boolean).join(', ') || null };
       moved.push(await db.transaction.update({ where: { id: tx.id }, data, include: RELATIONS }));
     }
     return moved;
@@ -237,9 +247,9 @@ function moveTo(user, ids, accountId, options = {}) {
 }
 
 // ── Регулярные платежи ─────────────────────────────────────────
-function pay(user, payment, due, options) {
+function pay(user, payment, { due, accountId }, options) {
   const { id, amount, currency } = payment;
-  return record(user, { kind: 'fixed', paymentId: id, due, amount, currency }, options);
+  return record(user, { kind: 'fixed', paymentId: id, due, accountId, amount, currency }, options);
 }
 
 // Запись, которую сервер делает сам: списание по расписанию или доплата за цель

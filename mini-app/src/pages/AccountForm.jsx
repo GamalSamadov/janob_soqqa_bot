@@ -40,7 +40,8 @@ export default function AccountForm({ account }) {
             <input className="box" inputMode="numeric" autoComplete="off" placeholder="0000" value={digits || ''} onChange={(event) => set({ digits: event.target.value.replace(/\D/g, '').slice(-4) })} />
           </Field>
         )}
-        <AmountField label={t.balanceNow} value={balance} currency={currency} onChange={(value) => set({ balance: value })} />
+        {/* здесь валюта — это валюта самого счёта: число не пересчитываем, а у старого счёта она уже не меняется */}
+        <AmountField label={t.balanceNow} value={balance} currency={currency} onChange={(value) => set({ balance: value })} onCurrency={account ? undefined : (id) => set({ currency: id })} />
         {state.accounts.length > 0 && !account?.isMain && <Toggle label={t.isMain} hint={t.isMainHint} value={isMain} onChange={(value) => set({ isMain: value })} />}
         <Submit disabled={!title}>{t.save}</Submit>
       </form>

@@ -1,16 +1,16 @@
 import { useApp } from './context';
-import { BASE, convert, dueLabel, short } from './format';
+import { convert, dueLabel, short, shown } from './format';
 import { t } from './i18n';
-import { Bar } from './ui';
+import { Amount, Bar } from './ui';
 
 export const openDebts = ({ debts }) => debts.filter((debt) => !debt.done);
 
-// Сколько всего осталось отдать, в сумах. Другие валюты посчитаны по курсу, поэтому сумма приблизительная
+// Сколько всего осталось отдать. Другие валюты посчитаны по курсу, поэтому сумма приблизительная
 export function owed({ debts, rates }) {
   const open = openDebts({ debts });
   return {
-    value: open.reduce((sum, { left, currency }) => sum + convert(left, currency, BASE, rates), 0),
-    before: open.some(({ currency }) => currency !== BASE) ? '≈ ' : '',
+    value: open.reduce((sum, { left, currency }) => sum + convert(left, currency, shown, rates), 0),
+    before: open.some(({ currency }) => currency !== shown) ? '≈ ' : '',
   };
 }
 
@@ -30,7 +30,7 @@ export function DebtList({ debts }) {
         return (
           <button key={id} type="button" className="row flow" onClick={() => open('debt', { id })}>
             <span className="name">{title}{details && <small className={late ? 'danger' : ''}>{details}</small>}</span>
-            <span className="number">{short(done ? amount : left, currency)}</span>
+            <Amount value={done ? amount : left} currency={currency} />
             {part && <Bar share={1 - left / amount} tone="lime" />}
           </button>
         );

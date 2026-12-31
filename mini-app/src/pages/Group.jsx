@@ -1,8 +1,8 @@
 import { useApp } from '../context';
 import { DebtList, openDebts } from '../debts';
-import { monthTitle, num, percent } from '../format';
+import { monthTitle, num, percent, shown } from '../format';
 import { t } from '../i18n';
-import { Bar, Header, Money, Records } from '../ui';
+import { Bar, Header, Records, Total } from '../ui';
 
 // allTime — вся история: в ней только суммы по названиям, без отдельных записей
 export default function Group({ kind, allTime }) {
@@ -20,14 +20,14 @@ export default function Group({ kind, allTime }) {
       <Header title={t.kinds[kind]} />
       {debts.length > 0 && <DebtList debts={debts} />}
       {kind === 'debt' && <h2>{t.repaid}</h2>}
-      <p className="total"><Money value={sum} /> <small>{allTime ? t.forAllTime : monthTitle(month.month, today).toLowerCase()}</small></p>
+      <p className="total"><Total value={sum} /> <small>{allTime ? t.forAllTime : monthTitle(month.month, today).toLowerCase()}</small></p>
       {(allTime || parts.length > 1) && (
         <section className="card">
           {parts.map(([title, amount]) => (
             <div key={title} className="row flow">
               <span className="name">{title}</span>
               <small>{percent(amount / sum)}</small>
-              <span className="number">{num(amount)}</span>
+              <span className="number">{num(amount, shown)}</span>
               <Bar share={amount / sum} />
             </div>
           ))}

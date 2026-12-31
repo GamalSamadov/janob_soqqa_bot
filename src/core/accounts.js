@@ -1,19 +1,19 @@
 // Счета: карты и наличные, каждый в своей валюте. И переводы между ними
 const { prisma } = require('../database/connection');
 const Account = require('../models/Account');
-const { BASE, isCurrency, roundTo, convert } = require('./currency');
+const { isCurrency, roundTo, convert } = require('./currency');
 const { ratesOf } = require('./rates');
 const { MAX_AMOUNT, InputError, readAmount, readText, readDay } = require('./input');
 const h = require('./helpers');
 
 const KINDS = ['card', 'cash'];
 
-// Счета вместе с остатками. base — остаток в сумах по сегодняшнему курсу
+// Счета вместе с остатками. worth — остаток в валюте итогов по сегодняшнему курсу
 async function accountsOf(user, db = prisma) {
   const [accounts, rates] = await Promise.all([Account.listWithBalance(user.id, db), ratesOf(db)]);
   return accounts.map((account) => {
     const balance = roundTo(account.balance, account.currency);
-    return { ...account, balance, base: convert(balance, account.currency, BASE, rates) };
+    return { ...account, balance, worth: convert(balance, account.currency, user.currency, rates) };
   });
 }
 

@@ -7,23 +7,29 @@ const Goal = require('../models/Goal');
 const Debt = require('../models/Debt');
 const { textsFor } = require('../i18n');
 const { accountsOf } = require('./accounts');
+const { roundTo, worthOf } = require('./currency');
 const { ratesOf } = require('./rates');
 const { kindOf, nameOf, titleOf, sumByKind } = require('./kinds');
 const h = require('./helpers');
 
-const totalOf = (accounts) => accounts.reduce((total, { base }) => total + base, 0);
+const totalOf = (accounts) => accounts.reduce((total, { worth }) => total + worth, 0);
 
+// Записи вместе с тем, сколько каждая стоит в валюте итогов
+const priced = (rows, { currency }, rates) => rows.map((row) => ({ ...row, worth: worthOf(row, currency, rates) }));
+
+// value — в валюте самой записи, amount — в валюте итогов
 function toItem(tx, t) {
-  const { id, amount, date, note, categoryId, paymentId, goalId, debtId, accountId } = tx;
+  const { id, worth, date, note, categoryId, paymentId, goalId, debtId, accountId } = tx;
   return {
-    id, kind: kindOf(tx), title: titleOf(tx, t), amount, value: tx.value ?? amount, currency: tx.currency,
+    id, kind: kindOf(tx), title: titleOf(tx, t), amount: worth, value: tx.value ?? tx.amount, currency: tx.currency,
     date, note, categoryId, paymentId, goalId, debtId, accountId,
   };
 }
 
 async function periodOf(user, from, to) {
-  const rows = await Transaction.listByUser(user.id, { from, to });
-  return { sums: sumByKind(rows), rows };
+  const [found, rates] = await Promise.all([Transaction.listByUser(user.id, { from, to }), ratesOf()]);
+  const rows = priced(found, user, rates);
+  return { sums: sumByKind(rows, user.currency), rows };
 }
 
 async function monthOf(user, day, t) {
@@ -41,13 +47,15 @@ async function monthOf(user, day, t) {
 }
 
 async function allTimeOf(user, t) {
-  const rows = await Transaction.totalsByTitle(user.id);
-  return { sums: sumByKind(rows), items: rows.map((row) => ({ kind: kindOf(row), title: titleOf(row, t), amount: row.amount })) };
+  const [found, rates] = await Promise.all([Transaction.totalsByTitle(user.id), ratesOf()]);
+  const rows = priced(found, user, rates);
+  return { sums: sumByKind(rows, user.currency), items: rows.map((row) => ({ kind: kindOf(row), title: titleOf(row, t), amount: row.worth })) };
 }
 
 // Долги вместе со своей историей: по ней видно, когда и сколько отдано
 async function debtsOf(user, t) {
-  const [debts, rows] = await Promise.all([Debt.listByUser(user.id), Transaction.listForDebts(user.id)]);
+  const [debts, found, rates] = await Promise.all([Debt.listByUser(user.id), Transaction.listForDebts(user.id), ratesOf()]);
+  const rows = priced(found, user, rates);
   return debts.map(({ id, title, currency, due, amount, left, before, closedAt }) => ({
     id, title, currency, due, amount, left, before, done: Boolean(closedAt),
     items: rows.filter((tx) => tx.debtId === id).map((tx) => toItem(tx, t)),
@@ -72,12 +80,12 @@ async function stateOf(user, month) {
   return {
     today,
     accounts,
-    balance: totalOf(accounts),
+    balance: roundTo(totalOf(accounts), user.currency),
     rates,
     month: monthData,
     total,
     // доход или долг записан, но пользователь ещё не сказал, на какой счёт пришли деньги
-    unassigned: lost.map((tx) => toItem(tx, t)),
+    unassigned: priced(lost, user, rates).map((tx) => toItem(tx, t)),
     // категорию, которая называется так же, как вся группа, выбирать незачем
     categories: categories
       .map((category) => ({ id: category.id, name: nameOf(category, t), kind: category.kind }))
@@ -85,7 +93,7 @@ async function stateOf(user, month) {
     payments: payments.map(({ id, title, amount, currency, accountId, period, nextDue, auto }) => ({ id, title, amount, currency, accountId, period, nextDue, auto })),
     goals: goals.map(({ id, title, amount, currency, saved, doneAt }) => ({ id, title, amount, currency, saved, done: Boolean(doneAt) })),
     debts,
-    settings: { language: user.language, reminderTime: user.reminderTime, remindersOn: user.remindersOn },
+    settings: { language: user.language, currency: user.currency, reminderTime: user.reminderTime, remindersOn: user.remindersOn },
   };
 }
 

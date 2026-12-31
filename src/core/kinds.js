@@ -1,3 +1,5 @@
+const { roundTo } = require('./currency');
+
 // Группы записей: доход, расходы и взятое в долг. Названия — в src/i18n.
 // type SAVING — деньги не потрачены, а отложены, но из остатка они тоже уходят
 const KINDS = {
@@ -34,10 +36,11 @@ function titleOf(tx, t) {
   return tx.payment?.title || tx.goal?.title || (tx.category && nameOf(tx.category, t)) || t.kinds[kindOf(tx)];
 }
 
-function sumByKind(rows) {
+// worth у записей — сумма в этой же валюте, см. worthOf в currency.js
+function sumByKind(rows, currency) {
   const sums = Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, 0]));
-  for (const row of rows) sums[kindOf(row)] += row.amount;
-  return sums;
+  for (const row of rows) sums[kindOf(row)] += row.worth;
+  return Object.fromEntries(Object.entries(sums).map(([kind, sum]) => [kind, roundTo(sum, currency)]));
 }
 
 function spentOf(sums) {

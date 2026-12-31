@@ -48,9 +48,10 @@ async function whileTyping(ctx, work) {
 }
 
 // ── Понять, записать, ответить ─────────────────────────────────
-function settingsNotes({ language, reminderTime, remindersOn }, user, t) {
+function settingsNotes({ language, currency, reminderTime, remindersOn }, user, t) {
   return [
     ...(language ? [t.languageSet] : []),
+    ...(currency ? [t.currencySet(t.currencies[currency])] : []),
     ...(reminderTime || remindersOn ? [t.everyEvening(user.reminderTime)] : []),
     ...(remindersOn === false ? [t.eveningOff] : []),
   ];

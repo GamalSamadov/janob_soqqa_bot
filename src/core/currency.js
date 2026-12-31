@@ -1,5 +1,5 @@
-// Валюты счетов. Доллары с сумами не сложить, поэтому у каждой записи есть и сумма в сумах (BASE):
-// из неё складываются доход, расход и общий остаток
+// Валюты счетов. Доллары с сумами не сложить, поэтому у каждой записи есть и сумма в сумах (BASE).
+// Итоги складываются в той валюте, которую выбрал пользователь (User.currency)
 const BASE = 'UZS';
 
 // digits — знаков после запятой, words — как валюту называют в сообщениях
@@ -29,4 +29,10 @@ function convert(value, from, to, rates) {
   return from === to ? value : roundTo((value * rates[from]) / rates[to], to);
 }
 
-module.exports = { BASE, CURRENCIES, isCurrency, currencyOf, roundTo, convert };
+// Сколько стоит запись в валюте итогов. Доллары в долларах остаются такими, какими пришли,
+// остальное считаем из суммы в сумах: она записана по курсу того дня
+function worthOf({ value, currency, amount }, to, rates) {
+  return value && currency === to ? value : amount / rates[to];
+}
+
+module.exports = { BASE, CURRENCIES, isCurrency, currencyOf, roundTo, convert, worthOf };

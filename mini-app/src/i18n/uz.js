@@ -3,6 +3,7 @@ const MONTHS = ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun', 'Iyul', 'Avg
 export default {
   language: 'O‘zbekcha',
   sum: 'so‘m',
+  currencies: { UZS: 'So‘m', USD: 'Dollar', EUR: 'Yevro', UAH: 'Grivna', RUB: 'Rubl', TRY: 'Lira' },
 
   // ── Дни ──
   months: MONTHS,

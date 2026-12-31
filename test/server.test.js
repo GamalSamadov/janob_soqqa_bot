@@ -69,7 +69,7 @@ test('новый пользователь: пусто, вопрос в 20:00, ч
   const { body } = await me.get('/state', { 'X-Timezone': 'Europe/Istanbul' });
   assert.deepEqual([body.accounts, body.balance, body.unassigned], [[], 0, []]);
   assert.deepEqual(body.month.sums, { income: 0, loan: 0, fixed: 0, debt: 0, vital: 0, extra: 0, goal: 0, invest: 0 });
-  assert.deepEqual(body.settings, { language: 'ru', reminderTime: '20:00', remindersOn: true });
+  assert.deepEqual(body.settings, { language: 'ru', currency: 'UZS', reminderTime: '20:00', remindersOn: true });
   assert.equal((await me.row()).timezone, 'Europe/Istanbul');
   await me.get('/state', { 'X-Timezone': 'Nowhere/City' });
   assert.equal((await me.row()).timezone, 'Europe/Istanbul');
@@ -82,7 +82,7 @@ test('остаток счёта считается от названной су�
   await open(me, { title: 'Uzcard', digits: '8600 1234 5678 4455', balance: 5000000 });
   let state = await me.state();
   const { id, ...card } = state.accounts[0];
-  assert.deepEqual(card, { title: 'Uzcard', kind: 'card', currency: 'UZS', digits: '4455', tone: 0, isMain: true, balance: 5000000, base: 5000000 });
+  assert.deepEqual(card, { title: 'Uzcard', kind: 'card', currency: 'UZS', digits: '4455', tone: 0, isMain: true, balance: 5000000, worth: 5000000 });
 
   await me.post('/records', { kind: 'income', amount: 1000000 });
   await me.post('/records', { kind: 'vital', amount: 200000 });
@@ -178,10 +178,14 @@ test('закрытый счёт: записи остаются, основным
 test('платёж и цель в своей валюте', async () => {
   const me = person();
   const ids = await open(me, { title: 'Uzcard', balance: 100000000 }, { title: 'Доллары', currency: 'USD', balance: 3000 });
-  let state = (await me.post('/payments', { title: 'Аренда', amount: 500.5, period: 'month', nextDue: today, accountId: ids['Доллары'] })).body;
-  assert.equal(state.payments[0].currency, 'USD');
-  state = (await me.post(`/payments/${state.payments[0].id}/pay`, { due: today })).body;
+  // с какого счёта платим, решаем при оплате, а не когда заводим платёж
+  let state = (await me.post('/payments', { title: 'Аренда', amount: 500.5, currency: 'USD', period: 'month', nextDue: today, accountId: ids['Доллары'] })).body;
+  const [{ id: rent, ...payment }] = state.payments;
+  assert.deepEqual([payment.currency, payment.accountId], ['USD', null]);
+  state = (await me.post(`/payments/${rent}/pay`, { due: today, accountId: ids['Доллары'] })).body;
   assert.deepEqual([balances(state)['Доллары'], state.month.sums.fixed], [2499.5, Math.round(500.5 * USD)]);
+  state = (await me.post(`/payments/${rent}/pay`, { due: state.payments[0].nextDue, accountId: ids.Uzcard })).body;
+  assert.deepEqual([balances(state).Uzcard, state.month.items[0].note], [100000000 - Math.round(500.5 * USD), '500,50 $']);
 
   const [{ id }] = (await me.post('/goals', { title: 'MacBook', amount: 2000, currency: 'USD' })).body.goals;
   await me.post('/records', { kind: 'goal', goalId: id, amount: 500, currency: 'USD', accountId: ids['Доллары'] });
@@ -189,6 +193,36 @@ test('платёж и цель в своей валюте', async () => {
   assert.deepEqual([state.goals[0].saved, state.goals[0].currency], [600, 'USD']);
   state = (await me.post(`/goals/${id}/done`)).body;
   assert.deepEqual([state.goals[0].done, state.goals[0].saved, balances(state)['Доллары']], [true, 2000, 599.5]);
+});
+
+test('общие суммы — в той валюте, которую выбрали', async () => {
+  const me = person();
+  const ids = await open(me, { title: 'Uzcard', balance: 10 * USD }, { title: 'Ziraat', currency: 'TRY', balance: 0 }, { title: 'Наличные', kind: 'cash', currency: 'USD', balance: 100 });
+  await me.post('/records', { kind: 'income', title: 'Клиент', amount: 50.25, currency: 'USD', accountId: ids['Наличные'] });
+  await me.post('/records', { kind: 'vital', title: 'Бензин', amount: 2 * USD, accountId: ids.Uzcard });
+  await me.post('/debts', { title: 'Акмаль', amount: 20 * USD, currency: 'UZS' });
+  await me.post('/debts', { title: 'Банк', amount: 30, currency: 'USD' });
+  // записано вчерашним курсом: доллары остаются долларами, остальное считаем из сумов того дня
+  await prisma.transaction.updateMany({ where: { user: { telegramId: BigInt(me.id) }, currency: 'USD' }, data: { amount: 1 } });
+
+  const { status, body: state } = await me.patch('/settings', { currency: 'USD' });
+  assert.deepEqual([status, state.settings.currency, state.settings.language], [200, 'USD', 'ru']);
+  assert.equal(state.balance, 158.25);
+  assert.deepEqual(state.accounts.map(({ title, balance, worth }) => [title, balance, worth]), [['Uzcard', 98431, 8], ['Ziraat', 0, 0], ['Наличные', 150.25, 150.25]]);
+  assert.deepEqual([state.month.sums.income, state.month.sums.vital, state.total.sums.income], [50.25, 2, 50.25]);
+  assert.deepEqual(state.month.items.map(({ title, value, currency, amount }) => [title, value, currency, Math.round(amount * 100) / 100]), [
+    ['Бензин', Math.round(2 * USD), 'UZS', 2], ['Клиент', 50.25, 'USD', 50.25],
+  ]);
+
+  // бот считает в той же валюте
+  const [today_] = await say(me.id, '/today');
+  assert.match(today_.text, /Бензин: −24 608 сум\nКлиент: \+50,25 \$\n\nДоход: <b>50,25 \$<\/b>\nРасходы: <b>2 \$<\/b>\nОсталось: <b>≈ 158,25 \$<\/b>/);
+  assert.match((await say(me.id, '/week'))[0].text, /Важное: 2 \$, 100%/);
+  assert.match((await say(me.id, '/debts'))[0].text, /Всего: <b>≈ 50 \$<\/b>/);
+  assert.match((await say(me.id, '/accounts'))[0].text, /Uzcard: <b>98 431 сум<\/b>[^]*Всего: <b>≈ 158,25 \$<\/b>/);
+
+  assert.equal((await me.patch('/settings', { currency: 'XXX' })).body.settings.currency, 'USD');
+  assert.equal((await me.patch('/settings', { currency: 'UZS' })).body.month.sums.vital, Math.round(2 * USD));
 });
 
 // ── Записи, платежи, цели ──
@@ -389,6 +423,12 @@ test('долг в другой валюте: курс не открывает е
     await prisma.rate.update({ where: { currency: 'USD' }, data: { value: USD } });
   }
   assert.equal((await me.state()).debts[0].done, true);
+
+  // весь остаток, пересчитанный в другую валюту, закрывает долг целиком
+  state = (await me.post('/debts', { title: 'Банк', amount: 5000000, currency: 'UZS' })).body;
+  const bank = debtOf(state, 'Банк').id;
+  state = (await me.post('/records', { kind: 'debt', debtId: bank, amount: Math.round((5000000 / USD) * 100) / 100, currency: 'USD' })).body;
+  assert.deepEqual([debtOf(state, 'Банк').left, debtOf(state, 'Банк').done], [0, true]);
 });
 
 test('долг: правка, закрыть вручную и вернуть', async () => {
@@ -463,6 +503,7 @@ test('чужое не видно и не меняется', async () => {
   await denied(other.del(`/records/${record}`));
   await denied(other.post(`/records/${record}/account`, { accountId: theirs[0] }));
   await denied(me.post(`/records/${record}/account`, { accountId: theirs[0] }));
+  await denied(me.post(`/payments/${payment}/pay`, { due: today, accountId: theirs[0] }));
   await denied(other.put(`/payments/${payment}`, pay));
   await denied(other.del(`/payments/${payment}`));
   await denied(other.post(`/payments/${payment}/pay`, { due: today }));
@@ -480,7 +521,7 @@ test('чужое не видно и не меняется', async () => {
   await denied(other.post('/debts', { title: 'x', amount: 1, currency: 'UZS', accountId: account }));
   await denied(other.post('/records', { kind: 'vital', categoryId: category, amount: 1 }));
   await denied(other.post('/records', { kind: 'extra', accountId: account, amount: 1 }));
-  await denied(other.post('/payments', { ...pay, accountId: account }));
+  await denied(other.post('/payments', { ...pay, auto: true, accountId: account }));
   await denied(other.put(`/accounts/${account}`, { title: 'x', balance: 1 }));
   await denied(other.del(`/accounts/${account}`));
   await denied(other.post('/transfers', { fromId: theirs[0], toId: account, sent: 1 }));
@@ -725,6 +766,37 @@ test('расписание: вопрос и напоминание приход�
   assert.match(calls.find((c) => c.method === 'editMessageText').payload.text, /Всё отмечено/);
   const again = await press(me.id, `pay:${id}:${h.addDays(today, -2)}`);
   assert.match(again.find((c) => c.method === 'sendMessage').payload.text, /уже отмечен/);
+});
+
+test('оплата из напоминания: сначала спрашиваем, с какого счёта', async () => {
+  const me = person();
+  const ids = await open(me, { title: 'Uzcard', balance: 10000000 }, { title: 'Наличные', kind: 'cash', currency: 'USD', balance: 1000 });
+  await me.post('/payments', { title: 'Аренда', amount: 300, currency: 'USD', period: 'month', nextDue: today });
+  await me.post('/debts', { title: 'Акмаль', amount: 500000, currency: 'UZS', due: today });
+  const { payments: [{ id }], debts: [debt] } = await me.state();
+
+  const asked = edited(await press(me.id, `pay:${id}:${today}`));
+  assert.equal(asked.text, '<b>Аренда, 300 $</b>\nС какого счёта?');
+  // сначала счета в той же валюте
+  assert.deepEqual(buttons(asked).map(({ text }) => text), ['Наличные', 'Uzcard', 'Назад']);
+  assert.match(edited(await press(me.id, button(asked, 'Назад'))).text, /Напоминание.*\nАренда, 300 \$: сегодня\nДолг \(Акмаль\), 500 000 сум: сегодня/);
+  assert.equal((await me.state()).month.items.length, 0);
+
+  const paid = await press(me.id, button(asked, 'Uzcard'));
+  assert.match(paid.find(({ method }) => method === 'sendMessage').payload.text, /Аренда, 300 \$: −3 691 155 сум/);
+  assert.deepEqual(buttons(edited(paid)).map(({ text }) => text), ['Отдано: Акмаль']);
+  // второе нажатие на тот же счёт ничего не записывает
+  assert.match((await press(me.id, button(asked, 'Uzcard'))).find(({ method }) => method === 'sendMessage').payload.text, /уже отмечен/);
+
+  const debtAsked = edited(await press(me.id, `repay:${debt.id}`));
+  assert.equal(debtAsked.text, '<b>Долг (Акмаль), 500 000 сум</b>\nС какого счёта?');
+  assert.match(edited(await press(me.id, button(debtAsked, 'Наличные'))).text, /Всё отмечено/);
+  assert.deepEqual(balances(await me.state()), { Uzcard: 10000000 - 300 * USD, 'Наличные': 1000 - 40.64 });
+
+  // передумали: перенесли на счёт в той же валюте, и «300 $» в комментарии больше не нужно
+  const { items } = (await me.state()).month;
+  const moved = (await me.post(`/records/${items.find(({ kind }) => kind === 'fixed').id}/account`, { accountId: ids['Наличные'] })).body;
+  assert.deepEqual(moved.month.items.filter(({ kind }) => kind === 'fixed').map(({ value, note }) => [value, note]), [[300, null]]);
 });
 
 test('расписание: заблокировали бота — перестаём писать, сбой связи — пробуем ещё раз', async () => {

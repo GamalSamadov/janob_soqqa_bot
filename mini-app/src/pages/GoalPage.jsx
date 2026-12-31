@@ -1,18 +1,16 @@
 import { useState } from 'react';
 import { useApp } from '../context';
-import { BASE, CURRENCIES, short, signOf } from '../format';
+import { short, shown } from '../format';
 import { t } from '../i18n';
-import { AmountField, Choice, DeleteButton, Field, Header, Money, Submit } from '../ui';
+import { AmountField, DeleteButton, Field, Header, Money, Submit } from '../ui';
 
 export default function GoalPage({ goal }) {
-  const { state: { accounts }, busy, change, back } = useApp();
+  const { busy, change, back } = useApp();
   const [title, setTitle] = useState(goal?.title || '');
   const [amount, setAmount] = useState(goal?.amount || 0);
-  const [currency, setCurrency] = useState(goal?.currency || BASE);
+  const [currency, setCurrency] = useState(goal?.currency || shown);
   const path = goal ? `/goals/${goal.id}` : '/goals';
   const missing = goal ? goal.amount - goal.saved : 0;
-  // выбирать валюту незачем, если все деньги в сумах
-  const currencies = CURRENCIES.filter((code) => code === BASE || code === currency || accounts.some((account) => account.currency === code));
 
   const send = async (...args) => {
     if (await change(...args)) back();
@@ -39,8 +37,7 @@ export default function GoalPage({ goal }) {
         <Field label={t.goalFor}>
           <input className="box" maxLength={40} placeholder="MacBook" value={title} onChange={(event) => setTitle(event.target.value)} />
         </Field>
-        <AmountField label={t.price} value={amount} currency={currency} onChange={setAmount} />
-        {currencies.length > 1 && <Choice label={t.currency} options={currencies.map((id) => ({ id, text: signOf(id) }))} value={currency} onPick={setCurrency} />}
+        <AmountField label={t.price} value={amount} currency={currency} onChange={setAmount} onCurrency={(code, value) => { setCurrency(code); setAmount(value); }} />
         <Submit disabled={!title.trim() || !amount}>{t.save}</Submit>
       </form>
       {goal && (

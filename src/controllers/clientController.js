@@ -85,7 +85,7 @@ async function removePayment({ user, params }) {
 
 // recordId нужен приложению, чтобы отменить оплату
 async function pay({ user, params, body }) {
-  const { id } = await ledger.pay(user, await plans.findPayment(user, params.id), body.due);
+  const { id } = await ledger.pay(user, await plans.findPayment(user, params.id), body);
   return { recordId: id };
 }
 

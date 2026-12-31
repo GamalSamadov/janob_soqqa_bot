@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { CalendarCheck, PenLine, Target, Wallet } from 'lucide-react';
 import { request } from './api';
 import { AppContext } from './context';
-import { monthOf } from './format';
+import { monthOf, setShown } from './format';
 import { setLanguage, t } from './i18n';
 import { insideTelegram, onBackButton, vibrate } from './telegram';
 import Overview from './screens/Overview';
@@ -61,6 +61,7 @@ export default function App() {
       const next = await request(...args);
       loadedAt.current = Date.now();
       setLanguage(next.settings.language);
+      setShown(next.settings.currency);
       setState(next);
       return next;
     } finally {
@@ -146,7 +147,7 @@ export default function App() {
 
   // На iPhone клавиатура сама не закрывается, если нажать мимо поля
   const closeKeyboard = ({ target }) => {
-    if (!target.closest('input, button, label')) document.activeElement?.blur();
+    if (!target.closest('input, select, button, label')) document.activeElement?.blur();
   };
 
   return (

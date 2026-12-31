@@ -10,6 +10,7 @@ function day(date) {
 module.exports = {
   language: 'O‘zbekcha',
   sum: 'so‘m',
+  currencies: { UZS: 'so‘mda', USD: 'dollarda', EUR: 'yevroda', UAH: 'grivnada', RUB: 'rublda', TRY: 'lirada' },
 
   // ── Дни ──
   day,
@@ -87,6 +88,7 @@ module.exports = {
     account: 'Boshqa hisob',
     fix: 'Tuzatish',
     other: 'Boshqa',
+    back: 'Orqaga',
     paid: (title) => `To‘landi: ${title}`,
     repaid: (who) => `Qaytarildi: ${who}`,
     voice: 'Ulash',
@@ -103,6 +105,7 @@ module.exports = {
   examples: ['benzin 120 ming', 'onamga 500 ming, energetik 15 ming', '+3 mln oylik'],
   inApp: 'Hisoblarda qancha pul bor va u qayerga ketyapti — hammasi ilovada.',
   languageSet: 'Tayyor, endi o‘zbekcha gaplashamiz.',
+  currencySet: (inCurrency) => `Tayyor, umumiy summalarni endi ${inCurrency} ko‘rsataman.`,
   oldMenu: 'Bu tugmalar endi yo‘q: ilova yozish maydonining chap tomonidan ochiladi, buyruqlar «/» menyusida.',
   help: {
     write: 'Nimaga va qancha ketganini yozing:',
@@ -144,6 +147,7 @@ module.exports = {
   noAmount: 'Summani ko‘rmayapman. Masalan, shunday yozing:',
   noAmountInAnswer: 'Summani ko‘rmayapman. Masalan: <code>250 ming</code>. Hech narsa bo‘lmagan bo‘lsa, <code>0</code> deb yozing.',
   whereTo: 'Pul qayerga tushdi?',
+  whereFrom: 'Qaysi hisobdan?',
   income: 'Daromad',
   spent: 'Xarajat',
   left: 'Qoldi',
