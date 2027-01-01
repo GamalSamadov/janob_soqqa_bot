@@ -8,10 +8,10 @@ import { dictate } from './ear';
 import ring from './ring.webp';
 
 // Поле, в которое пишут, говорят и кладут снимок. hint — что в нём написано, пока оно пустое.
-// Пока пустое, вместо «Отправить» микрофон: надиктовал, и слова ушли помощнику.
+// Пока пустое, вместо «Отправить» микрофон: надиктовал, и слова ушли помощнику. isLive — идёт живой разговор: он слышит и так.
 // onSay({ text } или { wav }, снимок) — отправили, onLive — нажали на кольцо: живой разговор.
 // Не дошло — сказанное возвращается сюда: слова в поле, а голос ждёт, пока его отправят ещё раз
-export default function Composer({ hint = t.askHint, onSay, onLive }) {
+export default function Composer({ hint = t.askHint, isLive = false, onSay, onLive }) {
   const { notify } = useApp();
   const [text, setText] = useState('');
   const [shot, setShot] = useState(null);
@@ -21,7 +21,7 @@ export default function Composer({ hint = t.askHint, onSay, onLive }) {
   const wave = useRef(null);
   const canSend = Boolean(text.trim() || shot);
 
-  // Поле растёт вместе с текстом. Пустому хватает одной строки, а под живым разговором его и не измерить
+  // Поле растёт вместе с текстом, а пустому хватает одной строки
   useLayoutEffect(() => {
     if (!field.current) return;
     field.current.style.height = '';
@@ -100,9 +100,9 @@ export default function Composer({ hint = t.askHint, onSay, onLive }) {
           onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) submit(event); }}
         />
       </div>
-      <button type="button" className="composer-ring" aria-label={t.talkLive} onPointerDown={keepFocus} onClick={onLive}><img src={ring} alt="" /></button>
-      {canSend
-        ? <button key="send" type="submit" className="composer-send" aria-label={t.send} onPointerDown={keepFocus}><Send size={20} /></button>
+      {!isLive && <button type="button" className="composer-ring" aria-label={t.talkLive} onPointerDown={keepFocus} onClick={onLive}><img src={ring} alt="" /></button>}
+      {canSend || isLive
+        ? <button key="send" type="submit" className="composer-send" aria-label={t.send} disabled={!canSend} onPointerDown={keepFocus}><Send size={20} /></button>
         : <button key="mic" type="button" className="composer-send" aria-label={t.dictate} onPointerDown={keepFocus} onClick={listen}><Mic size={22} /></button>}
     </form>
   );

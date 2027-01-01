@@ -1,5 +1,5 @@
 // Чем помощник говорит. Живая линия — звук идёт к OpenAI прямо с телефона, она слышит и отвечает сразу.
-// Чтение — слова озвучивает наш сервер, телефон их проигрывает. Снаружи оба голоса одинаковы: { isLive, say, wait, hush, loudness, close }
+// Чтение — слова озвучивает наш сервер, телефон их проигрывает. Снаружи оба голоса одинаковы: { isLive, say, wait, hush, silence, loudness, close }
 import { request, requestSound } from '../api';
 
 const CONNECT_MS = 8000;
@@ -27,6 +27,8 @@ export async function openLine({ sound, stream, onEvent, onLost }) {
   const peer = new RTCPeerConnection();
   const channel = peer.createDataChannel('oai-events');
   const speaker = new Audio();
+  const volume = sound.createGain(); // через него звук идёт, если сам Audio не играет
+  volume.connect(sound.destination);
   const { meter, loudness } = meterOf(sound);
   let receiver;
   let isClosed = false;
@@ -46,7 +48,7 @@ export async function openLine({ sound, stream, onEvent, onLost }) {
     const source = sound.createMediaStreamSource(remote);
     source.connect(meter);
     speaker.srcObject = remote;
-    speaker.play().catch(() => isClosed || source.connect(sound.destination));
+    speaker.play().catch(() => isClosed || source.connect(volume));
   };
 
   try {
@@ -92,6 +94,11 @@ export async function openLine({ sound, stream, onEvent, onLost }) {
       // поручение принято, но отвечать рано: молчи. Без этого она сама говорит «щас гляну». about — что ей об этом знать
       wait: (id, about = '') => send({ type: 'session.thinking.append', content: about, delegation_id: id }),
       hush() {}, // перебили — она замолчит сама
+      // звук выключили: она говорит дальше, но её не слышно
+      silence(isSilent) {
+        speaker.muted = isSilent;
+        volume.gain.value = isSilent ? 0 : 1;
+      },
       // на части телефонов звук линии через meter не виден, тогда громкость подскажет само соединение
       loudness: () => Math.max(loudness(), receiver?.getSynchronizationSources?.()[0]?.audioLevel || 0),
       close,
@@ -106,6 +113,7 @@ export function openReader({ sound }) {
   const { meter, loudness } = meterOf(sound);
   meter.connect(sound.destination);
   let playing = null;
+  let isSilent = false;
   let turn = 0;
   const hush = () => {
     turn += 1;
@@ -114,6 +122,7 @@ export function openReader({ sound }) {
   };
   const play = async (...args) => {
     hush();
+    if (isSilent) return;
     const mine = turn;
     const buffer = await requestSound(...args).then((file) => sound.decodeAudioData(file)).catch(() => null);
     if (!buffer || mine !== turn) return; // пока озвучивали, человек заговорил сам
@@ -128,6 +137,10 @@ export function openReader({ sound }) {
     say: (text) => play('POST', '/chat/speak', { text }),
     wait() {},
     hush,
+    silence(value) {
+      isSilent = value;
+      if (value) hush();
+    },
     loudness,
     close: hush,
   };

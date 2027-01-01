@@ -46,7 +46,7 @@ async function send(req, tell) {
   const photo = body.photo ? { full: dataUrl(readPicture(body.photo)), small: readPicture(body.preview) } : undefined;
   if (!text && !photo) throw new InputError('notHeard');
   const [spoken, aloud, live] = [body.spoken, body.aloud, body.live].map(Boolean);
-  const [hello, also] = live ? [body.hello, body.also].map(textOf) : [];
+  const [hello, also] = aloud ? [body.hello, body.also].map(textOf) : [];
   const turn = await inTurn(user, () => talk(user, {
     text, also, topic: topicOf(body), hello, spoken, aloud, live, photo, source: spoken ? 'voice' : 'app', tell: (steps) => tell({ steps }),
   }));

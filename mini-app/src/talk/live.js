@@ -22,10 +22,10 @@ const wordsOf = (text) => text.toLowerCase().match(/[\p{L}\d]+/gu) || [];
 
 // sound — звук, открытый нажатием, закроет его тот, кто открыл. talk — действия чата. topic — о чём позвали поговорить. gender — каким голосом говорить.
 // unsaid — слова, на которые в прошлый раз не хватило денег: с них и начнём, а новые такие же добавятся туда. hello — с чего начать, если их нет.
-// onHear(да или нет) — человек говорит, пауза посреди мысли тоже считается. onDone(ответ) — фраза разобрана,
+// onHear(да или нет) — человек говорит, пауза посреди мысли тоже считается.
 // onEnd — разговор закончился сам: долго молчали, onBroke(ошибка) — за линию нечем платить.
-// Вернёт { look, mute, show, end }: по look движется кольцо
-export async function startCall({ sound, talk, topic, gender, unsaid, hello: opening, onHear, onDone, onEnd, onBroke }) {
+// Вернёт { look, mute, silence, tell, end }: по look движется кольцо
+export async function startCall({ sound, talk, topic, gender, unsaid, hello: opening, onHear, onEnd, onBroke }) {
   // Что было, по порядку, остаётся на сервере: иначе не понять, почему у человека тишина. voice — слышно помощника,
   // ear — слова человека дошли до нашего сервера, words — их расслышала OpenAI
   const history = [];
@@ -44,7 +44,8 @@ export async function startCall({ sound, talk, topic, gender, unsaid, hello: ope
   let ready;
   let lines = 0;
   let isOver = false;
-  let isMuted = false;
+  let isMuted = false; // его микрофон выключен
+  let isSilent = false; // звук помощника выключен
   let working = 0; // фраз, на которые сервер ещё не ответил
   let level = 0; // громкость человека
   let phraseAt = startedAt; // когда он начал последнюю фразу
@@ -149,13 +150,12 @@ export async function startCall({ sound, talk, topic, gender, unsaid, hello: ope
     sentAt = performance.now();
     working += 1;
     const next = await talk.say({
-      ...words, topic, spoken: !words.photo, aloud: true, live: true, hello, isEcho,
-      also: () => (words.wav ? turn.heard.trim() : ''),
       onLost: (lost) => unsaid.push(lost),
+      ...words, topic, spoken: !words.isTyped, aloud: true, live: !words.isTyped, hello, isEcho,
+      also: () => (words.wav ? turn.heard.trim() : ''),
     });
     if (next) {
       if (words.wav) noteOnce('ear');
-      onDone(next);
     } else {
       cancel(turn);
       greeting ||= hello;
@@ -179,7 +179,7 @@ export async function startCall({ sound, talk, topic, gender, unsaid, hello: ope
       ready = connect(message.text);
       return;
     }
-    const fresh = { turn, message, isNeeded: next.matters || Boolean(words.photo) || words.isOld };
+    const fresh = { turn, message, isNeeded: next.matters || words.isTyped || words.isOld };
     if (!next.unfinished) {
       deliver([...held, fresh]);
       return;
@@ -258,6 +258,7 @@ export async function startCall({ sound, talk, topic, gender, unsaid, hello: ope
     // заговорил раньше: здороваться уже поздно
     if (isOver || isBusy()) return;
     greeting = hello;
+    talk.greet(hello);
     say(hello);
   };
 
@@ -288,6 +289,7 @@ export async function startCall({ sound, talk, topic, gender, unsaid, hello: ope
       }
       voice = openReader({ sound });
     }
+    voice.silence(isSilent);
     if (isOver) voice.close(); // закрыли, пока линия открывалась
     else if (hello) say(hello);
     else if (held.length) deliver(held);
@@ -310,6 +312,7 @@ export async function startCall({ sound, talk, topic, gender, unsaid, hello: ope
     if (isOver) return;
     phrases.finish(); // недоговорённое тоже запишется, ответ придёт в чат
     isOver = true;
+    talk.greet('');
     finish(current);
     clearInterval(watch);
     window.removeEventListener('pagehide', end);
@@ -344,9 +347,14 @@ export async function startCall({ sound, talk, topic, gender, unsaid, hello: ope
       stream.getAudioTracks().forEach((track) => { track.enabled = !value; });
       if (value) phrases.finish();
     },
-    show(shot) {
-      say(t.liveLooking);
-      answer(shot);
+    silence(value) {
+      isSilent = value;
+      voice?.silence(value);
+    },
+    // написал или прислал снимок: сам голос этого не слышал
+    tell(words) {
+      if (words.photo) say(t.liveLooking);
+      answer({ ...words, isTyped: true });
     },
     end,
   };

@@ -76,6 +76,8 @@ main { display: flex; flex-direction: column; gap: 24px; padding: calc(var(--top
 
 .notice { position: fixed; z-index: 3; left: 50%; bottom: calc(var(--safe-bottom) + 106px); transform: translateX(-50%); width: calc(100% - 32px); max-width: 448px; min-height: 48px; padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-radius: 16px; background: var(--surface-2); }
 .notice button { font-weight: 700; color: var(--lime); }
+/* в чате внизу поле и клавиатура, поэтому наверху */
+.app:has(main:not([hidden]) > .chat) .notice { top: calc(var(--view-top, 0px) + var(--top) + 60px); bottom: auto; }
 
 /* ── Кнопки ── */
 .round { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: var(--surface); }
@@ -304,7 +306,7 @@ label.quiet { position: relative; cursor: pointer; }
 .composer-ring { background: var(--surface); }
 .composer-ring img { width: 40px; height: 40px; }
 .composer-send { background: var(--lime); color: var(--ink); }
-.composer-send:disabled { background: #6f7a55; }
+.composer-send:disabled { background: var(--surface); color: var(--sub); }
 /* в профиле поле лежит на карточке, а не внизу экрана */
 .card .composer { padding: 0; }
 .card :is(.composer-field, .composer-ring) { background: var(--surface-2); }
@@ -322,27 +324,16 @@ label.quiet { position: relative; cursor: pointer; }
 .wave { flex: 1; height: 48px; padding-right: 20px; display: flex; align-items: center; justify-content: space-between; }
 .wave i { width: 3px; height: 28px; border-radius: 2px; background: var(--lime); transform: scaleY(.1); }
 
-/* живой разговор: светится только кольцо */
-.live { position: fixed; z-index: 2; inset: 0 auto 0 50%; transform: translateX(-50%); width: 100%; max-width: 480px; overflow: hidden; background: radial-gradient(circle at 50% 46%, #8d9c6a 0%, #5d6a45 30%, #454b3b 52%, #33362f 75%, transparent 110%), linear-gradient(#2d302b, #16181b); }
-.ring { position: absolute; top: 45.7%; left: 50%; width: min(135%, 92vh); aspect-ratio: 1; transform: translate(-50%, -50%); }
-.live-start { position: absolute; inset: 20% 0 24%; display: flex; align-items: flex-end; justify-content: center; font-size: 17px; font-weight: 600; text-align: center; }
-.live-note { position: absolute; right: 24px; bottom: calc(max(var(--safe-bottom), 16px) + 92px); left: 24px; display: flex; flex-direction: column; gap: 2px; font-size: 14px; text-align: center; color: #e4e9d6; }
-.live-note small { font-size: inherit; color: #b9c2a6; }
-.live-note strong { font-size: 40px; line-height: 1.25; letter-spacing: -.02em; color: var(--text); }
-/* в самом кружке: чем занят помощник. Ленты кольца яркие, поэтому под словом темнее */
-.live-stage { position: absolute; top: 45.7%; left: 50%; transform: translate(-50%, -50%); width: 190px; height: 190px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 50%; font-size: 17px; font-weight: 600; background: radial-gradient(closest-side, rgb(28 32 24 / .62) 45%, transparent); }
-.live-stage svg { transition: transform .2s; }
-.live-stage[aria-expanded='true'] svg { transform: rotate(180deg); }
-.live-steps { --bottom: calc(max(var(--safe-bottom), 16px) + 86px); position: absolute; right: 16px; bottom: var(--bottom); left: 16px; max-height: calc(54.3% - var(--bottom) - 92px); display: flex; flex-direction: column-reverse; overflow-y: auto; overscroll-behavior: contain; padding: 16px; border-radius: 20px; background: rgb(24 27 21 / .78); }
-.live-steps p { margin-bottom: 10px; font-size: 14px; line-height: 1.4; }
-.live-buttons { position: absolute; right: 0; bottom: calc(max(var(--safe-bottom), 16px) + 12px); left: 0; display: flex; align-items: center; justify-content: center; gap: 16px; }
-.live-buttons > * { position: relative; width: 52px; height: 52px; display: grid; place-items: center; border-radius: 50%; background: rgb(255 255 255 / .14); cursor: pointer; }
-.live-buttons [aria-pressed='true'] { background: var(--text); color: var(--ink); }
-.live-buttons .live-close { width: 58px; height: 58px; }
-.live-buttons .live-pay { width: auto; padding: 0 28px; border-radius: 26px; font-weight: 700; background: var(--lime); color: var(--ink); }
-.live-buttons input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.live-buttons input::file-selector-button { cursor: pointer; }
-.live-buttons > :has(:focus-visible) { outline: 2px solid var(--lime); outline-offset: 2px; }
+/* живой разговор: под полем микрофон, кольцо, звук и крестик */
+.composer:has(+ .live) { padding-bottom: 2px; }
+.live { flex: none; display: grid; grid-template-columns: 1fr 104px 1fr; padding: 0 12px calc(var(--safe-bottom) + 8px); }
+.live > div { height: 84px; display: flex; align-items: center; gap: 10px; }
+.live > div:last-child { justify-content: flex-end; }
+.live .round { width: 48px; height: 48px; }
+.live .round[aria-pressed='true'] { color: var(--danger); }
+.live .live-end { background: var(--cream); color: var(--ink); }
+.live-ring { position: relative; height: 104px; display: flex; align-items: flex-end; justify-content: center; font-size: 13px; line-height: 16px; font-weight: 600; white-space: nowrap; color: var(--sub); }
+.ring { position: absolute; top: 42px; left: 50%; width: 142px; aspect-ratio: 1; transform: translate(-50%, -50%); pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .thinking img, .sorting img, .hearing i { animation-duration: 3s; } }
 
 /* ── Поля ── */

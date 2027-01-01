@@ -6,8 +6,8 @@ import { t } from '../i18n';
 import { vibrate } from '../telegram';
 
 // older — с какого сообщения начинается прежний разговор, waiting — сколько раз помощник ещё должен ответить,
-// doing — что он делает прямо сейчас: { words, steps }, слова человека и шаги, они приходят раньше ответа. did — то же о последнем, что он сделал
-let feed = { messages: [], older: null, isLoaded: false, waiting: 0, doing: null, did: null };
+// doing — что он делает прямо сейчас: шаги приходят раньше ответа
+let feed = { messages: [], older: null, isLoaded: false, waiting: 0, doing: null };
 const watchers = new Set();
 
 function set(part) {
@@ -24,6 +24,10 @@ export const useFeed = () => useSyncExternalStore(subscribe, () => feed);
 
 // На место одного сообщения — другие: вместо отправляемого сказанное и ответ, вместо записанного отменённое
 const swap = (id, messages, part) => set({ ...part, messages: feed.messages.flatMap((message) => (message.id === id ? messages : [message])) });
+
+// Чем помощник начал живой разговор. Пока ему не ответили, на сервере этих слов нет
+const HELLO = 'hello';
+const helloOf = () => feed.messages.filter(({ id }) => id === HELLO);
 
 let drafts = 0;
 let turn = Promise.resolve(); // сказанное уходит по порядку, даже если вторую фразу распознали раньше первой
@@ -49,7 +53,7 @@ function talkOf(app) {
     load: () => quietly(async () => {
       const { messages, older } = await request('GET', '/chat');
       // пока грузилось, уже что-то сказали: эти слова придут вместе с ответом
-      if (!feed.waiting) set({ messages, older, isLoaded: true });
+      if (!feed.waiting) set({ messages: [...messages, ...helloOf()], older, isLoaded: true });
     }),
 
     loadOlder: () => quietly(async () => {
@@ -59,7 +63,7 @@ function talkOf(app) {
 
     // Свои слова видны сразу. Ответ приходит вместе со свежими деньгами, вернётся он же, а если не вышло — null.
     // wav — сказанное голосом: сначала станет словами. aloud — ответ прозвучит вслух, live — прямо в живом разговоре:
-    // там тишина и эхо (isEcho) не ошибка, их просто пропускаем. hello — чем он начал живой разговор, topic — о чём рассказывают, also() — как ту же фразу расслышала живая линия.
+    // там тишина и эхо (isEcho) не ошибка, их просто пропускаем. hello — чем он начал этот разговор, topic — о чём рассказывают, also() — как ту же фразу расслышала живая линия.
     // onLost({ text, photo, preview } или { wav }) — не дошло: сказанное не должно пропасть
     say: async ({ text = '', wav, photo, preview, spoken = Boolean(wav), aloud = false, live = false, hello, topic, isEcho = () => false, also = () => '', onLost }) => {
       const draft = { id: `draft-${drafts += 1}`, mine: true, text, spoken, photo: preview, receipt: [], steps: [] };
@@ -75,10 +79,10 @@ function talkOf(app) {
         if (words === null) return lose({ wav });
         if (wav && (!words || isEcho(words))) return null;
         if (wav) swap(draft.id, [{ ...draft, text: words }]);
-        set({ doing: { words, steps: [] } });
+        set({ doing: [] });
         const reply = await app.current.change('POST', '/chat', { text: words, also: also(), topic, spoken, aloud, live, hello, photo, preview }, {
           isQuiet: true,
-          onPart: ({ steps }) => set({ doing: { words, steps } }),
+          onPart: ({ steps }) => set({ doing: steps }),
         });
         if (!reply) return lose({ text: words, photo, preview });
         if (reply.messages.at(-1).receipt.length) vibrate('success'); // толчок — деньги записаны, а не просто ответ
@@ -91,10 +95,12 @@ function talkOf(app) {
         swap(draft.id, [], rest);
         return null;
       }
-      const { steps } = next.messages.at(-1);
-      swap(draft.id, next.messages, { ...rest, did: steps.length ? { words: next.messages.find(({ mine }) => mine).text, steps } : null });
+      if (hello) swap(HELLO, []);
+      swap(draft.id, next.messages, rest);
       return next;
     },
+
+    greet: (text) => set({ messages: [...feed.messages.filter(({ id }) => id !== HELLO), ...(text ? [{ id: HELLO, mine: false, text, spoken: true, receipt: [], steps: [] }] : [])] }),
 
     // Голос ответил сам: в чате остаются его слова
     rewrite: async (id, text) => {

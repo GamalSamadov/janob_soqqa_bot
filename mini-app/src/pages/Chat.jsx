@@ -6,16 +6,20 @@ import { t } from '../i18n';
 import Composer from '../talk/Composer';
 import { openSound } from '../talk/ear';
 import { useFeed, useTalk } from '../talk/feed';
+import LiveBar from '../talk/LiveBar';
 import ring from '../talk/ring.webp';
 import Steps, { useOneByOne } from '../talk/Steps';
 import { hasBackButton, openLink } from '../telegram';
 import { RoundButton, keepFocus } from '../ui';
 
-// Чат с помощником. Здесь же остаётся текстом всё, что сказано вслух и отправлено боту
-export default function Chat() {
+// Чат с помощником. Здесь же остаётся текстом всё, что сказано вслух и отправлено боту.
+// live — сразу начать живой разговор: { sound, topic }, см. talk/LiveBar.jsx
+export default function Chat({ live: given }) {
   const { state: { settings, voice, credit }, open, back } = useApp();
   const { messages, older, isLoaded, waiting, doing } = useFeed();
   const [isOpen, setOpen] = useState(false); // смотрят, что он делает: и у ответа шаги будут открыты
+  const [live, setLive] = useState(voice.on && given);
+  const call = useRef(null);
   const talk = useTalk();
   const screen = useRef(null);
   const feed = useRef(null);
@@ -32,9 +36,18 @@ export default function Chat() {
     if (!waiting) setOpen(false);
   }, [waiting]);
 
+  const showLast = () => { feed.current.scrollTop = 0; };
+  // идёт живой разговор — ответ прозвучит вслух
   const say = (words) => {
-    feed.current.scrollTop = 0;
-    return talk.say(words);
+    showLast();
+    (call.current?.tell || talk.say)(words);
+  };
+  // Что он делает, а если уже ответил — что сделал. Ещё раз — спрятать
+  const showSteps = () => {
+    showLast();
+    const last = feed.current.firstChild.lastElementChild;
+    const steps = last.matches('.did') ? last : last.querySelector('.did');
+    if (steps) steps.open = !steps.open;
   };
 
   return (
@@ -50,10 +63,10 @@ export default function Chat() {
         <div>
           {older !== null && <button type="button" className="chip older" onClick={talk.loadOlder}>{t.older}</button>}
           {messages.map((message) => <Said key={message.id} name={settings.assistantName} message={message} isOpen={isOpen} onUndo={talk.undo} />)}
-          {waiting > 0 && <Doing steps={doing?.steps} isOpen={isOpen} onToggle={setOpen} />}
+          {waiting > 0 && <Doing steps={doing || undefined} isOpen={isOpen} onToggle={setOpen} />}
           {isLoaded && messages.length === 0 && (
             <div className="chat-empty">
-              <img src={ring} alt="" />
+              {!live && <img src={ring} alt="" />}
               <p>{voice.on ? t.chatEmpty : t.chatOff}</p>
               {!voice.on && <button type="button" className="chip" onClick={() => open('assistant')}>{t.connect}</button>}
             </div>
@@ -62,7 +75,8 @@ export default function Chat() {
       </div>
 
       {['low', 'empty'].includes(credit?.status) && <CreditLine credit={credit} />}
-      <Composer onSay={say} onLive={() => (voice.on ? open('live', { sound: openSound() }) : open('assistant'))} />
+      <Composer isLive={Boolean(live)} onSay={say} onLive={() => (voice.on ? setLive({ sound: openSound() }) : open('assistant'))} />
+      {live && <LiveBar {...live} call={call} onPress={showSteps} onClose={() => setLive(null)} />}
     </div>
   );
 }
@@ -84,7 +98,8 @@ function useVisibleHeight(screen) {
     const view = window.visualViewport;
     if (!view) return undefined;
     const fit = () => {
-      screen.current.style.top = `${view.offsetTop}px`;
+      document.documentElement.style.setProperty('--view-top', `${view.offsetTop}px`);
+      screen.current.style.top = 'var(--view-top)';
       screen.current.style.height = `${view.height}px`;
     };
     fit();

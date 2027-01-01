@@ -1386,6 +1386,11 @@ test('живой разговор: открыть линию, сказать, ч
   const half = (await me.post('/chat', { text: 'пятьсот за ремонт, а потом…', ...words })).body;
   assert.deepEqual([seen.dialog.at(-1), half.unfinished, said(half).at(-1)], [{ he: 'и ещё отдал три тысячи, ну это…' }, true, ['он', 'Записал ремонт']]);
 
+  // пишет, пока идёт разговор: приветствие остаётся и тут, ответ прозвучит, а ждать, пока он договорит, незачем
+  const typedNow = (await me.post('/chat', { text: 'напомни про аренду', hello: 'Ну что, продолжим?', aloud: true })).body;
+  assert.deepEqual([seen.how, said(typedNow).slice(0, 2)], ['voice', [['он', 'Ну что, продолжим?'], ['я', 'напомни про аренду']]]);
+  assert.deepEqual(typedNow.messages.map(({ spoken }) => spoken), [true, false, true]);
+
   // тишина — не ошибка: в живом разговоре её просто пропускают
   heard = '';
   assert.deepEqual((await me.send('/chat/hear', Buffer.from('шум'), 'audio/wav')).body, { text: '' });
@@ -1407,9 +1412,10 @@ test('живой разговор: линии нет — слова озвучи
   await me.post('/live/state', { state: 'connected voice lost' });
   await me.post('/live/state', { state: '<b>чужое</b>' });
   assert.equal((await health()).live, 'opened: connected voice lost');
+  const words = { spoken: true, aloud: true, live: true };
   refusal = { status: 429, code: 'insufficient_quota' };
   // не вышло — от разговора ничего не остаётся, повторят его целиком
-  assert.equal((await me.post('/chat', { text: 'да', hello: 'Оплатил аренду?', live: true })).status, 502);
+  assert.equal((await me.post('/chat', { text: 'да', hello: 'Оплатил аренду?', ...words })).status, 502);
   assert.deepEqual((await me.get('/chat')).body.messages, []);
   assert.equal((await me.post('/live', { sdp: 'предложение' })).status, 502);
   assert.equal((await health()).live, 'refused aiMoney');

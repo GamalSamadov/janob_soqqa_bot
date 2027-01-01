@@ -19,8 +19,6 @@ export function useOneByOne(steps = NONE) {
   return steps.slice(0, count);
 }
 
-export const Step = ({ step: { did, what } }) => <><small>{did}</small> <span>{glued(what)}</span></>;
-
 export default function Steps({ steps }) {
-  return <ul className="steps">{steps.map((step, i) => <li key={i}><Step step={step} /></li>)}</ul>;
+  return <ul className="steps">{steps.map(({ did, what }, i) => <li key={i}><small>{did}</small> <span>{glued(what)}</span></li>)}</ul>;
 }

@@ -25,7 +25,6 @@ import Assistant from './pages/Assistant';
 import Credit from './pages/Credit';
 import Profile from './pages/Profile';
 import Chat from './pages/Chat';
-import Live from './pages/Live';
 
 const TABS = [
   { id: 'overview', Icon: Wallet },
@@ -37,9 +36,8 @@ const SCREENS = {
   overview: Overview, day: Day, payments: Payments, goals: Goals,
   group: Group, record: RecordPage, payment: PaymentPage, goal: GoalPage, settings: Settings,
   account: AccountPage, accountForm: AccountForm, look: Look, transfer: TransferPage, debt: DebtPage, debtForm: DebtForm,
-  assistant: Assistant, profile: Profile, credit: Credit, chat: Chat, live: Live,
+  assistant: Assistant, profile: Profile, credit: Credit, chat: Chat,
 };
-const SHOW_CREDIT = ['chat', 'live']; // эти экраны сами показывают, что на счёте OpenAI пусто
 const REFRESH_MS = 60 * 1000;
 const CREDIT_MS = 15 * 1000;
 const REFUSED_MS = 5 * 1000;
@@ -51,7 +49,7 @@ const PAGES = {
   credit: [{ name: 'overview' }, { name: 'profile' }, { name: 'credit' }],
   debt: [{ name: 'payments' }, { name: 'debtForm' }],
   lent: [{ name: 'overview' }, { name: 'accountForm', props: { lent: true } }],
-  talk: [{ name: 'overview' }, { name: 'chat' }, { name: 'live' }],
+  talk: [{ name: 'overview' }, { name: 'chat', props: { live: {} } }],
 };
 
 function startStack() {
@@ -209,7 +207,8 @@ export default function App() {
           return <main key={`${index}-${name}`} hidden={index < top}><Screen {...props} /></main>;
         })}
 
-        {notice && !(notice.url && SHOW_CREDIT.includes(stack[top].name)) && (
+        {/* что на счёте OpenAI пусто, чат показывает сам */}
+        {notice && !(notice.url && stack[top].name === 'chat') && (
           <div className="notice" role="status">
             <span>{notice.text}</span>
             {notice.undo && <button type="button" onClick={() => { setNotice(null); notice.undo(); }}>{t.undo}</button>}

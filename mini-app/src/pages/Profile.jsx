@@ -38,7 +38,7 @@ export default function Profile() {
           {waiting > 0
             ? <p className="sorting" role="status"><img src={ring} alt="" />{t.sorting}</p>
             : <p>{reply || (isKnown ? t.profileMore : t.profileIntro)(settings.assistantName)}</p>}
-          <Composer hint={t.profileHint} onSay={say} onLive={() => open('live', { sound: openSound(), topic: TOPIC })} />
+          <Composer hint={t.profileHint} onSay={say} onLive={() => open('chat', { live: { sound: openSound(), topic: TOPIC } })} />
         </section>
       ) : (
         <section className="card padded">
