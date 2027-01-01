@@ -152,6 +152,10 @@ module.exports = {
     tooLong: 'Yozuv juda uzun. 10 daqiqagacha bo‘lgan ovozli xabar yuboring.',
     notHeard: 'So‘zlar eshitilmadi. Yana bir marta ayting yoki yozing.',
   },
+  live: {
+    hello: ['Salom! Xo‘sh, bugun qancha ketdi?', 'O, salom! Qani, pullar nima bo‘ldi?', 'Salom! Nima gap, nimaga sarflading, nima topding?'],
+    again: ['Ha, eshitaman.', 'Ha, shu yerdaman. Gapir.', 'Xo‘sh, yana nima?'],
+  },
 
   // ── Записи ──
   saved: 'Yozildi',

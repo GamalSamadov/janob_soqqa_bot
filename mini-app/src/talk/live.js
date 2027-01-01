@@ -1,0 +1,232 @@
+// Живой разговор. Голос слышит человека и отвечает сам, а каждую фразу слышит ещё и наш сервер: он записывает деньги,
+// и голос рассказывает, что вышло. Линия не открылась — разговор всё равно идёт, только по очереди: сказал, подождал, услышал ответ
+import { request } from '../api';
+import { t } from '../i18n';
+import { levelOf, listen, openMicrophone, phrasesOf, wavOf } from './ear';
+import { openLine, openReader } from './line';
+
+const PAUSE = { live: 1.2, turns: 0.9 }; // секунд тишины до конца фразы. На живой линии конец обычно замечает сама OpenAI
+const HEARD_MS = 350; // столько после последнего звука помощник ещё «говорит»: между словами бывают паузы
+const TAIL_MS = 1500; // слова фразы доходят от OpenAI с опозданием
+const IDLE_MS = 60 * 1000; // минута на линии стоит денег, даже если молчать
+const LONGEST_MS = 15 * 60 * 1000;
+const MOST_LINES = 3; // линия пропадает раз за разом — говорим по очереди
+
+const wordsOf = (text) => text.toLowerCase().match(/[\p{L}\d]+/gu) || [];
+
+// sound — звук, открытый нажатием. talk — действия чата. gender — каким голосом говорить. onDone(ответ) — фраза разобрана,
+// onEnd — разговор закончился сам: долго молчали. Вернёт { look, mute, show, end }: по look движется кольцо
+export async function startCall({ sound, talk, gender, onDone, onEnd }) {
+  const stream = await openMicrophone();
+  const startedAt = performance.now();
+  let voice = null; // нет, пока линия открывается
+  let ready;
+  let lines = 0;
+  let isOver = false;
+  let isMuted = false;
+  let working = 0; // фраз, на которые сервер ещё не ответил
+  let level = 0; // громкость человека
+  let phraseAt = startedAt; // когда он начал последнюю фразу
+  let sentAt = -TAIL_MS; // и когда она ушла на сервер
+  let spokeAt = -HEARD_MS; // когда последний раз было слышно помощника
+  let activeAt = startedAt;
+  let delegations = []; // чего голос ждёт от нас
+  let overheard = ''; // что OpenAI расслышала после последней отправленной фразы
+  let said = ''; // последние слова помощника
+  let current = { said: '' }; // последняя фраза человека и то, что голос на неё ответил
+  let held = null; // ответ, который ждёт, пока человек договорит
+
+  const hearVoice = () => {
+    const own = levelOf(voice?.loudness() || 0);
+    if (own > 0.2) spokeAt = performance.now();
+    return own;
+  };
+  const isVoiceHeard = () => performance.now() - spokeAt < HEARD_MS;
+  const say = (text, id) => {
+    said = text;
+    voice?.say(text, id);
+  };
+
+  // Голос ответил сам, не дожидаясь нас: в чате должны остаться его слова. Все они известны, когда начата следующая фраза
+  const settle = (turn) => turn.isOver && turn.id && turn.said.trim() && talk.rewrite(turn.id, turn.said.trim());
+  const begin = () => {
+    current.isOver = true;
+    settle(current);
+    current = { said: '' };
+    return current;
+  };
+
+  const isBusy = () => working > 0 || phrases.isSpeaking();
+  // Поручение, на которое отвечаем. Когда всё сказанное разобрано, остальные уже не ждут
+  const takeDelegation = () => {
+    if (isBusy()) return delegations.shift();
+    const last = delegations.pop();
+    delegations = [];
+    return last;
+  };
+
+  const deliver = (answer) => {
+    const { turn, message, isNeeded } = answer;
+    // он уже говорит дальше, а записывать пока было нечего: ответим на всё сразу
+    held = isBusy() && !message.receipt.length ? answer : null;
+    if (held) return;
+    const id = takeDelegation();
+    if (!voice?.isLive || id || isNeeded) {
+      say(message.text, id);
+    } else {
+      turn.id = message.id;
+      settle(turn);
+    }
+  };
+
+  const answer = async (words) => {
+    const turn = begin();
+    const waiting = held;
+    // микрофон мог услышать динамик: тогда это слова самого помощника, и ровно в том же порядке
+    const own = spokeAt > phraseAt ? wordsOf(said).join(' ') : '';
+    const isEcho = (text) => wordsOf(text).length > 3 && own.includes(wordsOf(text).join(' '));
+    held = null;
+    overheard = '';
+    sentAt = performance.now();
+    working += 1;
+    const next = await talk.say({ ...words, spoken: !words.photo, aloud: true, live: true, isEcho });
+    if (next) onDone(next);
+    while (!voice && !isOver) await ready; // линию могли потерять и открывать заново
+    working -= 1;
+    if (isOver) return;
+    if (!next) {
+      // слов не было: прежний ответ всё ещё ждёт, а если чего-то ждёт голос — пусть переспросит
+      if (waiting) deliver(waiting);
+      else if (!isBusy() && delegations.length) say(t.liveAgain, takeDelegation());
+      return;
+    }
+    const message = next.messages.at(-1);
+    if (voice.isLive && next.settings.assistantVoice !== gender) {
+      // голос выбирают, когда открывают линию: новый — это новая линия
+      gender = next.settings.assistantVoice;
+      voice.close();
+      voice = null;
+      ready = connect(message.text);
+      return;
+    }
+    deliver({ turn, message, isNeeded: next.matters || Boolean(words.photo) });
+  };
+
+  // OpenAI расслышала то, что наш микрофон пропустил, и ждёт ответа: отвечаем по её словам
+  const catchUp = () => setTimeout(() => {
+    if (!isOver && !isBusy() && delegations.length && overheard.trim()) answer({ text: overheard.trim() });
+  }, 400);
+
+  const phrases = phrasesOf({
+    pause: () => (voice?.isLive === false ? PAUSE.turns : PAUSE.live),
+    isTalkedOver: isVoiceHeard,
+    onStart() {
+      phraseAt = performance.now();
+      voice?.hush();
+    },
+    onPhrase(frames) {
+      if (frames) answer({ wav: wavOf(frames, ear.rate) });
+      else if (held && voice) deliver(held);
+      else catchUp();
+    },
+  });
+
+  // Чем кончилась попытка, остаётся на сервере: иначе не понять, почему у человека тишина
+  const note = (state) => request('POST', '/live/state', { state: state.toLowerCase().replace(/[^a-z]+/g, ' ').trim().slice(0, 40) }).catch(() => {});
+
+  const onEvent = ({ type, delta, delegation, error }) => {
+    if (type === 'session.output_transcript.delta') {
+      current.said += delta;
+      said = (said + delta).slice(-400);
+    } else if (type === 'session.input_transcript.delta') {
+      if (performance.now() - sentAt > TAIL_MS) overheard += delta;
+    } else if (type === 'session.delegation.created') {
+      delegations.push(delegation.id);
+      phrases.hurry();
+      catchUp();
+    } else if (type === 'error') {
+      note(`error ${error?.code || error?.type}`);
+    }
+  };
+
+  const connect = async (hello) => {
+    lines += 1;
+    delegations = [];
+    try {
+      if (lines > MOST_LINES) throw new Error('lost too often');
+      voice = await openLine({
+        sound, stream, onEvent,
+        onLost() {
+          note('lost');
+          voice = null;
+          if (!isOver) ready = connect();
+        },
+      });
+      note('connected');
+    } catch (error) {
+      if (isOver) return;
+      note(`failed ${error.message}`);
+      voice = openReader({ sound });
+    }
+    if (isOver) voice.close(); // закрыли, пока линия открывалась
+    else if (hello) say(hello);
+    else if (held) deliver(held);
+    // заговорил раньше, чем открылась линия: здороваться уже поздно
+    else if (!isBusy()) say(voice.hello || t.liveHello);
+  };
+
+  let ear;
+  try {
+    ear = await listen(sound, stream, (frame, loudness) => {
+      hearVoice();
+      level = levelOf(loudness);
+      if (!isMuted) phrases.hear(frame, loudness, frame.length / ear.rate);
+    });
+  } catch (error) {
+    stream.getTracks().forEach((track) => track.stop());
+    throw error;
+  }
+
+  const end = () => {
+    if (isOver) return;
+    phrases.finish(); // недоговорённое тоже запишется, ответ придёт в чат
+    isOver = true;
+    begin();
+    clearInterval(watch);
+    window.removeEventListener('pagehide', end);
+    voice?.close();
+    ear.stop();
+    stream.getTracks().forEach((track) => track.stop());
+    setTimeout(() => sound.close().catch(() => {}), 400);
+  };
+  const watch = setInterval(() => {
+    const now = performance.now();
+    if (isVoiceHeard() || isBusy()) activeAt = now;
+    // после звонка или другого приложения телефон сам звук не возвращает
+    if (sound.state !== 'running') sound.resume().catch(() => {});
+    const isDeaf = stream.getAudioTracks().every(({ readyState }) => readyState === 'ended');
+    if (!isDeaf && now - activeAt < IDLE_MS && now - startedAt < LONGEST_MS) return;
+    end();
+    onEnd();
+  }, 1000);
+  window.addEventListener('pagehide', end);
+  ready = connect();
+
+  return {
+    look() {
+      const own = hearVoice();
+      if (isVoiceHeard()) return { mood: 'speaking', level: own };
+      return { mood: (!voice && 'waiting') || (working && 'thinking') || (isMuted && 'muted') || 'listening', level: isMuted ? 0 : level };
+    },
+    mute(value) {
+      isMuted = value;
+      stream.getAudioTracks().forEach((track) => { track.enabled = !value; });
+      if (value) phrases.finish();
+    },
+    show(shot) {
+      say(t.liveLooking);
+      answer(shot);
+    },
+    end,
+  };
+}

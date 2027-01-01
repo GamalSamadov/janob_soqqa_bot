@@ -230,6 +230,7 @@ export default {
   memory: 'Nimalarni eslab qolgan',
   memoryEmpty: 'Hozircha hech narsa. Nimadan pul topishingizni va kim kimligini unga aytib bering.',
   forget: 'Unutish',
+  livePrice: 'Jonli suhbatning bir daqiqasi taxminan 5 sent turadi. Bir daqiqa jim tursangiz, o‘zi tugaydi.',
   assistantAbout: 'Qancha topganingiz va sarflaganingizni unga ovozda ayting, u hammasini yozib, hisoblab, eslatib va maslahat berib turadi. Buning uchun unga OpenAI’ning sun’iy intellekti kerak. U pullik: kuniga beshta qisqa ovozli xabar oyiga bir dollardan kamga tushadi.',
   keySteps: {
     topUp: { title: 'OpenAI hisobini to‘ldiring', hint: 'Kamida 5 dollar' },
@@ -258,7 +259,17 @@ export default {
   photo: 'Surat',
   addPhoto: 'Surat qo‘shish',
   removePhoto: 'Suratni olib tashlash',
+  notHeard: 'So‘zlar eshitilmadi, yana bir marta ayting',
   noMicrophone: 'Mikrofon yopiq. Telefon sozlamalarida Telegram uchun ruxsat bering.',
   receipt: { changed: 'O‘zgartirildi', removed: 'O‘chirildi' },
+  close: 'Yopish',
+  mute: 'Mikrofonni o‘chirish',
+  unmute: 'Mikrofonni yoqish',
+  tapRing: 'Gaplashish uchun bosing',
+  liveEnded: 'Jimlik bo‘ldi, suhbat tugadi',
+  // это помощник говорит вслух
+  liveHello: 'Salom! Gapir, eshitaman.',
+  liveLooking: 'Hozir qarayman.',
+  liveAgain: 'Eshitolmay qoldim, yana bir marta ayt.',
   undone: 'Bekor qilindi',
 };

@@ -121,6 +121,69 @@ export function wavOf(frames, rate) {
   return new Blob([view], { type: 'audio/wav' });
 }
 
+// ── Фразы ──
+const BEFORE = 0.4; // столько секунд остаётся до начала: первый слог тише остальных
+const STARTS = 0.12; // столько секунд громкого звука — уже речь, а не стук
+const SHORTEST = 0.16; // короче бывает только стук: «да» и «ha» длиннее
+const LONGEST = 45;
+const RECENT = 150; // кусочков, около трёх секунд: по ним видно, какая вокруг тишина
+
+// Делит речь на фразы: началась, когда стало заметно громче обычной тишины, кончилась, когда помолчали pause() секунд.
+// isTalkedOver — сейчас говорит сам помощник: микрофон немного слышит и его. onPhrase получает кусочки звука, а если это был не голос — null
+export function phrasesOf({ pause, isTalkedOver, onStart, onPhrase }) {
+  const recent = [];
+  let frames = [];
+  let isSpeaking = false;
+  let isHurried = false;
+  let [voiced, quiet, length] = [0, 0, 0];
+
+  const finish = () => {
+    if (!isSpeaking) return;
+    const said = frames;
+    const isVoice = voiced >= SHORTEST;
+    frames = [];
+    [isSpeaking, isHurried] = [false, false];
+    [voiced, quiet, length] = [0, 0, 0];
+    onPhrase(isVoice ? said : null);
+  };
+
+  return {
+    isSpeaking: () => isSpeaking,
+    finish,
+    // собеседник уже понял, что фраза закончена: длинной паузы не ждём
+    hurry() {
+      isHurried = isSpeaking;
+    },
+    hear(frame, loudness, seconds) {
+      recent.push(loudness);
+      if (recent.length > RECENT) recent.shift();
+      const silence = [...recent].sort((a, b) => a - b)[Math.floor(recent.length / 5)];
+      // в тишине голос громче её в разы, а в шуме хватает и полутора: иначе фраза там не кончится никогда
+      const edge = Math.max(0.008, Math.min(silence * 3.2, Math.max(0.05, silence * 1.6)));
+      const isLoud = loudness > edge * (isTalkedOver() ? 2.5 : 1);
+
+      frames.push(frame);
+      length += seconds;
+      if (isSpeaking) {
+        voiced += isLoud ? seconds : 0;
+        quiet = isLoud ? 0 : quiet + seconds;
+        if (quiet >= (isHurried ? 0.3 : pause()) || length >= LONGEST) finish();
+        return;
+      }
+      while (length - seconds > BEFORE) {
+        frames.shift();
+        length -= seconds;
+      }
+      voiced = isLoud ? voiced + seconds : Math.max(0, voiced - seconds / 2);
+      if (voiced >= STARTS) {
+        isSpeaking = true;
+        quiet = 0;
+        onStart();
+      }
+    },
+  };
+}
+
 // Голосовое для чата: от нажатия до нажатия. finish вернёт запись, cancel забудет её
 export async function dictate(onLevel) {
   const context = openSound();

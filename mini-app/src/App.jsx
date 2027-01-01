@@ -5,6 +5,7 @@ import { AppContext } from './context';
 import { monthOf, setShown } from './format';
 import { setLanguage, t } from './i18n';
 import { insideTelegram, onBackButton, vibrate } from './telegram';
+import { openSound } from './talk/ear';
 import ring from './talk/ring.webp';
 import Overview from './screens/Overview';
 import Day from './screens/Day';
@@ -23,6 +24,7 @@ import TransferPage from './pages/TransferPage';
 import Settings from './pages/Settings';
 import Assistant from './pages/Assistant';
 import Chat from './pages/Chat';
+import Live from './pages/Live';
 
 const TABS = [
   { id: 'overview', Icon: Wallet },
@@ -34,7 +36,7 @@ const SCREENS = {
   overview: Overview, day: Day, payments: Payments, goals: Goals,
   group: Group, record: RecordPage, payment: PaymentPage, goal: GoalPage, settings: Settings,
   account: AccountPage, accountForm: AccountForm, look: Look, transfer: TransferPage, debt: DebtPage, debtForm: DebtForm,
-  assistant: Assistant, chat: Chat,
+  assistant: Assistant, chat: Chat, live: Live,
 };
 const REFRESH_MS = 60 * 1000;
 
@@ -43,7 +45,7 @@ const PAGES = {
   voice: [{ name: 'overview' }, { name: 'settings' }, { name: 'assistant' }],
   debt: [{ name: 'payments' }, { name: 'debtForm' }],
   lent: [{ name: 'overview' }, { name: 'accountForm', props: { lent: true } }],
-  talk: [{ name: 'overview' }, { name: 'chat' }],
+  talk: [{ name: 'overview' }, { name: 'chat' }, { name: 'live' }],
 };
 
 function startStack() {
@@ -111,12 +113,12 @@ export default function App() {
     }
   };
 
-  // Вернёт null, если не получилось: форма остаётся заполненной, можно повторить
-  const change = async (method, path, body) => {
+  // Вернёт null, если не получилось: форма остаётся заполненной, можно повторить. isQuiet — без толчка в руку
+  const change = async (method, path, body, isQuiet = false) => {
     setNotice(null);
     try {
       const next = await load(method, path, body, viewed);
-      vibrate('success');
+      if (!isQuiet) vibrate('success');
       return next;
     } catch (error) {
       vibrate('error');
@@ -141,6 +143,12 @@ export default function App() {
   const go = (name, props) => {
     setStack([{ name, props, scroll: 0 }]);
     if (viewed) showMonth(now);
+  };
+
+  // Под живым разговором сразу открыт чат: закончили говорить — всё сказанное там текстом
+  const startTalk = () => {
+    open('chat');
+    if (state.voice.on) open('live', { sound: openSound() });
   };
 
   useLayoutEffect(() => {
@@ -188,7 +196,7 @@ export default function App() {
         {!nested && (
           <nav className="tabbar">
             {TABS.slice(0, 2).map(tab)}
-            <button type="button" className="tab-ring" aria-label={t.talk} onClick={() => open('chat')}><img src={ring} alt="" /></button>
+            <button type="button" className="tab-ring" aria-label={t.talk} onClick={startTalk}><img src={ring} alt="" /></button>
             {TABS.slice(2).map(tab)}
           </nav>
         )}

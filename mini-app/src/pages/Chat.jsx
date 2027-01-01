@@ -3,7 +3,7 @@ import { ArrowLeft, Image, Mic, Plus, Send, X } from 'lucide-react';
 import { useApp } from '../context';
 import { t } from '../i18n';
 import { openPhoto } from '../picture';
-import { dictate } from '../talk/ear';
+import { dictate, openSound } from '../talk/ear';
 import { useFeed, useTalk } from '../talk/feed';
 import ring from '../talk/ring.webp';
 import { hasBackButton } from '../telegram';
@@ -54,7 +54,7 @@ export default function Chat() {
         </div>
       </div>
 
-      <Composer onSay={say} />
+      <Composer onSay={say} onLive={() => (voice.on ? open('live', { sound: openSound() }) : open('assistant'))} />
     </div>
   );
 }
@@ -106,11 +106,11 @@ function Composer({ onSay, onLive }) {
   const wave = useRef(null);
   const canSend = Boolean(text.trim() || shot);
 
-  // Поле растёт вместе с текстом
+  // Поле растёт вместе с текстом. Пустому хватает одной строки, а под живым разговором его и не измерить
   useLayoutEffect(() => {
     if (!field.current) return;
-    field.current.style.height = 'auto';
-    field.current.style.height = `${field.current.scrollHeight}px`;
+    field.current.style.height = '';
+    if (text) field.current.style.height = `${field.current.scrollHeight}px`;
   }, [text, dictation]);
 
   const submit = async (event) => {
@@ -176,7 +176,7 @@ function Composer({ onSay, onLive }) {
         />
         <button type="button" aria-label={t.dictate} onClick={listen}><Mic size={20} /></button>
       </div>
-      {onLive && <button type="button" className="composer-ring" aria-label={t.talkLive} onClick={onLive}><img src={ring} alt="" /></button>}
+      <button type="button" className="composer-ring" aria-label={t.talkLive} onClick={onLive}><img src={ring} alt="" /></button>
       <button type="submit" className="composer-send" aria-label={t.send} disabled={!canSend} onPointerDown={(event) => event.preventDefault()}><Send size={20} /></button>
     </form>
   );

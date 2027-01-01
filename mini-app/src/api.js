@@ -3,9 +3,8 @@ import { initData } from './telegram';
 
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-// Сервер на любой запрос отвечает всем, что нужно экрану. period — за какие месяцы: { month, until }, оба YYYY-MM.
 // Записанный голос уходит как есть, остальное — JSON
-export async function request(method, path, body, period) {
+async function send(method, path, body, period) {
   const isFile = body instanceof Blob;
   let response;
   try {
@@ -22,7 +21,18 @@ export async function request(method, path, body, period) {
   } catch {
     throw new Error(t.offline);
   }
+  if (response.ok) return response;
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data) throw new Error(data?.error || t.noAnswer);
+  throw new Error(data?.error || t.noAnswer);
+}
+
+// Сервер на любой запрос отвечает всем, что нужно экрану. period — за какие месяцы: { month, until }, оба YYYY-MM
+export async function request(...args) {
+  const data = await (await send(...args)).json().catch(() => null);
+  if (!data) throw new Error(t.noAnswer);
   return data;
+}
+
+export async function requestSound(...args) {
+  return (await send(...args)).arrayBuffer();
 }

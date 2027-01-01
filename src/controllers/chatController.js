@@ -4,6 +4,9 @@ const Message = require('../models/Message');
 const User = require('../models/User');
 const { hear } = require('../core/assistant');
 const { InputError } = require('../core/input');
+const { openLine, setState } = require('../core/live');
+const { speak } = require('../core/openai');
+const { MANNER, voiceOf } = require('../core/persona');
 const { readPicture } = require('../core/pictures');
 const { inTurn, talk, undo } = require('../core/talk');
 
@@ -24,11 +27,10 @@ async function list({ user, query }, res) {
   res.json({ messages: rows.map(shape), older: await Message.previous(user.id, rows[0]?.id ?? before) });
 }
 
-// Записанный голос — в слова: их видно сразу, ещё до ответа
+// Записанный голос — в слова: их видно сразу, ещё до ответа. Ничего не сказано — слов нет
 async function hearWords({ user, body }, res) {
   if (!body?.length) throw new InputError('notHeard');
-  const text = await hear(user, body, { name: 'voice.wav' });
-  res.json({ text });
+  res.json({ text: await hear(user, body, { name: 'voice.wav' }) });
 }
 
 // photo — снимок целиком, его увидит ИИ. preview — уменьшенный, он останется в ленте
@@ -37,11 +39,11 @@ async function send(req) {
   const text = String(body.text || '').trim().slice(0, MAX_TEXT);
   const photo = body.photo ? { full: dataUrl(readPicture(body.photo)), small: readPicture(body.preview) } : undefined;
   if (!text && !photo) throw new InputError('notHeard');
-  const [spoken, aloud] = [Boolean(body.spoken), Boolean(body.aloud)];
-  const turn = await inTurn(user, () => talk(user, { text, spoken, aloud, photo, source: spoken ? 'voice' : 'app' }));
+  const [spoken, aloud, live] = [body.spoken, body.aloud, body.live].map(Boolean);
+  const turn = await inTurn(user, () => talk(user, { text, spoken, aloud, live, photo, source: spoken ? 'voice' : 'app' }));
   // словами можно поменять имя, язык и валюту: экран должен прийти уже с ними
   req.user = turn.user;
-  return { messages: [turn.heard, turn.answer].map(shape) };
+  return { messages: [turn.heard, turn.answer].map(shape), matters: turn.matters };
 }
 
 // Прежний разговор остаётся в базе, до него можно долистать
@@ -57,4 +59,31 @@ async function undoMessage({ user, params }) {
   return { messages: [shape({ ...message, undone: true })] };
 }
 
-module.exports = { list, hearWords, send, startNew, undoMessage };
+// ── Вслух ──────────────────────────────────────────────────────
+// Линия живого разговора: телефон присылает предложение WebRTC, в ответ — то, что ответила OpenAI, и первые слова
+async function startLive({ user, body }, res) {
+  res.json(await openLine(user, String(body.sdp || '')));
+}
+
+// Телефон рассказывает, соединилось ли: без этого не понять, почему у человека тишина
+function noteLive({ body }, res) {
+  if (/^[a-z ]{1,40}$/.test(body.state)) setState(body.state);
+  res.json({});
+}
+
+// Голос ответил сам, не дожидаясь разбора: в разговоре должно остаться то, что он сказал
+async function rewrite({ user, params, body }, res) {
+  const text = String(body.text || '').trim().slice(0, MAX_TEXT);
+  const message = await Message.find(user.id, Number(params.id) || 0);
+  if (!message?.spoken || message.role !== 'assistant' || !text) throw new InputError('record', 404);
+  res.json({ messages: [shape(await Message.update(message.id, { text }))] });
+}
+
+// Тем же голосом, но без живой линии: когда она не открылась
+async function readAloud({ user, body }, res) {
+  const text = String(body.text || '').trim().slice(0, MAX_TEXT);
+  if (!text) throw new InputError('notHeard');
+  res.type('audio/mpeg').send(await speak(text, { voice: voiceOf(user), manner: MANNER, format: 'mp3' }));
+}
+
+module.exports = { list, hearWords, send, startNew, undoMessage, startLive, noteLive, rewrite, readAloud };

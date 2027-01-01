@@ -73,6 +73,8 @@ const SCHEMA = object({
   say: string,
 });
 const SAY = object({ say: string });
+// В живом разговоре голос уже что-то ответил сам: matters — нужно ли сказать ещё и это
+const LIVE = object({ ...SCHEMA.properties, matters: flag });
 // Снимок сначала переписывают словами: по ним потом понятно, о чём был вопрос, хотя самого снимка уже нет
 const SHOWN = object({ seen: string, ...SCHEMA.properties });
 
@@ -141,7 +143,8 @@ memory — что ты о нём знаешь. remember — запомнить �
 SAY — твои слова, всегда, хотя бы «Окей».
 - Записал деньги — назови их в двух-трёх словах, чтобы он услышал, если ты ослышался: «Записал, бензин двести». Много всего — скажи, сколько их, а суммы не складывай.
 - На вопрос о счетах, платежах, целях и долгах отвечай по data. debts — кому должен он, lent — кто должен ему. all_money — все деньги, посчитанные в каждой валюте: отвечай в той, о которой спросил, иначе в shown_in.
-- how в data: voice — твои слова прозвучат вслух, суммы пиши словами, как их говорят: «двести тысяч», «bir yarim million»; text — он их прочитает, суммы цифрами: «200 тысяч», «1,5 млн сум», «300 долларов». Копейки и центы не называй: 65,02 доллара — это «65 долларов», 1 234 567 сумов — «миллион двести тридцать пять тысяч».
+- how в data: voice — твои слова прозвучат вслух, суммы пиши словами, как их говорят: «двести тысяч», «bir yarim million»; live — то же, но вы на связи прямо сейчас: голос сам здоровается, поддакивает и болтает, а эти слова скажет следом; text — он их прочитает, суммы цифрами: «200 тысяч», «1,5 млн сум», «300 долларов». Копейки и центы не называй: 65,02 доллара — это «65 долларов», 1 234 567 сумов — «миллион двести тридцать пять тысяч».
+- matters (только для live) — true, если в say есть то, чего голос сам не знает: что записано, число, отказ, напоминание или вопрос, без которого не записать. Просто болтовня — false.
 - Не умеешь — так и скажи.
 title, note и text в remember пиши на языке: ${textsFor(user.language).language}.
 
@@ -221,19 +224,20 @@ const messageOf = (data, text) => `data:\n${JSON.stringify(data)}\n\nЧелов�
 // Снимок бывает и без слов
 const SILENT = '(прислал снимок без слов: ответь на том языке, на котором вы говорите)';
 
-// how — как прозвучит ответ: voice или text. photo — снимок в виде data:image/jpeg;base64,… before — номер этого сообщения в разговоре
-// Вернёт { actions, say, seen, next }: seen — что на снимке, next — продолжить тот же разговор, когда станет известно, что получилось
+// how — как прозвучит ответ: voice, live или text. photo — снимок в виде data:image/jpeg;base64,… before — номер этого сообщения в разговоре
+// Вернёт { actions, say, seen, matters, next }: seen — что на снимке, next — продолжить тот же разговор, когда станет известно, что получилось
 async function understand(user, text, { how = 'text', photo, before, ...options } = {}) {
   const data = { how, ...(await dataOf(user, textsFor(user.language))), dialog: await dialogOf(user, { before }) };
   const rules = rulesOf(user);
   const message = messageOf(data, text || SILENT);
-  const { actions, say, seen } = await openai.ask(rules, message, photo ? SHOWN : SCHEMA, { photo, timeout: photo ? PHOTO_MS : PATIENCE_MS, ...options });
+  const schema = (photo && SHOWN) || (how === 'live' && LIVE) || SCHEMA;
+  const { actions, say, seen, matters } = await openai.ask(rules, message, schema, { photo, timeout: photo ? PHOTO_MS : PATIENCE_MS, ...options });
   // Сколько потрачено, чего не вышло, сколько заморожено — это знает только программа, поэтому об этом говорим вторым разом
   const next = async (result) => {
     const done = `Ты хотел сказать: «${say}»\nПрограмма всё выполнила, вот что получилось:\n${JSON.stringify(result)}\n\nСкажи ему это коротко, своими словами и на том же языке, числа возьми отсюда и не меняй. reports — то, о чём он спросил. problems — чего не вышло. frozen_now — столько из этих денег ты сразу заморозил под цель.`;
     return (await openai.ask(rules, `${message}\n\n${done}`, SAY, { timeout: PATIENCE_MS, ...options })).say;
   };
-  return { actions, say, seen, next };
+  return { actions, say, seen, matters, next };
 }
 
 // Разговор начинает он сам. Вернёт только слова

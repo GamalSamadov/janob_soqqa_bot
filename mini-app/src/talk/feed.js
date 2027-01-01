@@ -2,6 +2,8 @@
 import { useMemo, useRef, useSyncExternalStore } from 'react';
 import { request } from '../api';
 import { useApp } from '../context';
+import { t } from '../i18n';
+import { vibrate } from '../telegram';
 
 // older — с какого сообщения начинается прежний разговор, waiting — сколько раз помощник ещё должен ответить
 let feed = { messages: [], older: null, isLoaded: false, waiting: 0 };
@@ -23,6 +25,7 @@ export const useFeed = () => useSyncExternalStore(subscribe, () => feed);
 const swap = (id, messages, part) => set({ ...part, messages: feed.messages.flatMap((message) => (message.id === id ? messages : [message])) });
 
 let drafts = 0;
+let turn = Promise.resolve(); // сказанное уходит по порядку, даже если вторую фразу распознали раньше первой
 
 function talkOf(app) {
   const quietly = async (work) => {
@@ -32,6 +35,13 @@ function talkOf(app) {
       app.current.notify({ text: error.message });
       return null;
     }
+  };
+
+  // Слов нет — null
+  const hear = async (wav, isSilenceFine) => {
+    const heard = await quietly(() => request('POST', '/chat/hear', wav));
+    if (heard && !heard.text && !isSilenceFine) app.current.notify({ text: t.notHeard });
+    return heard?.text || null;
   };
 
   return {
@@ -47,15 +57,31 @@ function talkOf(app) {
     }),
 
     // Свои слова видны сразу. Ответ приходит вместе со свежими деньгами, вернётся он же, а если не вышло — null.
-    // wav — сказанное голосом: сначала станет словами. aloud — ответ прозвучит вслух
-    say: async ({ text = '', wav, photo, preview, aloud = false }) => {
-      const draft = { id: `draft-${drafts += 1}`, mine: true, text, spoken: Boolean(wav), photo: preview, receipt: [] };
+    // wav — сказанное голосом: сначала станет словами. aloud — ответ прозвучит вслух, live — прямо в живом разговоре:
+    // там тишина и эхо (isEcho) не ошибка, их просто пропускаем
+    say: async ({ text = '', wav, photo, preview, spoken = Boolean(wav), aloud = false, live = false, isEcho = () => false }) => {
+      const draft = { id: `draft-${drafts += 1}`, mine: true, text, spoken, photo: preview, receipt: [] };
       set({ messages: [...feed.messages, draft], waiting: feed.waiting + 1 });
-      const heard = wav ? await quietly(() => request('POST', '/chat/hear', wav)) : { text };
-      if (heard?.text && wav) swap(draft.id, [{ ...draft, text: heard.text }]);
-      const next = heard && await app.current.change('POST', '/chat', { text: heard.text, spoken: draft.spoken, aloud, photo, preview });
+      const before = turn;
+      const answer = (async () => {
+        const words = wav ? await hear(wav, live) : text;
+        await before;
+        if (words === null || (wav && isEcho(words))) return null;
+        if (wav) swap(draft.id, [{ ...draft, text: words }]);
+        const reply = await app.current.change('POST', '/chat', { text: words, spoken, aloud, live, photo, preview }, true);
+        if (reply?.messages.at(-1).receipt.length) vibrate('success'); // толчок — деньги записаны, а не просто ответ
+        return reply;
+      })();
+      turn = answer.catch(() => {});
+      const next = await answer;
       swap(draft.id, next ? next.messages : [], { waiting: feed.waiting - 1 });
-      return next && next.messages.at(-1);
+      return next;
+    },
+
+    // Голос ответил сам: в чате остаются его слова
+    rewrite: async (id, text) => {
+      const next = await request('PUT', `/chat/${id}`, { text }).catch(() => null);
+      if (next) swap(id, next.messages);
     },
 
     startNew: async () => {

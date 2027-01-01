@@ -56,5 +56,9 @@ router.post('/chat', reply(chat.send));
 router.post('/chat/hear', express.raw({ type: 'audio/*', limit: '20mb' }), chat.hearWords);
 router.post('/chat/new', reply(chat.startNew));
 router.post('/chat/:id/undo', reply(chat.undoMessage));
+router.put('/chat/:id', chat.rewrite);
+router.post('/chat/speak', chat.readAloud);
+router.post('/live', chat.startLive);
+router.post('/live/state', chat.noteLive);
 
 module.exports = router;

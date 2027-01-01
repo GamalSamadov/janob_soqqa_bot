@@ -12,12 +12,13 @@ if (!process.env.TEST_DATABASE_URL) {
   return;
 }
 
-const { TZ, today, telegram, person, open, balances, deliver, say, press, buttons, button, edited, runAt } = require('./app');
+const { TZ, today, telegram, urlOf, person, open, balances, deliver, say, press, buttons, button, edited, runAt } = require('./app');
 const config = require('../src/config/default');
 const { prisma } = require('../src/database/connection');
 const { SCHEMA } = require('../src/core/assistant');
 const { settled } = require('../src/core/talk');
 const h = require('../src/core/helpers');
+const { LANGUAGES } = require('../src/i18n');
 
 const KEY = `sk-${'k'.repeat(40)}`;
 const realFetch = global.fetch;
@@ -58,6 +59,7 @@ test.before(() => {
     asked.push(request);
     if (refusal && (refusal.only || request.path) === request.path) return Response.json({ error: { code: refusal.code, message: KEY } }, { status: refusal.status });
     if (request.path === '/audio/transcriptions') return Response.json({ text: heard });
+    if (request.path === '/live/sessions') return Response.json({ session: { id: 'live_1' }, transport: { type: 'webrtc', sdp: 'ответ' } });
     if (request.path === '/audio/speech') return new Response(`звук: ${JSON.parse(options.body).input}`);
     const reply = await answerOf(JSON.parse(options.body));
     const part = (phase, content) => ({ type: 'message', phase, content: [{ type: 'output_text', text: content }] });
@@ -711,4 +713,63 @@ test('чат: голос, снимок и сбой', async () => {
   assert.equal((await me.get('/chat')).body.messages.length, 2);
   config.openaiKey = '';
   assert.equal((await me.post('/chat', { text: 'кола 12' })).status, 502);
+});
+
+const health = async () => (await realFetch(urlOf('/api/health'))).json();
+
+test('живой разговор: открыть линию, сказать, что вышло, и оставить в чате слова голоса', async () => {
+  const me = await owner({ title: 'Uzcard', balance: 1234567 });
+  await me.post('/debts', { title: 'Акмаль', amount: 500, currency: 'USD' });
+  const { ru } = LANGUAGES;
+  const first = await me.post('/live', { sdp: 'предложение' });
+  assert.deepEqual([first.status, first.body.sdp, ru.live.hello.includes(first.body.hello)], [200, 'ответ', true]);
+
+  brain = () => ({ say: 'Слушаю' });
+  const typed = (await me.post('/chat', { text: 'привет' })).body.messages;
+  // только что говорили: здороваться заново не нужно
+  assert.ok(ru.live.again.includes((await me.post('/live', { sdp: 'предложение' })).body.hello));
+  const { session, transport } = JSON.parse(asked.at(-1).body);
+  assert.deepEqual(transport, { type: 'webrtc', sdp: 'предложение' });
+  assert.deepEqual([session.model, session.audio.output.voice, session.delegation.type], ['gpt-live-1.2', 'cedar', 'client']);
+  // имена он знает, а суммы нет: они устаревают прямо во время разговора
+  assert.match(session.instructions, /Uzcard[\s\S]*Акмаль/);
+  assert.doesNotMatch(session.instructions, /1234567|500/);
+  assert.deepEqual(session.input.map(({ role, content: [{ type, text }] }) => [role, type, text]), [['user', 'input_text', 'привет'], ['assistant', 'output_text', 'Слушаю']]);
+
+  // просто болтовня: голос ответил сам, и в чате остаются его слова
+  const words = { spoken: true, aloud: true, live: true };
+  let how;
+  brain = (data) => { how = data.how; return { matters: false, say: 'Нормально' }; };
+  const { matters, messages: [question, answer] } = (await me.post('/chat', { text: 'как дела', ...words })).body;
+  assert.deepEqual([how, matters], ['live', false]);
+  assert.deepEqual(said((await me.put(`/chat/${answer.id}`, { text: 'Отлично, брат!' })).body), [['он', 'Отлично, брат!']]);
+  assert.deepEqual(said((await me.get('/chat')).body).slice(-2), [['я', 'как дела'], ['он', 'Отлично, брат!']]);
+  // переписать можно только то, что он сказал вслух
+  for (const { id } of [question, typed[1]]) assert.equal((await me.put(`/chat/${id}`, { text: 'другое' })).status, 404);
+  assert.equal((await person().put(`/chat/${answer.id}`, { text: 'другое' })).status, 404);
+  // записал деньги — об этом он говорит всегда
+  brain = () => ({ matters: false, actions: [act('record', { kind: 'extra', title: 'Кола', amount: 12000, currency: 'UZS', date: today })], say: 'Записал' });
+  assert.equal((await me.post('/chat', { text: 'кола 12', ...words })).body.matters, true);
+
+  // тишина — не ошибка: в живом разговоре её просто пропускают
+  heard = '';
+  assert.deepEqual((await me.send('/chat/hear', Buffer.from('шум'), 'audio/wav')).body, { text: '' });
+});
+
+test('живой разговор: линии нет — слова озвучивает сервер, а причина видна снаружи', async () => {
+  const me = await owner({ title: 'Uzcard' });
+  await me.patch('/settings', { assistantVoice: 'female' });
+  assert.deepEqual(await me.post('/chat/speak', { text: 'Привет' }), { status: 200, body: 'звук: Привет' });
+  const { voice: who, response_format: format } = JSON.parse(asked.at(-1).body);
+  assert.deepEqual([who, format], ['marin', 'mp3']);
+  assert.equal((await me.post('/chat/speak', { text: ' ' })).status, 400);
+
+  await me.post('/live', { sdp: 'предложение' });
+  assert.deepEqual(await health(), { ok: true, voice: true, live: 'opened' });
+  await me.post('/live/state', { state: 'failed late' });
+  await me.post('/live/state', { state: '<b>чужое</b>' });
+  assert.equal((await health()).live, 'failed late');
+  refusal = { status: 429, code: 'insufficient_quota' };
+  assert.equal((await me.post('/live', { sdp: 'предложение' })).status, 502);
+  assert.match((await health()).live, /^refused \w+$/);
 });

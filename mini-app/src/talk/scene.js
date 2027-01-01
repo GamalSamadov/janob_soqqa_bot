@@ -35,7 +35,7 @@ vec3 surface(float a, float v) {
   float t = uTime;
   float r = .735 + .022 * sin(2. * a + phase + t * .31);
   // голос бежит по кольцу волнами
-  r += uLevel * (.05 * sin(3. * a + phase + t * 4.1) + .03 * sin(5. * a - phase * 2. - t * 6.3));
+  r += uLevel * (.042 * sin(3. * a + phase + t * 4.1) + .02 * sin(5. * a - phase * 2. - t * 6.3));
   vec3 out_ = vec3(cos(a), sin(a), 0.);
   float twist = phase + 1.05 * sin(a + phase * 1.3 + t * .37) + uLevel * .4 * sin(2. * a + t * 3.);
   float w = uShape.w * (1. + .3 * sin(a + phase * 2.1 - t * .41)) * (1. + .3 * uLevel);
@@ -91,7 +91,7 @@ void main() {
   vec3 light = tint * alpha;
   light += mix(LIME, WHITE, .3 + .7 * uWhite) * (rim + back * .45);
   alpha = min(.92, alpha + rim * .35);
-  color = vec4(light * (1. + .3 * uLevel), alpha) * inside;
+  color = vec4(light * (1. + .1 * uLevel), alpha) * inside;
 }`;
 
 const SPARK_VERTEX = `${COMMON}
@@ -259,7 +259,7 @@ export function createScene(canvas) {
     clear(null, canvas.width, canvas.height);
     glow.use();
     gl.bindTexture(gl.TEXTURE_2D, first.image);
-    gl.uniform1f(glow.at.uPower, power * (0.85 + 0.6 * look.level));
+    gl.uniform1f(glow.at.uPower, power * (0.85 + 0.3 * look.level));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     drawRibbons(look);
 

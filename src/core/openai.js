@@ -8,6 +8,7 @@ const API = 'https://api.openai.com/v1';
 const SPEECH_MODEL = 'gpt-transcribe';
 const TEXT_MODEL = 'gpt-6-luna';
 const VOICE_MODEL = 'gpt-4o-mini-tts-2025-12-15';
+const LIVE_MODEL = 'gpt-live-1.2';
 const ATTEMPTS = 2;
 
 // ИИ не ответил. Как и у InputError, message — ключ из errors в src/i18n
@@ -86,6 +87,12 @@ function speak(text, { voice, manner, format = 'opus', ...options }) {
   return call('/audio/speech', { model: VOICE_MODEL, voice, input: text, instructions: manner, response_format: format }, { timeout: 30000, binary: true, ...options });
 }
 
+// Живой разговор: телефон прислал своё предложение WebRTC (sdp), OpenAI отвечает своим, дальше звук идёт между ними напрямую
+async function openLive(session, sdp) {
+  const { transport } = await call('/live/sessions', { session, transport: { type: 'webrtc', sdp } }, { timeout: 8000 });
+  return transport.sdp;
+}
+
 // ── Ключ ───────────────────────────────────────────────────────
 // Секунда тишины в формате WAV: 16 кГц, 16 бит, моно
 function silence() {
@@ -119,4 +126,4 @@ function disconnect() {
   config.openaiKey = '';
 }
 
-module.exports = { AiError, transcribe, ask, speak, connect, disconnect };
+module.exports = { AiError, LIVE_MODEL, transcribe, ask, speak, openLive, connect, disconnect };

@@ -46,6 +46,7 @@ function Connect() {
         </Field>
         <Submit disabled={!key.trim()}>{busy ? t.checkingKey : t.connect}</Submit>
       </form>
+      <p className="hint">{t.livePrice}</p>
       <p className="hint">{t.privacy}</p>
     </>
   );
@@ -68,6 +69,7 @@ function Connected() {
           ))}
         </section>
       ) : <p className="hint">{t.memoryEmpty}</p>}
+      <p className="hint">{t.livePrice}</p>
       <p className="hint">{t.privacy}</p>
       {!voice.fixed && <DeleteButton label={t.disconnect} sure={t.disconnectSure} onDelete={() => change('DELETE', '/voice')} />}
     </>

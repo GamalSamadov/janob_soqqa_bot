@@ -34,16 +34,17 @@ function resultOf({ reports, frozen, problems }, t) {
   };
 }
 
-// text — что сказал или написал человек. spoken — сказал голосом. aloud — ответ прозвучит вслух.
+// text — что сказал или написал человек. spoken — сказал голосом. aloud — ответ прозвучит вслух, live — прямо в живом разговоре.
 // photo — { full, small }: снимок для ИИ и уменьшенный для разговора. batch — номер сообщения в боте, без него он берётся из разговора.
-// Возвращает ответ (say) и всё, что по этим словам записано
-async function talk({ id }, { text, spoken = false, aloud = spoken, photo, batch, source = 'app' }) {
+// Возвращает ответ (say) и всё, что по этим словам записано. matters — ответ стоит сказать, даже если голос уже откликнулся сам
+async function talk({ id }, { text, spoken = false, aloud = spoken, live = false, photo, batch, source = 'app' }) {
   // пока ждали очереди, прошлые слова могли поменять и имя, и язык
   const user = await User.findById(id);
   const heard = await Message.create({ userId: id, role: 'user', text, spoken, photo: photo?.small });
   // номера сообщений бота положительные: эти с ними не совпадут
   const number = batch ?? -heard.id;
-  const { actions, say, seen, next } = await assistant.understand(user, text, { how: aloud ? 'voice' : 'text', photo: photo?.full, before: heard.id }).catch(async (error) => {
+  const how = (live && 'live') || (aloud ? 'voice' : 'text');
+  const { actions, say, seen, matters, next } = await assistant.understand(user, text, { how, photo: photo?.full, before: heard.id }).catch(async (error) => {
     // ответа не будет: эти слова ещё повторят
     await Message.remove(heard.id);
     throw error;
@@ -69,7 +70,8 @@ async function talk({ id }, { text, spoken = false, aloud = spoken, photo, batch
   const answer = await Message.create({
     userId: id, role: 'assistant', text: words, spoken: aloud, receipt: receipt.length ? receipt : undefined, batch: isMade ? number : null,
   });
-  return { ...done, heard, answer, say: words, made, reports, t, isTouched: receipt.length > 0 };
+  const isTouched = receipt.length > 0;
+  return { ...done, heard, answer, say: words, made, reports, t, isTouched, matters: Boolean(matters) || isTouched || Object.keys(result).length > 0 };
 }
 
 // Под ответом нажали кнопку, и записанное изменилось: в разговоре оно тоже должно быть новым

@@ -7,6 +7,7 @@ const { webhookCallback, GrammyError, HttpError } = require('grammy');
 const config = require('./config/default');
 const bot = require('./core/bot');
 const { InputError } = require('./core/input');
+const { getState } = require('./core/live');
 const { findPicture } = require('./core/pictures');
 const { textsFor } = require('./i18n');
 const clientRoutes = require('./routes/client.routes');
@@ -35,7 +36,7 @@ const app = express();
 app.use(compression());
 app.use(express.json({ limit: '1mb' }));
 
-app.get('/api/health', (req, res) => res.json({ ok: true }));
+app.get('/api/health', (req, res) => res.json({ ok: true, voice: Boolean(config.openaiKey), live: getState() }));
 if (config.serverUrl) {
   app.use('/token', tokenRoutes);
 }

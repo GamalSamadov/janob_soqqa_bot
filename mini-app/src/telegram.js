@@ -11,15 +11,25 @@ export function initTelegram() {
   if (!tg) return;
   tg.ready();
   tg.expand();
+  paintTelegram(BACKGROUND);
   try {
-    tg.setHeaderColor(BACKGROUND);
-    tg.setBackgroundColor(BACKGROUND);
-    tg.setBottomBarColor?.(BACKGROUND);
     tg.disableVerticalSwipes?.();
     openFullscreen();
   } catch {
     // старые версии Telegram не поддерживают эти методы
   }
+}
+
+// Шапка Telegram и полоска снизу — под цвет экрана. Вернёт, как всё поставить обратно
+export function paintTelegram(color) {
+  try {
+    tg.setHeaderColor(color);
+    tg.setBackgroundColor(color);
+    tg.setBottomBarColor?.(color);
+  } catch {
+    // старые версии Telegram не поддерживают эти методы
+  }
+  return () => color !== BACKGROUND && paintTelegram(BACKGROUND);
 }
 
 // На телефоне убираем шапку Telegram: от неё остаются только кнопки «Закрыть» и «⋯», место под них — в styles.css.

@@ -36,7 +36,8 @@ function person({ stranger = false } = {}) {
       headers: { 'Content-Type': 'application/json', Authorization: `tma ${initData(id)}`, 'X-Timezone': TZ, ...headers },
       body: Buffer.isBuffer(body) ? body : body && JSON.stringify(body),
     });
-    return { status: res.status, body: await res.json() };
+    const isJson = res.headers.get('content-type')?.includes('json');
+    return { status: res.status, body: await (isJson ? res.json() : res.text()) };
   };
   return {
     id,
