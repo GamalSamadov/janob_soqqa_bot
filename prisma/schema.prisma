@@ -35,6 +35,11 @@ model User {
   lastReminderDate  String?
   lastWeeklyReport  String?
   lastMonthlyReport String?
+  // Помощник (src/core/assistant.js): как его зовут, каким голосом говорит и какую часть дохода сам замораживает под цели
+  assistantName     String? // null — как бота
+  assistantVoice    String        @default("male") // male | female
+  freezePercent     Int           @default(50) // 0 — сам не замораживает
+  chatFrom          DateTime? // с этого момента идёт новый разговор, прошлый в приложении свёрнут
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   accounts          Account[]
@@ -44,6 +49,8 @@ model User {
   payments          Payment[]
   goals             Goal[]
   debts             Debt[]
+  facts             Fact[]
+  messages          Message[]
 
   // Поля прежних версий: новый код их не читает. Удалить отдельной миграцией, когда откат уже не понадобится
   balance        Float?
@@ -165,6 +172,7 @@ model Goal {
   title        String
   amount       Float
   currency     String        @default("UZS")
+  position     Int? // место по важности, 0 — самая важная; null — ещё не расставляли, такие идут в конце
   doneAt       DateTime? // куплено
   batch        Int? // как в Transaction
   createdAt    DateTime      @default(now())
@@ -242,4 +250,35 @@ model Transaction {
   @@index([goalId])
   @@index([debtId])
   @@index([accountId])
+}
+
+// Что помощник запомнил о человеке: чем зарабатывает, кто есть кто, о чём договорились
+model Fact {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  about     String // см. ABOUT в src/core/memory.js
+  text      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+// Разговор с помощником: в боте, в приложении и голосом. Он один на всех
+model Message {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      String // user | assistant
+  text      String
+  spoken    Boolean  @default(false) // сказано голосом
+  photo     Bytes? // уменьшенный снимок, который прислали: чек или экран банка
+  seen      String? // что на нём было: по маленькому снимку этого уже не прочитать
+  receipt   Json? // что записано по этим словам: строки, как их видно в чате
+  batch     Int? // как в Transaction
+  undone    Boolean  @default(false) // записанное отменили
+  createdAt DateTime @default(now())
+
+  @@index([userId, id])
 }

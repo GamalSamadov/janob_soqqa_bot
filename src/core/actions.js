@@ -1,4 +1,4 @@
-// Выполняет то, что ИИ понял из сообщения: список действий описан в assistant.js.
+// Выполняет то, что решил помощник: список действий описан в assistant.js.
 // Каждое сохраняется отдельно: если одно не получилось, остальные всё равно записаны
 const { prisma } = require('../database/connection');
 const Category = require('../models/Category');
@@ -8,16 +8,23 @@ const { textsFor } = require('../i18n');
 const { LETTERS } = require('./assistant');
 const accounts = require('./accounts');
 const debts = require('./debts');
+const { freezeIncome } = require('./freeze');
 const ledger = require('./ledger');
+const { remember, forget } = require('./memory');
 const plans = require('./plans');
 const { saveSettings } = require('./settings');
 const { InputError } = require('./input');
-const { debtKinds, kindOf, titleOf } = require('./kinds');
+const { debtKinds, isIncoming, kindOf, titleOf } = require('./kinds');
 
 const FIELDS = { c: 'categoryId', p: 'paymentId', g: 'goalId', d: 'debtId' };
 // Сначала то, на что могут сослаться остальные действия
 const FIRST = ['settings', 'new_account', 'new_payment', 'new_goal', 'new_debt'];
 const orderOf = ({ type }) => (FIRST.includes(type) ? FIRST.indexOf(type) : FIRST.length);
+
+const REMOVERS = {
+  r: ledger.remove, t: accounts.removeTransfer, a: accounts.closeAccount, p: plans.removePayment, g: plans.removeGoal, d: debts.removeDebt,
+};
+const isIncome = (tx) => tx.kind === 'income' && isIncoming(tx) && Boolean(tx.accountId);
 
 const isNamed = (value) => value !== null && value !== undefined;
 const named = (fields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => isNamed(value)));
@@ -33,10 +40,12 @@ function withoutTwins(actions) {
 }
 
 // options: source и batch, как в ledger.js. Возвращает пользователя с новыми настройками и то, чего не найти по batch:
-// changed и removed — [['record', запись], …], reports — о чём спросили, failed — ключи ошибок
+// changed и removed — [['record', запись], …], reports — о чём спросили, failed — ключи ошибок,
+// frozen — запись о том, что из пришедших денег сразу отложено на цель
 async function perform(user, actions, options) {
   const t = textsFor(user.language);
-  const done = { user, changed: [], removed: [], reports: [], settings: {}, failed: [] };
+  const done = { user, changed: [], removed: [], reports: [], failed: [], frozen: null };
+  const incomes = []; // пришедшие деньги, про которые стало известно, на какой они счёт
   const queue = withoutTwins(actions).sort((a, b) => orderOf(a) - orderOf(b));
   const made = new Map(); // new1 → a17
   let planned = false;
@@ -78,11 +87,16 @@ async function perform(user, actions, options) {
   const setBalance = (id, balance) => isNamed(balance) && queue.push({ type: 'balance', id, balance });
 
   const handlers = {
-    async settings({ language, currency, reminder_time: reminderTime, reminders_on: remindersOn }) {
-      const changes = named({ language, currency, reminderTime, remindersOn });
-      done.user = await saveSettings(done.user, changes);
-      Object.assign(done.settings, changes);
+    async settings({ reminder_time: reminderTime, reminders_on: remindersOn, name, voice, freeze_percent: freezePercent, ...fields }) {
+      const changes = { ...fields, reminderTime, remindersOn, assistantName: name, assistantVoice: voice, freezePercent };
+      done.user = await saveSettings(done.user, named(changes));
       planned = true;
+    },
+    async remember({ id, ...fact }) {
+      await remember(user, { ...fact, id: idOf('fact', id) });
+    },
+    async forget({ id }) {
+      await forget(user, idOf('fact', id));
     },
     async new_account({ ref, balance, main, ...body }) {
       const account = await accounts.createAccount(user, { ...body, isMain: main }, options);
@@ -104,8 +118,9 @@ async function perform(user, actions, options) {
     async record({ kind, target, title, amount, currency, account, note, date }) {
       const what = await targetOf({ kind, target, title });
       const money = what.paymentId && !amount ? await plans.findPayment(user, what.paymentId) : { amount, currency };
-      const input = { ...what, amount: money.amount, currency: money.currency, accountId: idOf('account', account), note, date };
-      await ledger.record(user, input, options);
+      const input = { ...what, amount: money.amount, currency: money.currency, accountId: idOf('account', account), asking: true, note, date };
+      const tx = await ledger.record(user, input, options);
+      if (isIncome(tx)) incomes.push(tx);
       planned ||= Boolean(what.paymentId || what.debtId);
     },
     async transfer({ from, to, ...body }) {
@@ -123,6 +138,8 @@ async function perform(user, actions, options) {
         currency: old.currency, date: old.date, note: old.note, ...named(fields),
       });
       done.changed.push(['record', tx]);
+      // ответил, куда пришли деньги
+      if (isIncome(tx) && !old.accountId) incomes.push(tx);
       planned ||= Boolean(old.paymentId || old.debtId || tx.paymentId || tx.debtId);
     },
     async change_account({ id: ref, balance, main, ...fields }) {
@@ -139,11 +156,18 @@ async function perform(user, actions, options) {
       done.changed.push(['payment', await plans.updatePayment(user, old.id, body)]);
       planned = true;
     },
-    async change_goal({ id: ref, done: bought, ...fields }) {
+    async change_goal({ id: ref, done: bought, title, amount, account }) {
       const goal = await plans.findGoal(user, idOf('goal', ref));
-      const updated = await plans.updateGoal(user, goal.id, { ...goal, ...named(fields) });
-      if (bought) await ledger.completeGoal(user, goal.id);
+      // купленное могло стоить и другие деньги: это уже не новая цена цели, а покупка
+      const updated = await plans.updateGoal(user, goal.id, { ...goal, ...named({ title, amount: bought ? null : amount }) });
+      if (bought) await ledger.completeGoal(user, goal.id, { price: amount, accountId: idOf('account', account) });
       done.changed.push(['goal', { ...updated, doneAt: bought }]);
+    },
+    async order_goals({ order }) {
+      await plans.orderGoals(user, order.map((ref) => idOf('goal', ref)));
+    },
+    async unfreeze({ goal, amount }) {
+      await ledger.release(user, idOf('goal', goal), amount);
     },
     async change_debt({ id: ref, done: closed, ...fields }) {
       const id = idOf('debt', ref);
@@ -153,8 +177,13 @@ async function perform(user, actions, options) {
       planned = true;
     },
     async remove({ id: ref }) {
-      if (parse(ref).letter === LETTERS.transfer) done.removed.push(['transfer', await accounts.removeTransfer(user, idOf('transfer', ref))]);
-      else done.removed.push(['record', await ledger.remove(user, idOf('record', ref))]);
+      const { letter, id } = parse(ref);
+      const remover = REMOVERS[letter];
+      if (!remover) throw new InputError('record', 404);
+      const row = await remover(user, id);
+      // остальное человек подтвердил вслух, и отменить его нельзя: в записанном показывать нечего
+      if (letter === LETTERS.record) done.removed.push(['record', row]);
+      if (letter === LETTERS.transfer) done.removed.push(['transfer', row]);
       planned = true;
     },
 
@@ -173,6 +202,7 @@ async function perform(user, actions, options) {
       done.failed.push(error.message);
     }
   }
+  done.frozen = await freezeIncome(done.user, incomes, options);
   // Расписание само зависит от бота, поэтому берём его, когда всё уже загружено
   if (planned) require('./scheduler').refreshSchedule();
   return done;

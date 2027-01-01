@@ -64,11 +64,15 @@ const from = (id, language_code) => ({ id, is_bot: false, first_name: 'Тест'
 const chat = (id) => ({ id, type: 'private', first_name: 'Тест' });
 const message = (id, fields, language) => update({ message: { message_id: 1, date: 1, from: from(id, language), chat: chat(id), ...fields } });
 
+// То, что бот сказал: текстом или голосовым с подписью
+const spoken = () => telegram.sent.filter(({ method }) => ['sendMessage', 'sendVoice'].includes(method))
+  .map(({ payload }) => (payload.voice ? { ...payload, text: payload.caption, aloud: true } : payload));
+
 // Возвращает то, что бот ответил
 async function handle(incoming) {
   telegram.sent = [];
   await bot.handleUpdate(incoming);
-  return telegram.sent.filter((call) => call.method === 'sendMessage').map((call) => call.payload);
+  return spoken();
 }
 const deliver = (id, fields, language) => handle(message(id, fields, language));
 
@@ -92,7 +96,10 @@ async function press(id, data, under = { text: 'x' }) {
 
 const buttons = ({ reply_markup: markup }) => markup?.inline_keyboard?.flat() || [];
 const button = (reply, text) => buttons(reply).find((b) => b.text === text).callback_data;
-const edited = (calls) => calls.find((call) => call.method === 'editMessageText').payload;
+const edited = (calls) => {
+  const { payload } = calls.find(({ method }) => ['editMessageText', 'editMessageCaption'].includes(method));
+  return { ...payload, text: payload.text ?? payload.caption };
+};
 
 // Меняет пользователя в базе, запускает расписание и возвращает то, что бот написал сам
 async function runAt(fields, id) {
@@ -100,13 +107,13 @@ async function runAt(fields, id) {
   await prisma.user.update({ where: { telegramId: BigInt(id) }, data: fields });
   refreshSchedule();
   await tick();
-  return telegram.sent.filter((c) => c.method === 'sendMessage' && c.payload.chat_id === id).map((c) => c.payload);
+  return spoken().filter(({ chat_id: to }) => to === id);
 }
 
 // ── До и после всех тестов файла ──
 const RESULTS = {
   sendMessage: ({ chat_id: id, text }) => ({ message_id: 1, date: 1, chat: { id, type: 'private' }, text }),
-  getFile: ({ file_id: id }) => ({ file_id: id, file_path: `voice/${id}.oga` }),
+  getFile: ({ file_id: id }) => ({ file_id: id, file_path: id.includes('.') ? `photos/${id}` : `voice/${id}.oga` }),
 };
 
 test.before(async () => {

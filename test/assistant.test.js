@@ -1,4 +1,4 @@
-// Голосовые и разговор с ИИ. Вместо OpenAI отвечает сам тест: что расслышано (heard) и что из этого понято (brain)
+// Помощник: голосовые, разговор, память. Вместо OpenAI отвечает сам тест: что расслышано (heard) и что из этого понято (brain)
 require('./env');
 
 const test = require('node:test');
@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 if (!process.env.TEST_DATABASE_URL) {
-  test('Голосовые и ИИ', { skip: 'не указан TEST_DATABASE_URL' }, () => {});
+  test('Помощник', { skip: 'не указан TEST_DATABASE_URL' }, () => {});
   return;
 }
 
@@ -16,15 +16,16 @@ const { TZ, today, telegram, person, open, balances, deliver, say, press, button
 const config = require('../src/config/default');
 const { prisma } = require('../src/database/connection');
 const { SCHEMA } = require('../src/core/assistant');
-const { settled } = require('../src/controllers/assistantController');
+const { settled } = require('../src/core/talk');
 const h = require('../src/core/helpers');
 
 const KEY = `sk-${'k'.repeat(40)}`;
 const realFetch = global.fetch;
 let asked = [];
 let heard = '';
+// (data, text) — понять слова; (data, text, result) — сказать о том, что получилось; (data) — заговорить самому
 let brain = () => ({});
-let refusal = null;
+let refusal = null; // { status, code, only } — only: на какой запрос OpenAI ответит отказом
 
 // В ответе по схеме есть все поля, незаполненные — null
 function act(type, fields) {
@@ -40,6 +41,14 @@ async function owner(...accounts) {
   return Object.assign(me, { ids: await open(me, ...accounts) });
 }
 
+async function answerOf({ input }) {
+  const { content } = input[1];
+  const all = typeof content === 'string' ? content : content[0].text;
+  const [, data = '{}', rest = ''] = all.match(/^data:\n(.*)\n\n([\s\S]*)$/) || [];
+  const [, text, result] = rest.match(/^Человек говорит:\n([\s\S]*?)(?:\n\nТы хотел сказать: [\s\S]*получилось:\n(.*)[\s\S]*)?$/) || [];
+  return { actions: [], say: 'Окей', ...(await brain(JSON.parse(data), text, result && JSON.parse(result))) };
+}
+
 test.before(() => {
   global.fetch = async (url, options) => {
     const address = String(url);
@@ -47,13 +56,12 @@ test.before(() => {
     if (!address.startsWith('https://api.openai.com/')) return realFetch(url, options);
     const request = { path: address.split('/v1')[1], key: options.headers.Authorization, body: options.body };
     asked.push(request);
-    if (refusal) return Response.json({ error: { code: refusal.code, message: KEY } }, { status: refusal.status });
+    if (refusal && (refusal.only || request.path) === request.path) return Response.json({ error: { code: refusal.code, message: KEY } }, { status: refusal.status });
     if (request.path === '/audio/transcriptions') return Response.json({ text: heard });
-    const { input } = JSON.parse(options.body);
-    const [, data, text] = input[1].content.match(/^data:\n(.*)\n\nЧеловек говорит:\n([\s\S]*)$/) || [null, '{}'];
-    const reply = { actions: [], answer: null, ...(await brain(JSON.parse(data), text)) };
-    const say = (phase, content) => ({ type: 'message', phase, content: [{ type: 'output_text', text: content }] });
-    return Response.json({ status: 'completed', output: [{ type: 'reasoning' }, say('commentary', 'думаю'), say('final_answer', JSON.stringify(reply))] });
+    if (request.path === '/audio/speech') return new Response(`звук: ${JSON.parse(options.body).input}`);
+    const reply = await answerOf(JSON.parse(options.body));
+    const part = (phase, content) => ({ type: 'message', phase, content: [{ type: 'output_text', text: content }] });
+    return Response.json({ status: 'completed', output: [{ type: 'reasoning' }, part('commentary', 'думаю'), part('final_answer', JSON.stringify(reply))] });
   };
 });
 test.beforeEach(() => {
@@ -67,8 +75,9 @@ test.after(() => {
 
 const idOf = (list, title) => list.find((item) => item.title === title).id;
 const categoryOf = (data, kind, name) => Object.entries(data.categories[kind]).find(([, title]) => title.startsWith(name))[0];
+const textsOf = (replies) => replies.map(({ text }) => text);
 
-test('голосовое: понять, записать, спросить о счёте, отменить', async () => {
+test('голосовое: понять, записать, ответить голосом, спросить о счёте, отменить', async () => {
   const me = await owner({ title: 'Uzcard', balance: 1000000 }, { title: 'Humo' });
   await me.post('/debts', { title: 'Акмаль', amount: 500, currency: 'USD' });
   heard = 'Бензин 150 тысяч <и> пришла зарплата, 3 миллиона';
@@ -80,68 +89,89 @@ test('голосовое: понять, записать, спросить о с
         act('record', { kind: 'extra', target: categoryOf(data, 'vital', 'Бензин'), amount: 150000, currency: 'UZS', date: today }),
         act('record', { kind: 'income', target: categoryOf(data, 'income', 'Зарплата'), amount: 3000000, currency: 'UZS', date: today }),
       ],
+      say: 'Записал <оба>. На какую карту?',
     };
   };
   const [reply, ...rest] = await voice(me.id);
   assert.equal(rest.length, 0);
 
   // речь: звук из Telegram, имена человека в подсказке
-  const [{ path: speech, key, body: form }, understanding] = asked;
-  assert.deepEqual([speech, key, understanding.path], ['/audio/transcriptions', `Bearer ${KEY}`, '/responses']);
+  const [{ path: speech, key, body: form }, understanding, speaking] = asked;
+  assert.deepEqual([speech, key, understanding.path, speaking.path], ['/audio/transcriptions', `Bearer ${KEY}`, '/responses', '/audio/speech']);
   assert.equal(form.get('file').name, 'f1.ogg');
   assert.equal(await form.get('file').text(), `https://api.telegram.org/file/bot${config.botToken}/voice/f1.oga`);
   assert.match(form.get('prompt'), /Uzcard, Humo, Акмаль/);
   // понимание: слова и всё, что нужно, чтобы понять
-  assert.equal(seen.text, heard);
+  assert.deepEqual([seen.text, seen.data.how], [heard, 'voice']);
   assert.deepEqual(seen.data.accounts.map(({ title, balance }) => [title, balance]), [['Uzcard', 1000000], ['Humo', 0]]);
   assert.deepEqual([seen.data.debts[0].title, seen.data.debts[0].left], ['Акмаль', 500]);
   assert.equal(JSON.parse(understanding.body).store, false);
+  // ответ: его же словами, мужским голосом
+  const { voice: who, input, response_format: format } = JSON.parse(speaking.body);
+  assert.deepEqual([who, input, format, reply.aloud], ['cedar', 'Записал <оба>. На какую карту?', 'opus', true]);
 
-  // группу категория знает точнее, чем ИИ: бензин — это «Важное»
-  assert.match(reply.text, /^<b>Записано<\/b>\nБензин: −150 000 сум\nЗарплата: \+3 000 000 сум\n\nUzcard: <b>850 000 сум<\/b>\n\n<b>Зарплата\. Куда пришли деньги\?<\/b>/);
-  assert.match(reply.text, /<blockquote expandable>Бензин 150 тысяч &lt;и&gt; пришла/);
+  // группу категория знает точнее, чем ИИ: бензин — это «Важное». О счёте он уже спросил сам
+  assert.equal(reply.text, 'Записал &lt;оба&gt;. На какую карту?\n\nБензин: −150 000 сум\nЗарплата: +3 000 000 сум\n\nUzcard: <b>850 000 сум</b>');
   assert.equal((await me.state()).month.sums.vital, 150000);
   assert.equal(await prisma.transaction.count({ where: { source: 'voice', user: { telegramId: BigInt(me.id) } } }), 2);
 
-  // после ответа на вопрос слова из голосового остаются под сообщением
-  const under = { text: `Записано…\n\n${heard}`, entities: [{ type: 'bold', offset: 0, length: 8 }, { type: 'expandable_blockquote', offset: 11, length: heard.length }] };
-  const done = edited(await press(me.id, button(reply, 'Uzcard'), under));
-  assert.match(done.text, /Uzcard: <b>3 850 000 сум<\/b>\n\n<blockquote expandable>Бензин 150 тысяч &lt;и&gt; пришла зарплата, 3 миллиона<\/blockquote>$/);
+  // под голосовым меняется подпись, а в разговоре — то, что записано
+  const done = edited(await press(me.id, button(reply, 'Uzcard'), { voice: { file_id: 'v', file_unique_id: 'v', duration: 2 }, caption: 'x' }));
+  assert.match(done.caption, /^<b>Записано<\/b>\nБензин.*\nЗарплата: \+3 000 000 сум\n\nUzcard: <b>3 850 000 сум<\/b>$/);
+  brain = (data) => {
+    seen = { data };
+    return {};
+  };
+  await say(me.id, 'а теперь?');
+  assert.deepEqual(seen.data.dialog, [
+    { he: heard },
+    { you: 'Записал <оба>. На какую карту?', done: [{ what: 'saved', lines: ['Бензин: −150 000 сум, Uzcard', 'Зарплата: +3 000 000 сум, Uzcard'] }] },
+  ]);
 
   const cancelled = (await press(me.id, button(done, 'Отменить'))).at(-1).payload.text;
   assert.match(cancelled, /Отменено.*\nБензин.*\nЗарплата/);
   assert.deepEqual(balances(await me.state()), { Uzcard: 1000000, Humo: 0 });
-  await say(me.id, 'а теперь?');
-  assert.deepEqual(seen.data.dialog.map(({ said, reply: answer }) => [said, answer.split('\n')[0]]), [[heard, 'Записано'], [undefined, 'Отменено']]);
+  await say(me.id, 'и?');
+  assert.ok(seen.data.dialog[1].cancelled && !seen.data.dialog[1].done);
 });
 
 test('завести всё сразу, на другом языке, и отменить одной кнопкой', async () => {
   const me = await owner({ title: 'Uzcard', balance: 5000000 });
-  brain = (data) => ({
-    actions: [
-      act('report', { from: h.monthStart(today), to: today }),
-      act('record', { kind: 'income', title: 'Клиент', amount: 300, currency: 'USD', account: 'new1', date: today }),
-      act('transfer', { from: idOf(data.accounts, 'Uzcard'), to: 'new1', sent: 1230385, date: today }),
-      // взятое сейчас записано дважды: новым долгом и ещё приходом
-      act('record', { kind: 'loan', target: 'new4', amount: 100, currency: 'USD', account: 'new1', date: today }),
-      act('new_debt', { ref: 'new4', title: 'Саид', lent: false, amount: 100, currency: 'USD', moved: false, due: h.addDays(today, 30), date: today }),
-      act('new_goal', { ref: 'new3', title: 'Отпуск', amount: 2000, currency: 'USD' }),
-      act('new_payment', { ref: 'new2', title: 'Интернет', amount: 150000, currency: 'UZS', account: 'new1', period: 'month', next_due: h.addDays(today, 3), auto: false }),
-      act('record', { kind: 'fixed', target: 'new2', date: today, currency: 'UZS' }),
-      act('new_account', { ref: 'new1', title: 'Naqd dollar', kind: 'cash', currency: 'USD', balance: 700, main: false }),
-      act('settings', { language: 'uz', reminder_time: '21:30' }),
-    ],
-    answer: 'Yana <nima>?',
-  });
-  const [saved, notes] = await say(me.id, 'много всего');
-  assert.match(saved.text, /^<b>Yozildi<\/b>\n«Naqd dollar» hisobi\n«Интернет» to‘lovi: har oy 150 000 so‘m, muddati /);
+  let result;
+  brain = (data, text, got) => {
+    if (got) {
+      result = got;
+      return { say: 'Hammasi tayyor' };
+    }
+    return {
+      actions: [
+        act('report', { from: h.monthStart(today), to: today }),
+        act('record', { kind: 'income', title: 'Клиент', amount: 300, currency: 'USD', account: 'new1', date: today }),
+        act('transfer', { from: idOf(data.accounts, 'Uzcard'), to: 'new1', sent: 1230385, date: today }),
+        // взятое сейчас записано дважды: новым долгом и ещё приходом
+        act('record', { kind: 'loan', target: 'new4', amount: 100, currency: 'USD', account: 'new1', date: today }),
+        act('new_debt', { ref: 'new4', title: 'Саид', lent: false, amount: 100, currency: 'USD', moved: false, due: h.addDays(today, 30), date: today }),
+        act('new_goal', { ref: 'new3', title: 'Отпуск', amount: 2000, currency: 'USD' }),
+        act('new_payment', { ref: 'new2', title: 'Интернет', amount: 150000, currency: 'UZS', account: 'new1', period: 'month', next_due: h.addDays(today, 3), auto: false }),
+        act('record', { kind: 'fixed', target: 'new2', date: today, currency: 'UZS' }),
+        act('new_account', { ref: 'new1', title: 'Naqd dollar', kind: 'cash', currency: 'USD', balance: 700, main: false }),
+        act('settings', { language: 'uz', reminder_time: '21:30', freeze_percent: 0 }),
+      ],
+      say: 'щас гляну',
+    };
+  };
+  const [saved, ...rest] = await say(me.id, 'много всего');
+  assert.equal(rest.length, 0);
+  // о посчитанном он говорит вторым разом, по числам программы
+  assert.deepEqual(result.reports, [{
+    from: h.monthStart(today), to: today, currency: 'UZS', income: 3691155, spent: 150000, frozen: 0, came_from: [{ title: 'Клиент', sum: 3691155 }], spent_on: [{ title: 'Интернет', sum: 150000 }],
+  }]);
+  assert.match(saved.text, /^Hammasi tayyor\n\n<b>.*<\/b>\n\nDaromad: <b>3 691 155 so‘m<\/b>\nXarajat: <b>150 000 so‘m<\/b>\n\nИнтернет: 150 000 so‘m\n\n«Naqd dollar» hisobi\n«Интернет» to‘lovi: har oy 150 000 so‘m, muddati /);
   assert.match(saved.text, /«Отпуск» maqsadi: 2 000 \$\nQarz \(Саид\): <b>100 \$<\/b>, qaytarish: /);
   assert.match(saved.text, /Клиент: \+300 \$/);
   assert.match(saved.text, /Uzcard → Naqd dollar: 1 230 385 so‘m → 100 \$/);
   // остаток назвали на сейчас: всё, что пришло в этом же сообщении, в нём уже есть
   assert.match(saved.text, /Uzcard: <b>3 619 615 so‘m<\/b>\nNaqd dollar: <b>700 \$<\/b>/);
-  assert.match(notes.text, /endi o‘zbekcha gaplashamiz\.\n\nHar kuni soat 21:30 da/);
-  assert.match(notes.text, /Daromad: <b>3 691 155 so‘m<\/b>\nXarajat: <b>150 000 so‘m<\/b>\n\nИнтернет: 150 000 so‘m\n\nYana &lt;nima&gt;\?$/);
 
   const state = await me.state();
   assert.deepEqual([state.settings.language, state.settings.reminderTime], ['uz', '21:30']);
@@ -184,9 +214,10 @@ test('исправить, доплатить и удалить то, что уж
       act('change_debt', { id: idOf(debts, 'Банк'), title: 'Kapitalbank', done: true }),
       act('change_account', { id: idOf(accounts, 'Uzcard'), title: 'Humo', digits: '8600 0000 0000 1234', balance: 7000000 }),
     ],
+    say: 'Готово',
   });
   const [reply] = await say(me.id, 'исправь');
-  assert.match(reply.text, /<b>Записано<\/b>\nШкола: −1 800 000 сум\nДолг \(Акмаль\): −300 \$/);
+  assert.match(reply.text, /^Готово\n\n<b>Записано<\/b>\nШкола: −1 800 000 сум\nДолг \(Акмаль\): −300 \$/);
   assert.match(reply.text, /<b>Исправлено<\/b>\nКофе, с Олей: −25 000 сум\nУжин, с Олей, 20 \$: −246 077 сум\nЗарплата: \+200 \$\nПлатёж «Аренда»: 650 \$ каждый квартал, срок .*\nКуплено: iPhone\nKapitalbank: долг отдан\nСчёт «Humo •• 1234»/);
   assert.match(reply.text, /<b>Удалено<\/b>\nТакси: −40 000 сум\nUzcard → Наличные: 1 230 385 сум → 100 \$/);
   assert.match(reply.text, /Школа, следующий платёж: .*\nАкмаль: долг отдан/);
@@ -211,7 +242,7 @@ test('дано в долг: деньги ушли, но не потрачены,
     ],
   });
   const [given] = await say(me.id, 'дал Жасуру миллион в долг до десятого');
-  assert.match(given.text, /^<b>Записано<\/b>\nТебе должны \(Жасур\): <b>1 000 000 сум<\/b>, вернут .*\nДано в долг \(Жасур\): −1 000 000 сум\n\nОсталось: <b>4 000 000 сум<\/b>/);
+  assert.match(given.text, /^Окей\n\nТебе должны \(Жасур\): <b>1 000 000 сум<\/b>, вернут .*\nДано в долг \(Жасур\): −1 000 000 сум\n\nОсталось: <b>4 000 000 сум<\/b>/);
   let state = await me.state();
   assert.deepEqual(state.debts.map(({ title, lent, left, items }) => [title, lent, left, items.length]).sort(), [['Акмаль', false, 300, 0], ['Жасур', true, 1000000, 1]]);
 
@@ -233,46 +264,183 @@ test('дано в долг: деньги ушли, но не потрачены,
   assert.deepEqual([state.debts.find(({ lent }) => lent).due, state.month.sums.income, state.month.sums.returned, balances(state).Uzcard], [h.addDays(today, 40), 0, 400000, 4400000]);
 });
 
+test('куда пришли деньги, спрашивает он, даже если счёт в этой валюте один', async () => {
+  const me = await owner({ title: 'Uzcard', balance: 5000000 }, { title: 'Visa', currency: 'USD', balance: 10 });
+  await me.post('/debts', { title: 'Фаррух', lent: true, amount: 1000, currency: 'USD' });
+  brain = ({ lent: [{ id }] }) => ({ actions: [act('record', { kind: 'returned', target: id, currency: 'USD', date: today })], say: 'Красавчик. На руки или на карту?' });
+  const [asks] = await say(me.id, 'да, всё вернул');
+  assert.match(asks.text, /^Красавчик\. На руки или на карту\?\n\n/);
+  let state = await me.state();
+  assert.deepEqual([balances(state).Visa, state.unassigned.length, state.debts[0].done], [10, 1, true]);
+
+  brain = ({ records: [{ id, waits_for_account: waits }], accounts }) => ({
+    actions: waits ? [act('change_record', { id, account: idOf(accounts, 'Visa') })] : [], say: 'Всё, на визе',
+  });
+  await say(me.id, 'на визу');
+  state = await me.state();
+  assert.deepEqual([balances(state).Visa, state.unassigned.length], [1010, 0]);
+});
+
 test('валюта: общие суммы и отчёт в той, о которой просят', async () => {
   const me = await owner({ title: 'Uzcard', balance: 12303850 }, { title: 'Ziraat', currency: 'TRY', balance: 0 });
   await me.post('/records', { kind: 'extra', title: 'Кофе', amount: 123038.5 });
   let known;
-  brain = (data) => {
+  brain = (data, text, result) => {
+    if (result) return { say: `Сегодня ${result.reports.map(({ spent, currency }) => `${spent} ${currency}`).join(', ')}` };
     known = data;
     return { actions: [act('settings', { currency: 'USD' }), act('report', { from: today, to: today }), act('report', { from: today, to: today, currency: 'TRY' })] };
   };
   const [reply] = await say(me.id, 'показывай всё в долларах. сколько ушло сегодня и сколько это в лирах?');
   assert.deepEqual([known.shown_in, known.all_money.UZS, known.all_money.USD], ['UZS', 12180811, 990]);
-  assert.match(reply.text, /^Готово, общие суммы теперь показываю в долларах\.\n\n<b>.*<\/b>\n\nДоход: <b>0 \$<\/b>\nРасходы: <b>10 \$<\/b>\n\nКофе: 10 \$/);
+  assert.match(reply.text, /^Сегодня 10 USD, 517\.04 TRY\n\n<b>.*<\/b>\n\nДоход: <b>0 \$<\/b>\nРасходы: <b>10 \$<\/b>\n\nКофе: 10 \$/);
   assert.match(reply.text, /Расходы: <b>517,04 ₺<\/b>/);
   assert.equal((await me.state()).settings.currency, 'USD');
 });
 
 test('одно не получилось — остальное записано', async () => {
   const me = await owner({ title: 'Uzcard' });
-  brain = (data) => ({
-    actions: [
-      act('record', { kind: 'extra', title: 'Кофе', amount: 25000, currency: 'UZS', account: 'a1', date: today }),
-      act('record', { kind: 'extra', title: 'Кофе', amount: 25000, currency: 'UZS', account: categoryOf(data, 'extra', 'Кафе'), date: today }),
-      act('record', { kind: 'extra', title: 'Обед', amount: 45000, currency: 'UZS', date: h.addDays(today, 1) }),
-      act('new_debt', { ref: 'new1', title: '', lent: false, amount: 5, currency: 'USD', moved: false, date: today }),
-      act('record', { kind: 'extra', title: 'Чай', amount: 5000, currency: 'UZS', date: h.addDays(today, -1) }),
-    ],
-  });
-  const [saved, notes] = await say(me.id, 'кофе и чай');
-  assert.match(saved.text, new RegExp(`Чай, ${require('../src/i18n').textsFor('ru').day(h.addDays(today, -1))}: −5 000 сум`));
-  assert.match(notes.text, /^Не получилось: Напиши имя или название\. Счёт не найден\. Счёт не найден\. Эта дата ещё не наступила\.$/);
+  let result;
+  brain = (data, text, got) => {
+    if (got) {
+      result = got;
+      return { say: 'Чай записал, с остальным беда' };
+    }
+    return {
+      actions: [
+        act('record', { kind: 'extra', title: 'Кофе', amount: 25000, currency: 'UZS', account: 'a1', date: today }),
+        act('record', { kind: 'extra', title: 'Кофе', amount: 25000, currency: 'UZS', account: categoryOf(data, 'extra', 'Кафе'), date: today }),
+        act('record', { kind: 'extra', title: 'Обед', amount: 45000, currency: 'UZS', date: h.addDays(today, 1) }),
+        act('new_debt', { ref: 'new1', title: '', lent: false, amount: 5, currency: 'USD', moved: false, date: today }),
+        act('record', { kind: 'extra', title: 'Чай', amount: 5000, currency: 'UZS', date: h.addDays(today, -1) }),
+      ],
+      say: 'Записал.',
+    };
+  };
+  const [saved] = await say(me.id, 'кофе и чай');
+  assert.match(saved.text, new RegExp(`^Чай записал, с остальным беда\n\nЧай, ${require('../src/i18n').textsFor('ru').day(h.addDays(today, -1))}: −5 000 сум`));
+  assert.deepEqual(result, { problems: ['Напиши имя или название', 'Счёт не найден', 'Счёт не найден', 'Эта дата ещё не наступила'] });
+  // договорить не получилось — говорит сама программа
+  brain = (data, text, got) => {
+    if (got) throw new Error('связь пропала');
+    return { actions: [act('remove', { id: 'r0' })], say: 'Удалил.' };
+  };
+  assert.deepEqual(textsOf(await say(me.id, 'удали кофе')), ['Удалил. Запись не найдена']);
 });
 
-test('вопрос, непонятное и сбой', async () => {
+test('цели: сам замораживает часть дохода, важность меняет словами, разморозка и покупка', async () => {
+  const me = await owner({ title: 'Visa', currency: 'USD', balance: 1000 }, { title: 'Наличные', currency: 'USD' });
+  await me.post('/goals', { title: 'MacBook', amount: 1500, currency: 'USD' });
+  await me.post('/goals', { title: 'Ray-Ban', amount: 180, currency: 'USD' });
+  const frozen = (state) => Object.fromEntries(state.accounts.map(({ title, balance, frozen: aside }) => [title, [balance, aside]]));
+  let known;
+  let result;
+  const does = (...actions) => {
+    brain = (data, text, got) => {
+      if (got) result = got;
+      else known = data;
+      return { actions: got ? [] : actions.map((action) => (typeof action === 'function' ? action(data) : action)), say: got ? 'Заморозил' : 'Окей' };
+    };
+  };
+
+  // счёта не назвали: ждём ответа, и только потом морозим половину пришедшего
+  does(act('record', { kind: 'income', title: 'Клиент', amount: 400, currency: 'USD', date: today }));
+  const [asks] = await say(me.id, 'клиент заплатил 400 баксов');
+  assert.equal(asks.text.split('\n')[0], 'Окей');
+  does(({ records, accounts }) => act('change_record', { id: idOf(records, 'Клиент'), account: idOf(accounts, 'Visa') }));
+  const [onVisa] = await say(me.id, 'на визу');
+  assert.deepEqual(result, { frozen_now: '200 USD, MacBook' });
+  assert.match(onVisa.text, /^Заморозил\n\n<b>Записано<\/b>\nMacBook: −200 \$\n\n<b>Исправлено<\/b>\nКлиент: \+400 \$\n\nVisa: <b>1 200 \$<\/b>/);
+  let state = await me.state();
+  assert.deepEqual(frozen(state), { Visa: [1200, 200], 'Наличные': [0, 0] });
+  // замороженное не потрачено: оно отдельно
+  assert.deepEqual([state.month.sums.goal, state.month.sums.frozen > 0, state.goals.map(({ title, saved }) => [title, saved])], [0, true, [['MacBook', 200], ['Ray-Ban', 0]]]);
+  assert.equal(known.freeze_percent, 50);
+
+  // кнопкой — то же самое
+  does(act('record', { kind: 'income', title: 'Клиент', amount: 100, currency: 'USD', date: today }));
+  const [again] = await say(me.id, 'ещё сотня');
+  assert.match(edited(await press(me.id, button(again, 'Visa'))).text, /Клиент: \+100 \$\nMacBook: −50 \$/);
+
+  does(({ goals }) => act('order_goals', { order: [idOf(goals, 'Ray-Ban'), idOf(goals, 'MacBook')] }));
+  assert.deepEqual(textsOf(await say(me.id, 'мне очки нужнее')), ['Окей']);
+  does(({ goals }) => act('unfreeze', { goal: idOf(goals, 'MacBook'), amount: 120 }));
+  await say(me.id, 'разморозь 120');
+  assert.deepEqual(known.goals.map(({ title, saved, left }) => [title, saved, left]), [['Ray-Ban', 0, 180], ['MacBook', 250, 1250]]);
+  assert.deepEqual(frozen(await me.state()).Visa, [1370, 130]);
+
+  // купил дешевле, чем думал: лишнее вернулось
+  does(({ goals }) => act('change_goal', { id: idOf(goals, 'MacBook'), amount: 100, done: true }));
+  await say(me.id, 'взял макбук за сотню, по акции');
+  state = await me.state();
+  assert.deepEqual([frozen(state).Visa, state.goals.find(({ done }) => done).title, state.month.sums.frozen], [[1400, 0], 'MacBook', 0]);
+
+  // выключил — больше не морозит
+  does(act('settings', { freeze_percent: 0 }), ({ accounts }) => act('record', { kind: 'income', title: 'Клиент', amount: 500, currency: 'USD', account: idOf(accounts, 'Visa'), date: today }));
+  await say(me.id, 'не морозь сам. и пришло 500 на визу');
+  assert.deepEqual(frozen(await me.state()).Visa, [1900, 0]);
+});
+
+test('память и имя: запоминает молча, поправляет, забывает, отзывается на новое имя', async () => {
   const me = await owner();
-  brain = () => ({ answer: 'На ФОП 5 $' });
-  assert.deepEqual((await say(me.id, 'сколько на фопе?')).map(({ text }) => text), ['На ФОП 5 $']);
-  // суммы нет, и ИИ спрашивает о ней сам: второй раз о том же не говорим
-  brain = () => ({ actions: [act('record', { kind: 'extra', title: 'Цветы', currency: 'UZS', date: today })], answer: 'Сколько стоили цветы?' });
-  assert.deepEqual((await say(me.id, 'цветы')).map(({ text }) => text), ['Сколько стоили цветы?']);
-  brain = () => ({});
-  assert.match((await voice(me.id))[0].text, /Здесь нечего записать.*\n<code>бензин 120к/);
+  let known;
+  const does = (...actions) => {
+    brain = (data) => {
+      known = data;
+      return { actions: actions.map((action) => (typeof action === 'function' ? action(data) : action)) };
+    };
+  };
+  does(act('remember', { about: 'business', text: 'Делает сайты' }), act('remember', { about: 'people', text: 'Фаррух — брат' }), act('remember', { about: 'people', text: 'Фаррух — брат' }));
+  assert.deepEqual(textsOf(await say(me.id, 'я делаю сайты, а Фаррух мне брат')), ['Окей']);
+  does(({ memory }) => act('remember', { id: memory[0].id, about: 'business', text: 'Делает сайты и ботов' }), ({ memory }) => act('forget', { id: memory[1].id }));
+  await say(me.id, 'и ботов. а про Фарруха забудь');
+  assert.deepEqual(known.memory.map(({ about, text }) => [about, text]), [['business', 'Делает сайты'], ['people', 'Фаррух — брат']]);
+  let state = await me.state();
+  assert.deepEqual(state.memory.map(({ text }) => text), ['Делает сайты и ботов']);
+
+  does(act('settings', { name: 'Алишер', voice: 'female' }));
+  await say(me.id, 'тебя зовут Алишер');
+  does();
+  heard = 'привет';
+  await voice(me.id);
+  assert.match(JSON.parse(asked.findLast(({ path: where }) => where === '/responses').body).input[0].content, /^Ты — Алишер: /);
+  assert.equal(JSON.parse(asked.at(-1).body).voice, 'marin');
+  state = await me.state();
+  assert.deepEqual([state.settings.assistantName, state.settings.assistantVoice], ['Алишер', 'female']);
+
+  // то же в настройках приложения
+  state = (await me.patch('/settings', { assistantName: ' ', assistantVoice: 'robot', freezePercent: 250 })).body;
+  assert.deepEqual([state.settings.assistantName, state.settings.assistantVoice, state.settings.freezePercent], ['Janob Soqqa', 'female', 100]);
+  assert.deepEqual((await me.del(`/memory/${state.memory[0].id}`)).body.memory, []);
+  assert.equal((await me.del('/memory/1')).status, 404);
+});
+
+test('вопрос, снимок, непонятное и сбой', async () => {
+  const me = await owner();
+  brain = () => ({ say: 'На ФОП 5 $' });
+  assert.deepEqual(textsOf(await say(me.id, 'сколько на фопе?')), ['На ФОП 5 $']);
+  // суммы нет, и он спрашивает о ней сам: второй раз о том же не говорим
+  brain = () => ({ actions: [act('record', { kind: 'extra', title: 'Цветы', currency: 'UZS', date: today })], say: 'Сколько стоили цветы?' });
+  assert.deepEqual(textsOf(await say(me.id, 'цветы')), ['Сколько стоили цветы?']);
+  brain = () => ({ say: ' ' });
+  assert.deepEqual(textsOf(await voice(me.id)), ['Окей']);
+
+  let words;
+  brain = (data, text) => {
+    words = text;
+    return { actions: [act('record', { kind: 'vital', title: 'Продукты', amount: 90000, currency: 'UZS', date: today })], say: 'Записал чек', seen: 'Чек, 90 000' };
+  };
+  const photo = [90, 320, 1280].map((width) => ({ file_id: `${width}.jpg`, file_unique_id: String(width), width, height: 50 }));
+  assert.match((await deliver(me.id, { photo }))[0].text, /^Записал чек\n\nПродукты: −90 000 сум/);
+  const [, image] = JSON.parse(asked.at(-1).body).input[1].content;
+  const [, encoded] = image.image_url.split('data:image/jpeg;base64,');
+  assert.match(Buffer.from(encoded, 'base64').toString(), /photos\/1280\.jpg$/);
+  assert.match(words, /снимок/);
+  const kept = await prisma.message.findFirst({ where: { photo: { not: null }, user: { telegramId: BigInt(me.id) } } });
+  assert.match(Buffer.from(kept.photo).toString(), /photos\/320\.jpg$/);
+  // дальше от снимка остаётся то, что на нём было
+  brain = ({ dialog }) => ({ say: dialog.at(-2).photo });
+  assert.deepEqual(textsOf(await say(me.id, 'а что там было?')), ['Чек, 90 000']);
+
   heard = '';
   assert.match((await voice(me.id))[0].text, /Слов не слышно/);
   heard = 'что-то';
@@ -288,6 +456,8 @@ test('ИИ не отвечает: текст понимаем по словам,
   assert.match(saved.text, /Бензин: −120 000 сум/);
   assert.equal(asked.length, 2);
   assert.match((await voice(me.id))[0].text, /^OpenAI сейчас не отвечает\. Ничего не записано/);
+  // сказанное без ответа в разговоре не остаётся: его ещё повторят
+  assert.equal(await prisma.message.count({ where: { user: { telegramId: BigInt(me.id) } } }), 0);
 
   refusal = { status: 429, code: 'insufficient_quota' };
   asked = [];
@@ -303,6 +473,13 @@ test('ИИ не отвечает: текст понимаем по словам,
   assert.match(locked.text, /не принимает ключ/);
   assert.equal(buttons(locked)[0].web_app.url, 'https://app.example/?page=voice');
   assert.equal((await me.state()).month.items.length, 1);
+
+  // понял, а сказать вслух не вышло: отвечает словами
+  refusal = { status: 500, only: '/audio/speech' };
+  heard = 'привет';
+  brain = () => ({ say: 'Привет, брат' });
+  const [silent] = await voice(me.id);
+  assert.deepEqual([silent.text, silent.aloud], ['Привет, брат', undefined]);
 });
 
 test('голосовые только с ключом', async () => {
@@ -327,7 +504,7 @@ test('сообщения разбираем по очереди: поправк�
       await new Promise((resolve) => setTimeout(resolve, 100));
       return { actions: [act('record', { kind: 'extra', title: 'Кофе', amount: 50000, currency: 'UZS', date: today })] };
     }
-    assert.equal(dialog.length, 1);
+    assert.deepEqual(dialog.map(({ he, you }) => he || you), ['кофе 50', 'Окей']);
     return { actions: [act('change_record', { id: idOf(records, 'Кофе'), amount: 60000 })] };
   };
   const first = say(me.id, 'кофе 50');
@@ -341,28 +518,76 @@ test('сообщения разбираем по очереди: поправк�
   assert.ok(telegram.sent.some(({ method }) => method === 'sendChatAction'));
 });
 
-test('вечерний вопрос с ИИ: один, отвечают голосом или кнопкой', async () => {
+test('вечером начинает разговор сам, голосом, один раз', async () => {
   const me = await owner();
   const now = { lastWeeklyReport: today, lastMonthlyReport: today, reminderTime: h.nowHM(TZ) };
-  const [question] = await runAt(now, me.id);
-  assert.match(question.text, /Сколько сегодня заработано и потрачено\?<\/b>\nРасскажи голосом/);
-  assert.deepEqual(buttons(question).map(({ text }) => text), ['Записать', 'Ничего']);
-  let dialog;
+  let seen;
+  brain = (data, text) => {
+    seen = { data, text };
+    return { say: 'Давай, брат, займёмся деньгами. Сколько сегодня ушло?' };
+  };
+  const [question, ...rest] = await runAt(now, me.id);
+  assert.deepEqual([question.text, question.aloud, rest.length], ['Давай, брат, займёмся деньгами. Сколько сегодня ушло?', true, 0]);
+  assert.deepEqual([seen.text, seen.data.how], [undefined, 'voice']);
+  const [talk, nothing] = buttons(question);
+  assert.deepEqual([talk.text, talk.web_app.url, nothing.text], ['Поговорить', 'https://app.example/?page=talk', 'Ничего']);
+  assert.deepEqual(await runAt({}, me.id), []);
+
   brain = (data) => {
-    dialog = data.dialog;
+    seen = { data };
     return {};
   };
   await say(me.id, 'ничего');
-  assert.equal(dialog[0].reply, 'Сколько сегодня заработано и потрачено?');
+  assert.deepEqual(seen.data.dialog, [{ you: 'Давай, брат, займёмся деньгами. Сколько сегодня ушло?' }]);
 
-  // /checkin и кнопка из старого вопроса спрашивают то же самое
-  assert.match((await say(me.id, '/checkin'))[0].text, /Расскажи голосом/);
-  assert.match((await press(me.id, `ci:income:${today}`)).at(-1).payload.text, /Расскажи голосом/);
+  // /checkin и кнопка из старого вопроса спрашивают то же самое, а без ИИ бот пишет сам
+  brain = () => ({ say: 'Ну что, рассказывай' });
+  assert.deepEqual(textsOf(await say(me.id, '/checkin')), ['Ну что, рассказывай']);
+  assert.equal((await press(me.id, `ci:income:${today}`)).at(-1).payload.caption, 'Ну что, рассказывай');
+  refusal = { status: 500 };
+  const [plain] = await say(me.id, '/checkin');
+  assert.match(plain.text, /Сколько сегодня заработано и потрачено\?<\/b>\nРасскажи голосом/);
+  assert.deepEqual(buttons(plain).map(({ text }) => text), ['Записать', 'Ничего']);
+
   assert.match((await press(me.id, button(question, 'Ничего'))).at(-1).payload.text, /день записан.*\n\nНичего не записано/s);
   assert.deepEqual((await me.row()).checkins, [today]);
-
   const [changed] = (await press(me.id, 'lang:uz')).filter(({ method }) => method === 'sendMessage');
   assert.match(changed.payload.text, /ovozli xabarda ayting yoki yozing/);
+});
+
+test('раз в неделю: отчёт голосом, советы моделью посильнее', async () => {
+  const me = await owner({ title: 'Visa', currency: 'USD', balance: 1000 });
+  const { sendWeeklyReport } = require('../src/controllers/botController');
+  const report = async () => {
+    telegram.sent = [];
+    await sendWeeklyReport(await me.row());
+    return telegram.sent.map(({ method, payload }) => [method, payload.caption ?? payload.text]);
+  };
+  // за неделю ничего не было: не о чем и говорить
+  assert.deepEqual(await report(), []);
+
+  const on = (ago, fields) => me.post('/records', { currency: 'USD', date: h.addDays(today, -ago), ...fields });
+  await on(2, { kind: 'income', title: 'Клиент', amount: 100 });
+  await on(3, { kind: 'extra', title: 'Кафе', amount: 130 });
+  await on(9, { kind: 'extra', title: 'Кафе', amount: 40 });
+  await me.patch('/settings', { currency: 'USD' });
+  let seen;
+  brain = (data) => {
+    seen = data;
+    return { say: 'Ты в минусе на тридцать долларов' };
+  };
+  asked = [];
+  const [[method, text], ...rest] = await report();
+  assert.deepEqual([method, rest.length], ['sendVoice', 0]);
+  assert.match(text, /^Ты в минусе на тридцать долларов\n\n<b>Неделя: .*<\/b>\n\nДоход: <b>100 \$<\/b>\nРасходы: <b>130 \$<\/b>/);
+  assert.deepEqual([seen.week.income, seen.week.spent, seen.week.left, seen.week_before.spent], [100, 130, -30, 40]);
+  assert.match(JSON.parse(asked[0].body).model, /terra/);
+
+  // длинное под голосовым не помещается: голосовое отдельно, текст отдельно
+  brain = () => ({ say: 'очень '.repeat(200) });
+  assert.deepEqual((await report()).map(([name, words]) => [name, Boolean(words)]), [['sendVoice', false], ['sendMessage', true]]);
+  refusal = { status: 500 };
+  assert.match((await report())[0][1], /^<b>Неделя: /);
 });
 
 test('после полуночи: записано новым днём, остаток меняется', async () => {

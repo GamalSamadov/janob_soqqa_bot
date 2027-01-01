@@ -2,10 +2,13 @@ const { prisma } = require('../database/connection');
 const { roundTo } = require('../core/currency');
 const { ratesOf } = require('../core/rates');
 
+// Сначала самые важные
+const ORDER = [{ position: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }];
+
 // Цели вместе с тем, сколько на них уже отложено. Отложенное в другой валюте считаем по сегодняшнему курсу
 async function listByUser(userId, db = prisma) {
   const [goals, sums, rates] = await Promise.all([
-    db.goal.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
+    db.goal.findMany({ where: { userId }, orderBy: ORDER }),
     db.transaction.groupBy({ by: ['goalId', 'currency'], where: { userId, goalId: { not: null } }, _sum: { amount: true, value: true } }),
     ratesOf(db),
   ]);

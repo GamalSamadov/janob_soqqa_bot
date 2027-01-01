@@ -2,11 +2,11 @@ const config = require('./config/default');
 const bot = require('./core/bot');
 const { app, WEBHOOK_PATH, webhookSecret } = require('./app');
 const { connectDatabase, disconnectDatabase } = require('./database/connection');
-const { settled } = require('./controllers/assistantController');
 const { registerBotRoutes } = require('./routes/bot.routes');
 const { tidy } = require('./core/pictures');
 const { startRates } = require('./core/rates');
 const { startScheduler } = require('./core/scheduler');
+const { settled } = require('./core/talk');
 const { applyCommands, startWebAppWatcher } = require('./core/webapp');
 
 // На сервере Telegram сам присылает сообщения (webhook), на компьютере бот забирает их сам (polling)

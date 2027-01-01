@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Banknote, ChevronDown, CreditCard } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Banknote, ChevronDown, CreditCard, Snowflake } from 'lucide-react';
 import { useApp } from './context';
 import { BASE, convert, CURRENCIES, dayLabel, money, num, parseAmount, short, shown, signOf, typing } from './format';
 import { t } from './i18n';
@@ -125,8 +125,9 @@ export function Card({ title, Icon, picture, photo, className, children }) {
   );
 }
 
-// Счёт картой, как в приложении банка. На странице счёта (whole) валюту общих сумм можно сменить и здесь
-export function BankCard({ account: { title, kind, digits, balance, currency, worth, tone, picture }, whole, photo }) {
+// Счёт картой, как в приложении банка. Сверху свободные деньги, рядом со снежинкой — замороженные под цели.
+// На странице счёта (whole) валюту общих сумм можно сменить и здесь
+export function BankCard({ account: { title, kind, digits, balance, frozen, currency, worth, tone, picture }, whole, photo }) {
   const Shown = whole ? Total : Money;
   const Own = currency === shown ? Shown : Money;
   return (
@@ -135,6 +136,7 @@ export function BankCard({ account: { title, kind, digits, balance, currency, wo
       <>
         <span>{digits ? `•• ${digits}` : t.accountKinds[kind]}</span>
         {currency !== shown && balance !== 0 && <Shown value={worth} currency={shown} before="≈ " />}
+        {frozen > 0 && <span className="frozen" aria-label={`${t.frozen}: ${money(frozen, currency)}`}><Snowflake size={12} strokeWidth={2.25} />{money(frozen, currency)}</span>}
       </>
     </Card>
   );
@@ -152,7 +154,7 @@ export function Field({ label, children }) {
 
 // Сумма с пробелами между разрядами. Кнопка «000» дописывает тысячи: суммы в сумах длинные.
 // С onCurrency валюту можно сменить. into — валюта счёта, с которого заплатят: под полем видно, сколько это в ней
-export function AmountField({ label, value, currency = BASE, into, onChange, onCurrency }) {
+export function AmountField({ label, hint, value, currency = BASE, into, onChange, onCurrency }) {
   const { state: { rates } } = useApp();
   const input = useRef(null);
   const afterCaret = useRef(null);
@@ -193,6 +195,7 @@ export function AmountField({ label, value, currency = BASE, into, onChange, onC
         {onCurrency ? <Currency value={currency} amount={value} onPick={pick} /> : <span>{signOf(currency)}</span>}
       </div>
       {near !== currency && value > 0 && <small>≈ {money(convert(value, currency, near, rates), near)}</small>}
+      {hint && <small>{hint}</small>}
     </div>
   );
 }
@@ -247,8 +250,8 @@ export function Records({ items, withDay = false }) {
   return (
     <section className="card">
       {items.map((item) => {
-        const { transfer, id, kind, title, note, date, value, currency, amount } = item;
-        const details = [withDay && dayLabel(date, today), note].filter(Boolean).join(', ');
+        const { transfer, id, kind, title, note, date, value, currency, amount, frozen } = item;
+        const details = [withDay && dayLabel(date, today), frozen && t.frozen.toLowerCase(), note].filter(Boolean).join(', ');
         return (
           <button key={`${transfer ? 'transfer' : 'record'}-${id}`} type="button" className="row" onClick={() => (transfer ? open('transfer', { transfer }) : open('record', { item }))}>
             <span className="name">{title}{details && <small>{details}</small>}</span>

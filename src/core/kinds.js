@@ -15,7 +15,7 @@ const KINDS = {
   invest: { type: 'SAVING' },
 };
 
-// Куда уходят деньги, в том порядке, в котором это показывают приложение и бот
+// Куда уходят деньги, в том порядке, в котором это показывают приложение и бот. Замороженное сюда не входит: оно ещё не потрачено
 const SPENDING = ['fixed', 'debt', 'vital', 'extra', 'goal', 'invest'];
 const FALLBACK = { INCOME: 'income', EXPENSE: 'extra', SAVING: 'goal', LOAN: 'loan', LENT: 'lent' };
 
@@ -25,6 +25,9 @@ const isIncoming = ({ type }) => type === 'INCOME' || type === 'LOAN';
 // Записи о долге: more его увеличивает, less уменьшает. lent — дали мы, а не нам
 const debtKinds = ({ lent }) => (lent ? { more: 'lent', less: 'returned' } : { more: 'loan', less: 'debt' });
 const isAboutDebt = (kind) => ['loan', 'debt', 'lent', 'returned'].includes(kind);
+
+// Отложено на цель, которую ещё не купили: деньги лежат на счёте, но уже не свободны
+const isFrozen = ({ goal }) => Boolean(goal && !goal.doneAt);
 
 // Запись без группы могла оставить только прежняя версия сервера
 function kindOf(tx) {
@@ -44,8 +47,8 @@ function titleOf(tx, t) {
 
 // worth у записей — сумма в этой же валюте, см. worthOf в currency.js
 function sumByKind(rows, currency) {
-  const sums = Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, 0]));
-  for (const row of rows) sums[kindOf(row)] += row.worth;
+  const sums = Object.fromEntries([...Object.keys(KINDS), 'frozen'].map((kind) => [kind, 0]));
+  for (const row of rows) sums[isFrozen(row) ? 'frozen' : kindOf(row)] += row.worth;
   return Object.fromEntries(Object.entries(sums).map(([kind, sum]) => [kind, roundTo(sum, currency)]));
 }
 
@@ -53,4 +56,4 @@ function spentOf(sums) {
   return SPENDING.reduce((total, kind) => total + sums[kind], 0);
 }
 
-module.exports = { KINDS, SPENDING, FALLBACK, isIncoming, debtKinds, isAboutDebt, kindOf, nameOf, titleOf, sumByKind, spentOf };
+module.exports = { KINDS, SPENDING, FALLBACK, isIncoming, debtKinds, isAboutDebt, isFrozen, kindOf, nameOf, titleOf, sumByKind, spentOf };

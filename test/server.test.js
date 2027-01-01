@@ -69,8 +69,9 @@ test('новый пользователь: пусто, вопрос в 20:00, ч
   const me = person();
   const { body } = await me.get('/state', { 'X-Timezone': 'Europe/Istanbul' });
   assert.deepEqual([body.accounts, body.balance, body.unassigned], [[], 0, []]);
-  assert.deepEqual(body.month.sums, { income: 0, loan: 0, lent: 0, returned: 0, fixed: 0, debt: 0, vital: 0, extra: 0, goal: 0, invest: 0 });
-  assert.deepEqual(body.settings, { language: 'ru', currency: 'UZS', reminderTime: '20:00', remindersOn: true });
+  assert.deepEqual(body.month.sums, { income: 0, loan: 0, lent: 0, returned: 0, fixed: 0, debt: 0, vital: 0, extra: 0, goal: 0, invest: 0, frozen: 0 });
+  assert.deepEqual(body.settings, { language: 'ru', currency: 'UZS', reminderTime: '20:00', remindersOn: true, assistantName: 'Janob Soqqa', assistantVoice: 'male', freezePercent: 50 });
+  assert.deepEqual(body.memory, []);
   assert.equal((await me.row()).timezone, 'Europe/Istanbul');
   await me.get('/state', { 'X-Timezone': 'Nowhere/City' });
   assert.equal((await me.row()).timezone, 'Europe/Istanbul');
@@ -105,7 +106,7 @@ test('остаток счёта считается от названной су�
   await open(me, { title: 'Uzcard', digits: '8600 1234 5678 4455', balance: 5000000 });
   let state = await me.state();
   const { id, ...card } = state.accounts[0];
-  assert.deepEqual(card, { title: 'Uzcard', kind: 'card', currency: 'UZS', digits: '4455', tone: 0, position: null, picture: null, isMain: true, balance: 5000000, worth: 5000000 });
+  assert.deepEqual(card, { title: 'Uzcard', kind: 'card', currency: 'UZS', digits: '4455', tone: 0, position: null, picture: null, isMain: true, balance: 5000000, frozen: 0, worth: 5000000 });
 
   await me.post('/records', { kind: 'income', amount: 1000000 });
   await me.post('/records', { kind: 'vital', amount: 200000 });
@@ -264,12 +265,12 @@ test('итог за всё время: все годы вместе, по наз
   await person().post('/records', { kind: 'income', amount: 999 });
 
   const { total } = await me.state();
-  assert.deepEqual(total.sums, { income: 11000000, loan: 0, lent: 0, returned: 0, fixed: 3000000, debt: 0, vital: 0, extra: 7, goal: 0, invest: 100000 });
+  assert.deepEqual(total.sums, { income: 11000000, loan: 0, lent: 0, returned: 0, fixed: 3000000, debt: 0, vital: 0, extra: 7, goal: 0, invest: 100000, frozen: 0 });
   assert.deepEqual(total.items.sort((a, b) => b.amount - a.amount), [
-    { kind: 'income', title: 'Зарплата', amount: 11000000 },
-    { kind: 'fixed', title: 'Аренда дома', amount: 3000000 },
-    { kind: 'invest', title: 'Инвестиции', amount: 100000 },
-    { kind: 'extra', title: 'Необязательное', amount: 7 },
+    { kind: 'income', frozen: false, title: 'Зарплата', amount: 11000000 },
+    { kind: 'fixed', frozen: false, title: 'Аренда дома', amount: 3000000 },
+    { kind: 'invest', frozen: false, title: 'Инвестиции', amount: 100000 },
+    { kind: 'extra', frozen: false, title: 'Необязательное', amount: 7 },
   ]);
 });
 
@@ -384,6 +385,40 @@ test('цель: пополнить, купить, вернуть, удалить
   await me.del(`/goals/${id}`);
   state = await me.state();
   assert.deepEqual([state.goals.length, state.month.items.length, state.balance], [0, 0, 20000000]);
+});
+
+test('цели: порядок, срок и замороженное, которое со счёта не ушло', async () => {
+  const me = person();
+  const { Visa } = await open(me, { title: 'Visa', currency: 'USD', balance: 1000 });
+  for (const [title, amount] of [['MacBook', 1500], ['Ray-Ban', 200], ['Отпуск', 90000]]) await me.post('/goals', { title, amount, currency: 'USD' });
+  const ids = Object.fromEntries((await me.state()).goals.map(({ title, id }) => [title, id]));
+  const seen = ({ accounts: [{ balance, frozen }] }) => [balance, frozen];
+  const orderOf = ({ goals }) => goals.map(({ title }) => title);
+
+  await me.post('/records', { kind: 'goal', goalId: ids.MacBook, amount: 300, currency: 'USD', accountId: Visa, date: h.addDays(today, -5) });
+  // отложено раньше, чем пересчитан остаток, но деньги всё ещё на карте: вычитаем
+  assert.deepEqual(seen(await me.state()), [700, 300]);
+  // в банке 1100 вместе с замороженным
+  let state = (await me.put(`/accounts/${Visa}`, { title: 'Visa', balance: 1100 })).body;
+  assert.deepEqual(seen(state), [800, 300]);
+  // записей пока мало: о сроке судить рано, но на что хватает, видно сразу
+  assert.deepEqual(state.goals.map(({ title, days }) => [title, days]), [['MacBook', null], ['Ray-Ban', null], ['Отпуск', null]]);
+
+  state = (await me.put('/goals', { order: [ids['Ray-Ban'], ids['Отпуск'], 1e9, ids.MacBook] })).body;
+  assert.deepEqual(orderOf(state), ['Ray-Ban', 'Отпуск', 'MacBook']);
+  assert.deepEqual(state.goals.map(({ days }) => days), [0, null, null]);
+  // новая встаёт последней
+  assert.equal(orderOf((await me.post('/goals', { title: 'iPhone', amount: 900, currency: 'USD' })).body).at(-1), 'iPhone');
+
+  // доход десять дней назад: по нему видно, сколько остаётся за день
+  await me.post('/records', { kind: 'income', amount: 1000, currency: 'USD', accountId: Visa, date: h.addDays(today, -9) });
+  state = await me.state();
+  assert.deepEqual([state.goals[0].days, state.goals[1].days > 800], [0, true]);
+
+  state = (await me.post(`/goals/${ids.MacBook}/release`)).body;
+  assert.deepEqual([seen(state), state.goals.find(({ title }) => title === 'MacBook').saved], [[1100, 0], 0]);
+  assert.equal((await me.post('/goals/1/release')).status, 404);
+  assert.equal((await person().post(`/goals/${ids.MacBook}/release`)).status, 404);
 });
 
 // ── Долги ──
@@ -683,7 +718,7 @@ test('бот: старый вопрос не превращает расход �
   assert.match((await say(me.id, 'обед 45к'))[0].text, /Записано/);
   await prisma.user.update({ where: { telegramId: BigInt(me.id) }, data: { botState: 'CHECKIN_INCOME' } });
   await say(me.id, 'обед 45к');
-  assert.deepEqual((await me.state()).month.sums, { income: 0, loan: 0, lent: 0, returned: 0, fixed: 0, debt: 0, vital: 0, extra: 90000, goal: 0, invest: 0 });
+  assert.deepEqual((await me.state()).month.sums, { income: 0, loan: 0, lent: 0, returned: 0, fixed: 0, debt: 0, vital: 0, extra: 90000, goal: 0, invest: 0, frozen: 0 });
 });
 
 test('бот: доход без счёта — спрашивает, куда пришли деньги', async () => {

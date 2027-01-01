@@ -9,20 +9,21 @@ const Debt = require('../models/Debt');
 const Transaction = require('../models/Transaction');
 const ledger = require('../core/ledger');
 const { accountsOf } = require('../core/accounts');
-const { remember } = require('../core/assistant');
-const { listBatch, removeBatch } = require('../core/batch');
+const { listBatch } = require('../core/batch');
 const { classifyAll, pickAccount, isBorrowing, isLending } = require('../core/classify');
 const { convert } = require('../core/currency');
 const { updateDebt } = require('../core/debts');
+const { freezeIncome } = require('../core/freeze');
 const { ratesOf } = require('../core/rates');
 const { periodOf } = require('../core/overview');
 const { SPENDING, spentOf, debtKinds, isAboutDebt } = require('../core/kinds');
 const { InputError } = require('../core/input');
 const {
   e, HTML, keyboard, pairs, appButton, accountButtons, examples, aboutDebt, debtLine, accountLine, totalText,
-  quoted, dayText, periodText, isWaiting, savedMessage, cancelledText,
+  dayText, periodText, isWaiting, savedMessage, cancelledText,
 } = require('../core/messages');
 const { saveSettings } = require('../core/settings');
+const { refresh, undo } = require('../core/talk');
 const { applyLanguage } = require('../core/webapp');
 const assistant = require('./assistantController');
 const { LANGUAGES, textsFor, languageOf } = require('../i18n');
@@ -225,22 +226,23 @@ async function replySaved(ctx, made, others) {
   return ctx.reply(...(await savedMessage(ctx, made, others)));
 }
 
-// Слова из голосового остаются в сообщении, когда под ним нажали кнопку
-async function editSaved(ctx, made) {
-  const { text: old = '', entities = [] } = ctx.callbackQuery.message;
-  const quote = entities.find(({ type }) => type.endsWith('blockquote'));
+// Под голосовым помощника текст — это подпись к нему
+async function editSaved(ctx, made, batch) {
   const [text, extra] = await savedMessage(ctx, made);
-  return ctx.editMessageText(quote ? `${text}\n\n${quoted(old.slice(quote.offset, quote.offset + quote.length))}` : text, extra);
+  await (ctx.callbackQuery.message?.voice ? ctx.editMessageCaption({ caption: text, ...extra }) : ctx.editMessageText(text, extra));
+  if (batch) await refresh(ctx, batch, made);
 }
 
 // Ответили, куда пришли деньги. Возвращает всё, что записано вместе с ним: там мог остаться ещё один такой же
 async function moveWaiting(user, id, accountId) {
   const [tx] = await ledger.moveTo(user, [id], accountId);
+  if (tx.kind === 'income') await freezeIncome(user, [tx], { source: 'bot', batch: tx.batch });
   return tx.batch ? listBatch(user, tx.batch) : { record: [tx] };
 }
 
 async function onWhereTo(ctx, id, accountId) {
-  await editSaved(ctx, await moveWaiting(ctx.user, id, accountId));
+  const made = await moveWaiting(ctx.user, id, accountId);
+  await editSaved(ctx, made, made.record[0].batch);
 }
 
 // «Другой счёт»: сначала список счетов, потом переносим туда всё, что записано этим сообщением
@@ -248,9 +250,9 @@ async function onOtherAccount(ctx, batch, accountId) {
   const { user, t } = ctx;
   if (!accountId) return ctx.editMessageReplyMarkup(keyboard(...accountButtons(await Account.listActive(user.id), `mv:${batch}`)));
   const { record } = await listBatch(user, Number(batch));
-  if (!record.length) return ctx.editMessageText(t.gone);
+  if (!record.length) return ctx.reply(t.gone);
   await ledger.moveTo(user, record.filter((tx) => tx.accountId !== Number(accountId)).map((tx) => tx.id), accountId);
-  return editSaved(ctx, await listBatch(user, Number(batch)));
+  return editSaved(ctx, await listBatch(user, Number(batch)), Number(batch));
 }
 
 // ── Прислали одно число: спрашиваем, что это ───────────────────
@@ -301,12 +303,9 @@ async function takeButtons(ctx) {
   }
 }
 
-async function undo(ctx, batch) {
+async function onUndo(ctx, batch) {
   if (!(await takeButtons(ctx))) return;
-  const text = await cancelledText(ctx, await removeBatch(ctx.user, Number(batch)));
-  // чтобы ИИ не считал отменённое записанным
-  remember(ctx.user, { reply: text.replace(/<[^>]+>/g, '') });
-  await ctx.reply(text, HTML);
+  await ctx.reply(await cancelledText(ctx, await undo(ctx.user, Number(batch))), HTML);
 }
 
 // В напоминании остаётся только то, что ещё не оплачено
@@ -401,7 +400,7 @@ async function onCallback(ctx) {
   } else if (action === 'mv') {
     await onOtherAccount(ctx, ...args);
   } else if (action === 'undo') {
-    await undo(ctx, args[0]);
+    await onUndo(ctx, args[0]);
   } else if (action === 'pay') {
     await payFromReminder(ctx, ...args);
   } else if (action === 'repay') {
@@ -490,14 +489,15 @@ async function sendDueReminder(user) {
 async function sendDailyQuestion(user) {
   const t = textsFor(user.language);
   const day = h.todayStr(user.timezone);
+  const nothing = [{ text: t.buttons.nothing, callback_data: `ci:done:${day}` }];
+  if (await assistant.openEvening(user, keyboard(appButton(t.buttons.talk, '/?page=talk'), nothing))) return;
+
   const [{ sums, rows }, unpaid] = await Promise.all([periodOf(user, day, day), unpaidOf(user, day, t)]);
   const talks = assistant.canTalk();
   const lines = [`<b>${t.evening}</b>`, ...(talks ? [t.ai.evening] : [])];
   if (rows.length) lines.push('', t.eveningAlready(t.money(sums.income, user.currency), t.money(spentOf(sums), user.currency)));
   if (unpaid.length) lines.push('', t.unpaid, ...unpaid.map(({ line }) => line));
-  const reply = talks ? { text: t.buttons.nothing, callback_data: `ci:done:${day}` } : { text: t.buttons.answer, callback_data: `ci:income:${day}` };
-  if (talks) remember(user, { reply: t.evening });
-  await send(user, lines.join('\n'), keyboard(appButton(t.buttons.write, '/?tab=day'), [reply]));
+  await send(user, lines.join('\n'), keyboard(appButton(t.buttons.write, '/?tab=day'), talks ? nothing : [{ text: t.buttons.answer, callback_data: `ci:income:${day}` }]));
 }
 
 async function sendWeeklyReport(user) {
@@ -506,7 +506,7 @@ async function sendWeeklyReport(user) {
   const from = h.addDays(day, -7);
   const to = h.addDays(day, -1);
   const text = await periodText(user, from, to, t.weekTitle(from, to), t);
-  if (text) await send(user, text);
+  if (text && !(await assistant.openWeek(user, from, to, text))) await send(user, text);
 }
 
 async function sendMonthlyReport(user) {

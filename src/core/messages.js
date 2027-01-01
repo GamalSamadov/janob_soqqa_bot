@@ -2,7 +2,7 @@
 const Debt = require('../models/Debt');
 const { accountsOf } = require('./accounts');
 const { BASE, roundTo } = require('./currency');
-const { SPENDING, isIncoming, kindOf, titleOf, spentOf } = require('./kinds');
+const { SPENDING, isFrozen, isIncoming, kindOf, titleOf, spentOf } = require('./kinds');
 const { periodOf, totalOf } = require('./overview');
 const { getWebAppUrl } = require('./webapp');
 const h = require('./helpers');
@@ -12,7 +12,6 @@ const HTML = { parse_mode: 'HTML' };
 const MAX_LINES = 15;
 // В одно сообщение Telegram помещается 4096 знаков
 const MAX_ROWS = 30;
-const MAX_QUOTE = 900;
 
 // ── Кнопки ─────────────────────────────────────────────────────
 function keyboard(...rows) {
@@ -36,6 +35,11 @@ function accountButtons(accounts, action, currency) {
 }
 
 // ── Строки ─────────────────────────────────────────────────────
+// То же без разметки: для приложения и для того, что прозвучит вслух
+function plain(html) {
+  return html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
 function examples(t) {
   return t.examples.map((text) => `<code>${text}</code>`).join('\n');
 }
@@ -101,11 +105,6 @@ function leftLines(accounts, user, t) {
   return accounts.length ? [`${t.left}: ${totalText(accounts, user, t)}`] : [];
 }
 
-// Слова из голосового под ответом, свёрнутые: по ним видно, что расслышал бот
-function quoted(text) {
-  return `<blockquote expandable>${e(text.length > MAX_QUOTE ? `${text.slice(0, MAX_QUOTE)}…` : text)}</blockquote>`;
-}
-
 const joinBlocks = (blocks) => blocks.filter((lines) => lines.length).map((lines) => lines.join('\n')).join('\n\n');
 
 // ── День, период, ответ на вопрос «сколько» ────────────────────
@@ -122,6 +121,7 @@ async function periodText(user, from, to, title, t) {
   const spent = spentOf(sums);
   const groups = SPENDING.filter((kind) => sums[kind] > 0)
     .map((kind) => `${t.kinds[kind]}: ${t.money(sums[kind], user.currency)}, ${Math.round((sums[kind] / spent) * 100)}%`);
+  if (sums.frozen) groups.push(`${t.frozen}: ${t.money(sums.frozen, user.currency)}`);
   return joinBlocks([[`<b>${title}</b>`], totalLines(sums, user, t), groups, leftLines(accounts, user, t)]);
 }
 
@@ -132,33 +132,43 @@ function periodName(from, to, today, t) {
   return wholeMonth ? t.month(from) + year(from) : `${t.day(from)}${year(from)} — ${t.day(to)}${year(to)}`;
 }
 
-function sumByTitle(rows, t) {
+function sumByTitle(rows, t, currency) {
   const sums = new Map();
   for (const tx of rows) sums.set(titleOf(tx, t), (sums.get(titleOf(tx, t)) || 0) + tx.worth);
-  return [...sums].sort(([, a], [, b]) => b - a);
+  return [...sums].map(([title, sum]) => ({ title, sum: roundTo(sum, currency) })).sort((a, b) => b.sum - a.sum);
 }
 
 // Сколько ушло и пришло за период. match оставляет только то, о чём спросили: например, бензин.
 // currency — если просили посчитать в другой валюте
-async function reportText(user, { from, to, match, currency: asked }, t) {
-  const today = h.todayStr(user.timezone);
+async function reportOf(user, { from, to, match, currency: asked }, t) {
   const currency = asked || user.currency;
   const { rows: all } = await periodOf({ ...user, currency }, from, to);
   const rows = match ? all.filter(match) : all;
+  const total = (list) => roundTo(list.reduce((sum, { worth }) => sum + worth, 0), currency);
+  const spent = rows.filter((tx) => SPENDING.includes(kindOf(tx)) && !isFrozen(tx));
+  const income = rows.filter(({ type }) => type === 'INCOME');
   // «за всё время» начинается с первой записи
   const first = all.at(-1)?.date;
-  const title = periodName(first && from < h.monthStart(first) ? first : from, to, today, t);
-  if (!rows.length) return `<b>${title}</b>\n${t.nothing}`;
+  return {
+    from: first && from < h.monthStart(first) ? first : from, to, currency, rows, part: Boolean(match),
+    income: income.length || !match ? total(income) : null, spent: spent.length || !match ? total(spent) : null,
+    frozen: total(rows.filter(isFrozen)), titles: sumByTitle(spent, t, currency), sources: sumByTitle(income, t, currency),
+  };
+}
 
-  const total = (list) => t.money(roundTo(list.reduce((sum, { worth }) => sum + worth, 0), currency), currency);
-  const income = rows.filter(({ type }) => type === 'INCOME');
-  const spent = rows.filter((tx) => SPENDING.includes(kindOf(tx)));
-  const lines = match
-    ? rows.map((tx) => entryLine(tx, t, today))
-    : sumByTitle(spent, t).map(([name, sum]) => `${e(name)}: ${t.money(sum, currency)}`);
+// То же для помощника: отвечает он по этим числам, а не складывает сам
+function reportData({ rows, part, titles, sources, ...report }) {
+  return { ...report, came_from: sources.slice(0, 5), spent_on: titles.slice(0, 10), ...(part && { times: rows.length }) };
+}
+
+function reportText({ from, to, currency, rows, part, income, spent, titles }, user, t) {
+  const today = h.todayStr(user.timezone);
+  const title = `<b>${periodName(from, to, today, t)}</b>`;
+  if (!rows.length) return `${title}\n${t.nothing}`;
+  const lines = part ? rows.map((tx) => entryLine(tx, t, today)) : titles.map(({ title: name, sum }) => `${e(name)}: ${t.money(sum, currency)}`);
   return joinBlocks([
-    [`<b>${title}</b>`],
-    [...(income.length || !match ? [`${t.income}: <b>${total(income)}</b>`] : []), ...(spent.length || !match ? [`${t.spent}: <b>${total(spent)}</b>`] : [])],
+    [title],
+    [...(income === null ? [] : [`${t.income}: <b>${t.money(income, currency)}</b>`]), ...(spent === null ? [] : [`${t.spent}: <b>${t.money(spent, currency)}</b>`])],
     [...lines.slice(0, MAX_LINES), ...(lines.length > MAX_LINES ? [t.more(lines.length - MAX_LINES)] : [])],
   ]);
 }
@@ -176,17 +186,31 @@ function debtsLeft(debts, records, t) {
   });
 }
 
+// Строка о том, что завели, исправили или удалили. fresh — счета и долги с остатками на сейчас
+const lineOf = ([name, row], { fresh, t, today }) => LINES[name](fresh[name]?.find(({ id }) => id === row.id) || row, t, today);
+const addedOf = (made) => Object.keys(LINES).flatMap((name) => (made[name] || []).map((row) => [name, row]));
+
+// То же для чата в приложении: [{ what: saved, lines: ['Кола: −12 000 сум, Visa'] }, …]
+async function receiptOf({ user, t }, made, { changed = [], removed = [] } = {}) {
+  const [accounts, debts] = await Promise.all([accountsOf(user), Debt.listByUser(user.id)]);
+  const context = { fresh: { account: accounts, debt: debts }, t, today: h.todayStr(user.timezone) };
+  const from = ([name, row]) => (name === 'record' && accounts.length > 1 && accounts.find(({ id }) => id === row.accountId)?.title) || '';
+  const line = (item) => [plain(lineOf(item, context)), from(item)].filter(Boolean).join(', ');
+  return Object.entries({ saved: addedOf(made), changed, removed }).filter(([, rows]) => rows.length).map(([what, rows]) => ({ what, lines: rows.slice(0, MAX_ROWS).map(line) }));
+}
+
 // made — всё, что появилось из одного сообщения, по видам, как в batch.js.
-// changed и removed — исправленное и удалённое: [['record', запись], …]
-async function savedMessage({ user, t }, made, { changed = [], removed = [] } = {}) {
+// changed и removed — исправленное и удалённое: [['record', запись], …].
+// told — помощник уже сказал об этом сам и сам спросил, куда пришли деньги: остаются строки и кнопки
+async function savedMessage({ user, t }, made, { changed = [], removed = [], told = false } = {}) {
   const today = h.todayStr(user.timezone);
   const [accounts, debts] = await Promise.all([accountsOf(user), Debt.listByUser(user.id)]);
-  const fresh = { account: accounts, debt: debts };
-  const line = ([name, row]) => LINES[name](fresh[name]?.find(({ id }) => id === row.id) || row, t, today);
+  const line = (item) => lineOf(item, { fresh: { account: accounts, debt: debts }, t, today });
+  const added = addedOf(made);
+  const plainly = told && [added, changed, removed].filter((rows) => rows.length).length === 1;
   const more = (rows) => (rows.length > MAX_ROWS ? [t.more(rows.length - MAX_ROWS)] : []);
-  const block = (title, rows) => (rows.length ? [`<b>${title}</b>`, ...rows.slice(0, MAX_ROWS).map(line), ...more(rows)] : []);
+  const block = (title, rows) => (rows.length ? [...(plainly ? [] : [`<b>${title}</b>`]), ...rows.slice(0, MAX_ROWS).map(line), ...more(rows)] : []);
 
-  const added = Object.keys(LINES).flatMap((name) => (made[name] || []).map((row) => [name, row]));
   const all = [...added, ...changed, ...removed];
   const recordsOf = (rows) => rows.filter(([name]) => name === 'record').map(([, tx]) => tx);
   const records = recordsOf(all);
@@ -198,7 +222,7 @@ async function savedMessage({ user, t }, made, { changed = [], removed = [] } = 
   const only = accounts.length === 1 && records.length && accounts[0];
   const left = only ? [`${t.left}: <b>${t.money(only.balance, only.currency)}</b>`] : touched.map((account) => accountLine(account, t));
   const waiting = accounts.length > 0 && recordsOf([...added, ...changed]).find(isWaiting);
-  const question = waiting ? [`<b>${records.length > 1 ? `${e(titleOf(waiting, t))}. ` : ''}${t.whereTo}</b>`] : [];
+  const question = waiting && !told ? [`<b>${records.length > 1 ? `${e(titleOf(waiting, t))}. ` : ''}${t.whereTo}</b>`] : [];
   const text = joinBlocks([
     block(t.saved, added), block(t.changed, changed), block(t.removed, removed),
     [...paid, ...owed], left, question,
@@ -222,6 +246,6 @@ async function cancelledText({ user, t }, removed) {
 }
 
 module.exports = {
-  e, HTML, keyboard, pairs, appButton, accountButtons, examples, entryLine, aboutDebt, debtLine, accountLine, totalText,
-  quoted, dayText, periodText, reportText, isWaiting, savedMessage, cancelledText,
+  e, HTML, plain, keyboard, pairs, appButton, accountButtons, examples, entryLine, aboutDebt, debtLine, accountLine, totalText,
+  dayText, periodText, reportOf, reportData, reportText, isWaiting, receiptOf, savedMessage, cancelledText,
 };

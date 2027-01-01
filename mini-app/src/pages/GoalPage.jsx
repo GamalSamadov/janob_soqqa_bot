@@ -45,6 +45,7 @@ export default function GoalPage({ goal }) {
           <button type="button" className="quiet" disabled={busy} onClick={() => send('POST', `${path}/done`)}>
             {t.bought}{missing > 0 && <small>{t.missing(short(missing, goal.currency))}</small>}
           </button>
+          {goal.saved > 0 && <button type="button" className="quiet" disabled={busy} onClick={() => send('POST', `${path}/release`)}>{t.release(short(goal.saved, goal.currency))}</button>}
           <DeleteButton warning={goal.saved > 0 && t.savedToo} onDelete={() => send('DELETE', path)} />
         </>
       )}

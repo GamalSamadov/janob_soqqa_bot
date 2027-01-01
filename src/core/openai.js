@@ -1,5 +1,5 @@
-// Распознавание речи и ИИ, который понимает сообщения. И то и другое — OpenAI, ключ один.
-// Он платный, поэтому ключ свой: владелец вставляет его в настройках приложения
+// Всё, что делает OpenAI: слышит, понимает и говорит. Ключ один, он платный, поэтому свой:
+// владелец вставляет его в настройках приложения
 const fs = require('fs');
 const config = require('../config/default');
 const { InputError } = require('./input');
@@ -7,6 +7,7 @@ const { InputError } = require('./input');
 const API = 'https://api.openai.com/v1';
 const SPEECH_MODEL = 'gpt-transcribe';
 const TEXT_MODEL = 'gpt-6-luna';
+const VOICE_MODEL = 'gpt-4o-mini-tts-2025-12-15';
 const ATTEMPTS = 2;
 
 // ИИ не ответил. Как и у InputError, message — ключ из errors в src/i18n
@@ -23,7 +24,7 @@ function reasonOf(status, code) {
   return status === 400 ? 'aiUnclear' : 'aiDown';
 }
 
-async function send(path, body, { key = config.openaiKey, timeout }) {
+async function send(path, body, { key = config.openaiKey, timeout, binary }) {
   const json = !(body instanceof FormData);
   const response = await fetch(`${API}${path}`, {
     method: 'POST',
@@ -31,8 +32,8 @@ async function send(path, body, { key = config.openaiKey, timeout }) {
     body: json ? JSON.stringify(body) : body,
     signal: AbortSignal.timeout(timeout),
   });
+  if (response.ok) return binary ? Buffer.from(await response.arrayBuffer()) : await response.json();
   const data = await response.json();
-  if (response.ok) return data;
   // сам ответ не пишем в журнал: в нём бывает часть ключа
   const code = data.error?.code || data.error?.type || '';
   console.error(`⚠️  OpenAI ${path}: ${response.status} ${code}`);
@@ -62,11 +63,12 @@ async function transcribe(audio, { name = 'voice.ogg', prompt, ...options } = {}
   return text.trim();
 }
 
-// Ответ строго по схеме. У модели бывает несколько сообщений подряд, последнее слово — final_answer
-async function ask(system, user, schema, { model = TEXT_MODEL, effort = 'medium', ...options } = {}) {
+// Ответ строго по схеме. photo — снимок, о котором речь. У модели бывает несколько сообщений подряд, последнее слово — final_answer
+async function ask(system, user, schema, { model = TEXT_MODEL, effort = 'medium', photo, ...options } = {}) {
+  const content = photo ? [{ type: 'input_text', text: user }, { type: 'input_image', image_url: photo, detail: 'high' }] : user;
   const { status, output } = await call('/responses', {
     model,
-    input: [{ role: 'system', content: system }, { role: 'user', content: user }],
+    input: [{ role: 'system', content: system }, { role: 'user', content }],
     reasoning: { effort },
     text: { format: { type: 'json_schema', name: 'reply', strict: true, schema } },
     max_output_tokens: 16000,
@@ -77,6 +79,11 @@ async function ask(system, user, schema, { model = TEXT_MODEL, effort = 'medium'
   const text = final?.content.map((part) => part.text || '').join('');
   if (status !== 'completed' || !text) throw new AiError('aiUnclear');
   return JSON.parse(text);
+}
+
+// Сказать вслух. format: opus — голосовое в Telegram, mp3 — для приложения
+function speak(text, { voice, manner, format = 'opus', ...options }) {
+  return call('/audio/speech', { model: VOICE_MODEL, voice, input: text, instructions: manner, response_format: format }, { timeout: 30000, binary: true, ...options });
 }
 
 // ── Ключ ───────────────────────────────────────────────────────
@@ -112,4 +119,4 @@ function disconnect() {
   config.openaiKey = '';
 }
 
-module.exports = { AiError, transcribe, ask, connect, disconnect };
+module.exports = { AiError, transcribe, ask, speak, connect, disconnect };

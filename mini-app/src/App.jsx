@@ -20,7 +20,7 @@ import DebtPage from './pages/DebtPage';
 import Look from './pages/Look';
 import TransferPage from './pages/TransferPage';
 import Settings from './pages/Settings';
-import Voice from './pages/Voice';
+import Assistant from './pages/Assistant';
 
 const TABS = [
   { id: 'overview', Icon: Wallet },
@@ -32,13 +32,13 @@ const SCREENS = {
   overview: Overview, day: Day, payments: Payments, goals: Goals,
   group: Group, record: RecordPage, payment: PaymentPage, goal: GoalPage, settings: Settings,
   account: AccountPage, accountForm: AccountForm, look: Look, transfer: TransferPage, debt: DebtPage, debtForm: DebtForm,
-  voice: Voice,
+  assistant: Assistant,
 };
 const REFRESH_MS = 60 * 1000;
 
 // Кнопки бота открывают приложение сразу на нужной вкладке (?tab=day) или странице (?page=voice)
 const PAGES = {
-  voice: [{ name: 'overview' }, { name: 'settings' }, { name: 'voice' }],
+  voice: [{ name: 'overview' }, { name: 'settings' }, { name: 'assistant' }],
   debt: [{ name: 'payments' }, { name: 'debtForm' }],
   lent: [{ name: 'overview' }, { name: 'accountForm', props: { lent: true } }],
 };

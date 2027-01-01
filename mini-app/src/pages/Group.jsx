@@ -2,6 +2,7 @@ import { useApp } from '../context';
 import { DebtList, openDebts } from '../debts';
 import { num, percent, periodTitle, shown } from '../format';
 import { t } from '../i18n';
+import { sumOf } from '../kinds';
 import { Bar, Header, Records, Total } from '../ui';
 
 // allTime — вся история: в ней только суммы по названиям, без отдельных записей
@@ -10,7 +11,7 @@ export default function Group({ kind, allTime }) {
   const { today, month, total } = state;
   const debts = kind === 'debt' ? openDebts(state) : [];
   const period = allTime ? total : month;
-  const sum = period.sums[kind];
+  const sum = sumOf(period.sums, kind);
   const items = period.items.filter((item) => item.kind === kind);
   const byTitle = items.reduce((sums, { title, amount }) => sums.set(title, (sums.get(title) || 0) + amount), new Map());
   const parts = [...byTitle].sort(([, a], [, b]) => b - a);

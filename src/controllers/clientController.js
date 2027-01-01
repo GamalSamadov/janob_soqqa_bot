@@ -1,6 +1,7 @@
 const accounts = require('../core/accounts');
 const debts = require('../core/debts');
 const ledger = require('../core/ledger');
+const { forget } = require('../core/memory');
 const openai = require('../core/openai');
 const plans = require('../core/plans');
 const { saveSettings } = require('../core/settings');
@@ -106,6 +107,14 @@ async function updateGoal({ user, params, body }) {
   await plans.updateGoal(user, params.id, body);
 }
 
+async function orderGoals({ user, body }) {
+  await plans.orderGoals(user, body.order);
+}
+
+async function releaseGoal({ user, params }) {
+  await ledger.release(user, params.id);
+}
+
 async function removeGoal({ user, params }) {
   await plans.removeGoal(user, params.id);
 }
@@ -155,7 +164,11 @@ async function updateSettings(req) {
   refreshSchedule();
 }
 
-// ── Голосовые ──────────────────────────────────────────────────
+// ── Помощник ───────────────────────────────────────────────────
+async function forgetFact({ user, params }) {
+  await forget(user, params.id);
+}
+
 async function connectVoice({ body }) {
   await openai.connect(String(body.key || '').trim());
 }
@@ -184,6 +197,8 @@ module.exports = {
   pay,
   createGoal,
   updateGoal,
+  orderGoals,
+  releaseGoal,
   removeGoal,
   completeGoal,
   reopenGoal,
@@ -194,6 +209,7 @@ module.exports = {
   closeDebt,
   reopenDebt,
   updateSettings,
+  forgetFact,
   connectVoice,
   disconnectVoice,
 };

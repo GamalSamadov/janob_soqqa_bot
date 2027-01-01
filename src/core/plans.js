@@ -1,4 +1,5 @@
 // Платежи по расписанию и цели: завести, исправить, убрать. Сами оплаты и пополнения записывает ledger.js
+const { prisma } = require('../database/connection');
 const Payment = require('../models/Payment');
 const Goal = require('../models/Goal');
 const { findAccount } = require('./accounts');
@@ -84,4 +85,11 @@ async function removeGoal(user, id) {
   await Goal.remove((await findGoal(user, id)).id);
 }
 
-module.exports = { findPayment, createPayment, updatePayment, removePayment, findGoal, createGoal, updateGoal, removeGoal };
+// Цели по важности, самая важная первая. Те, которых в списке нет, остаются после них в прежнем порядке
+async function orderGoals(user, ids) {
+  const wanted = [].concat(ids ?? []).slice(0, 300).map(Number);
+  const rest = (await Goal.listByUser(user.id)).map(({ id }) => id).filter((id) => !wanted.includes(id));
+  await prisma.$transaction([...wanted, ...rest].map((id, position) => prisma.goal.updateMany({ where: { id: id || 0, userId: user.id }, data: { position } })));
+}
+
+module.exports = { findPayment, createPayment, updatePayment, removePayment, findGoal, createGoal, updateGoal, removeGoal, orderGoals };

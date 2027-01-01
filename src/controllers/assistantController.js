@@ -1,43 +1,63 @@
-// Разговор с ИИ: голосовые и обычные сообщения. ИИ понимает, actions.js записывает, бот отвечает
+// Разговор с помощником в боте: на голосовое он отвечает голосовым, на слова — словами. Понимает и записывает talk.js
 const path = require('path');
+const { InputFile } = require('grammy');
 const config = require('../config/default');
-const assistant = require('../core/assistant');
-const { perform } = require('../core/actions');
-const { listBatch } = require('../core/batch');
+const bot = require('../core/bot');
+const { hear } = require('../core/assistant');
+const { callEvening, callWeek } = require('../core/calls');
 const { InputError } = require('../core/input');
-const { HTML, appButton, e, examples, keyboard, quoted, reportText, savedMessage } = require('../core/messages');
-const { AiError } = require('../core/openai');
-const { textsFor } = require('../i18n');
+const { HTML, appButton, e, keyboard, plain, reportText, savedMessage } = require('../core/messages');
+const { AiError, speak } = require('../core/openai');
+const { MANNER, voiceOf } = require('../core/persona');
+const { inTurn, talk } = require('../core/talk');
 
 // Telegram отдаёт боту файлы до 20 МБ
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_SECONDS = 10 * 60;
+// Столько знаков помещается под голосовым
+const MAX_CAPTION = 1024;
 const TYPING_MS = 4500;
+// Снимок для чата в приложении: с такой стороной он и виден, и почти ничего не весит
+const PREVIEW = 320;
 const BILLING = 'https://platform.openai.com/settings/organization/billing/overview';
 
 const canTalk = () => Boolean(config.openaiKey);
 
-// ── По очереди ─────────────────────────────────────────────────
-// «Нет, не 50, а 60» должно прийти после самих 50, поэтому сообщения одного человека разбираем по одному.
-// ИИ бывает думает дольше, чем Telegram ждёт ответа, и ошибку отсюда уже никто не поймает: сообщаем о ней сами
-const queues = new Map();
+// ── Сказать ────────────────────────────────────────────────────
+// Не получилось голосовым — напишем: запись уже сделана, и молчать нельзя
+async function sayAloud(chat, user, say, options) {
+  try {
+    const audio = await speak(say, { voice: voiceOf(user), manner: MANNER });
+    await bot.api.sendVoice(chat, new InputFile(audio, 'voice.ogg'), options);
+    return true;
+  } catch (error) {
+    console.error('⚠️  Голосовое не отправлено:', error.message);
+    return false;
+  }
+}
 
-function inTurn(ctx, work) {
-  const { id } = ctx.user;
-  const turn = (queues.get(id) || Promise.resolve()).then(() => whileTyping(ctx, work)).catch(async (error) => {
+// say — слова помощника, rest — что показать под ними: записанное или цифры отчёта, extra — кнопки
+async function tell(user, say, { rest = '', extra = {}, aloud = true } = {}) {
+  const chat = Number(user.telegramId);
+  const text = [e(say), rest].filter(Boolean).join('\n\n');
+  const fits = plain(text).length <= MAX_CAPTION;
+  if (aloud && (await sayAloud(chat, user, say, fits ? { caption: text, ...HTML, ...extra } : {})) && fits) return;
+  await bot.api.sendMessage(chat, text, { ...HTML, ...extra });
+}
+
+// ── Ответить ───────────────────────────────────────────────────
+// ИИ бывает думает дольше, чем Telegram ждёт ответа, и ошибку отсюда уже никто не поймает: сообщаем о ней сами
+function answer(ctx, action, work) {
+  return inTurn(ctx.user, () => whileBusy(ctx, action, work)).catch(async (error) => {
     const expected = error instanceof InputError;
     if (!expected) console.error('❌ Ошибка в разговоре с ИИ:', error.message);
     await ctx.reply(expected ? ctx.t.errors[error.message] : ctx.t.crashed).catch(() => {});
   });
-  queues.set(id, turn);
-  return turn.finally(() => queues.get(id) === turn && queues.delete(id));
 }
 
-// Всё, что уже начали разбирать, готово
-const settled = () => Promise.all(queues.values());
-
-async function whileTyping(ctx, work) {
-  const show = () => ctx.replyWithChatAction('typing').catch(() => {});
+// Пока он думает, видно, что он печатает или записывает голосовое
+async function whileBusy(ctx, action, work) {
+  const show = () => ctx.replyWithChatAction(action).catch(() => {});
   show();
   const timer = setInterval(show, TYPING_MS);
   try {
@@ -47,40 +67,11 @@ async function whileTyping(ctx, work) {
   }
 }
 
-// ── Понять, записать, ответить ─────────────────────────────────
-function settingsNotes({ language, currency, reminderTime, remindersOn }, user, t) {
-  return [
-    ...(language ? [t.languageSet] : []),
-    ...(currency ? [t.currencySet(t.currencies[currency])] : []),
-    ...(reminderTime || remindersOn ? [t.everyEvening(user.reminderTime)] : []),
-    ...(remindersOn === false ? [t.eveningOff] : []),
-  ];
-}
-
-// voice — слова из голосового, а не из сообщения: их показываем под ответом
-async function converse(ctx, text, { voice = false } = {}) {
-  const { actions, answer } = await assistant.understand(ctx.user, text);
-  const { user, changed, removed, reports, settings, failed } = await perform(ctx.user, actions, { source: voice ? 'voice' : 'bot', batch: ctx.batch });
-  // язык могли поменять этим же сообщением
-  const t = textsFor(user.language);
-  const made = await listBatch(user, ctx.batch);
-  // о сумме, которую не назвали, ИИ уже спросил сам
-  const problems = failed.filter((key) => !answer || key !== 'amount');
-  const notes = [
-    ...settingsNotes(settings, user, t),
-    ...(await Promise.all(reports.map((report) => reportText(user, report, t)))),
-    ...(problems.length ? [`${t.ai.notDone} ${problems.map((key) => t.errors[key]).join('. ')}.`] : []),
-    ...(answer ? [e(answer)] : []),
-  ];
-
-  const replies = [];
-  if ([changed, removed, ...Object.values(made)].some((rows) => rows.length)) replies.push(await savedMessage({ user, t }, made, { changed, removed }));
-  if (notes.length) replies.push([notes.join('\n\n'), HTML]);
-  if (!replies.length) replies.push([`${t.ai.nothing}\n${examples(t)}`, HTML]);
-  assistant.remember(user, { said: text, reply: replies.map(([reply]) => reply).join('\n\n').replace(/<[^>]+>/g, '') });
-
-  if (voice) replies[0][0] += `\n\n${quoted(text)}`;
-  for (const reply of replies) await ctx.reply(...reply);
+async function converse(ctx, { text, spoken = false, photo }) {
+  const { user, t, say, made, changed, removed, reports, isTouched } = await talk(ctx.user, { text, spoken, photo, batch: ctx.batch, source: spoken ? 'voice' : 'bot' });
+  const [saved, extra] = isTouched ? await savedMessage({ user, t }, made, { changed, removed, told: true }) : [];
+  const rest = [...reports.map((report) => reportText(report, user, t)), saved].filter(Boolean).join('\n\n');
+  await tell(user, say, { rest, extra, aloud: spoken });
 }
 
 // Что случилось с ИИ и что теперь делать
@@ -96,9 +87,9 @@ async function explain(ctx, error, advice) {
 
 // ИИ не ответил — понимаем сообщение по словам и суммам (byWords), как до него
 function onText(ctx, text, byWords) {
-  return inTurn(ctx, async () => {
+  return answer(ctx, 'typing', async () => {
     try {
-      await converse(ctx, text);
+      await converse(ctx, { text });
     } catch (error) {
       await explain(ctx, error, ctx.t.ai.simple);
       await byWords(ctx, text);
@@ -106,29 +97,62 @@ function onText(ctx, text, byWords) {
   });
 }
 
-// ── Голосовые ──────────────────────────────────────────────────
+// ── Голосовые и снимки ─────────────────────────────────────────
 // Имя файла нужно распознаванию: по нему видно, что это за формат. Голосовые в Telegram — это .oga, а OpenAI знает только .ogg
-async function download(ctx) {
-  const { file_path: file } = await ctx.getFile();
+async function download(fileId) {
+  const { file_path: file } = await bot.api.getFile(fileId);
   const response = await fetch(`https://api.telegram.org/file/bot${config.botToken}/${file}`, { signal: AbortSignal.timeout(60000) });
-  if (!response.ok) throw new Error(`голосовое не скачалось: ${response.status}`);
-  return { audio: Buffer.from(await response.arrayBuffer()), name: path.basename(file).replace(/\.oga$/, '.ogg') };
+  if (!response.ok) throw new Error(`файл не скачался: ${response.status}`);
+  return { bytes: Buffer.from(await response.arrayBuffer()), name: path.basename(file).replace(/\.oga$/, '.ogg') };
 }
+
+const withoutKey = (ctx) => ctx.reply(ctx.t.ai.noKey, keyboard(appButton(ctx.t.buttons.voice, '/?page=voice')));
 
 async function onVoice(ctx) {
   const { user, t, message } = ctx;
-  if (!config.openaiKey) return ctx.reply(t.ai.noKey, keyboard(appButton(t.buttons.voice, '/?page=voice')));
-  const { duration, file_size: size } = message.voice || message.audio || message.video_note;
+  if (!canTalk()) return withoutKey(ctx);
+  const { duration, file_size: size, file_id: id } = message.voice || message.audio || message.video_note;
   if (duration > MAX_SECONDS || size > MAX_BYTES) return ctx.reply(t.ai.tooLong);
-  return inTurn(ctx, async () => {
+  return answer(ctx, 'record_voice', async () => {
     try {
-      const { audio, name } = await download(ctx);
-      const text = await assistant.hear(user, audio, { name });
-      await (text ? converse(ctx, text, { voice: true }) : ctx.reply(t.ai.notHeard));
+      const { bytes, name } = await download(id);
+      const text = await hear(user, bytes, { name });
+      await (text ? converse(ctx, { text, spoken: true }) : ctx.reply(t.ai.notHeard));
     } catch (error) {
       await explain(ctx, error, t.ai.again);
     }
   });
 }
 
-module.exports = { canTalk, onText, onVoice, settled };
+// Чек или экран банка. Telegram присылает один снимок в нескольких размерах, от маленького к большому
+async function onPhoto(ctx) {
+  const { t, message: { photo: sizes, caption = '' } } = ctx;
+  if (!canTalk()) return withoutKey(ctx);
+  return answer(ctx, 'typing', async () => {
+    try {
+      const preview = sizes.find(({ width, height }) => Math.max(width, height) >= PREVIEW) || sizes.at(-1);
+      const [full, small] = await Promise.all([sizes.at(-1), preview].map(({ file_id: id }) => download(id)));
+      await converse(ctx, { text: caption, photo: { full: `data:image/jpeg;base64,${full.bytes.toString('base64')}`, small: small.bytes } });
+    } catch (error) {
+      await explain(ctx, error, t.ai.again);
+    }
+  });
+}
+
+// ── Заговорить самому ──────────────────────────────────────────
+// Вернёт false, если ИИ не ответил: тогда бот пишет сам, простыми словами
+async function open(user, call, options) {
+  if (!canTalk()) return false;
+  try {
+    await tell(user, await call(), options);
+    return true;
+  } catch (error) {
+    if (error instanceof AiError) return false;
+    throw error;
+  }
+}
+
+const openEvening = (user, extra) => open(user, () => callEvening(user), { extra });
+const openWeek = (user, from, to, rest) => open(user, () => callWeek(user, from, to), { rest });
+
+module.exports = { canTalk, onText, onVoice, onPhoto, openEvening, openWeek };

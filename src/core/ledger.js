@@ -110,8 +110,9 @@ async function targetOf(db, user, input, old) {
 }
 
 // ── Счёт и сумма ───────────────────────────────────────────────
-// null — счетов ещё нет или не сказали, куда пришли деньги: об этом спросит бот
-async function accountOf(db, user, { kind, accountId, currency }, old) {
+// null — счетов ещё нет или не сказали, куда пришли деньги: об этом спросит бот.
+// asking — о счёте уже спрашивает помощник, поэтому единственный в этой валюте сами не выбираем
+async function accountOf(db, user, { kind, accountId, currency, asking }, old) {
   if (accountId) {
     const account = await db.account.findFirst({ where: { id: Number(accountId) || 0, userId: user.id } });
     if (!account || !(account.isActive || account.id === old.accountId)) throw new InputError('account', 404);
@@ -120,7 +121,7 @@ async function accountOf(db, user, { kind, accountId, currency }, old) {
   const accounts = await Account.listActive(user.id, db);
   if (accounts.length < 2) return accounts[0] || null;
   const same = accounts.filter((account) => account.currency === currency);
-  if (isIncoming(KINDS[kind])) return same.length === 1 ? same[0] : null;
+  if (isIncoming(KINDS[kind])) return same.length === 1 && !asking ? same[0] : null;
   return same[0] || accounts[0];
 }
 
@@ -280,17 +281,49 @@ async function settleAuto(user) {
 // ── Цели ───────────────────────────────────────────────────────
 const PURCHASE = 'purchase';
 
-// Куплено: чего не хватало в накопленном, доплатили сегодня из остатка
-function completeGoal(user, id) {
-  return prisma.$transaction(async (db) => {
-    const goalId = Number(id) || 0;
-    const { count } = await db.goal.updateMany({ where: { id: goalId, userId: user.id, doneAt: null }, data: { doneAt: new Date() } });
-    if (!count) throw new InputError('goal', 404);
-    const { currency, amount, saved } = (await Goal.listByUser(user.id, db)).find((goal) => goal.id === goalId);
-    const missing = roundTo(amount - saved, currency);
-    if (missing > 0) {
-      await recordOwn(db, user, { kind: 'goal', amount: missing, currency }, { goalId, date: h.todayStr(user.timezone), source: PURCHASE });
+// Вернуть отложенное на цель на счета: последнее пополнение первым. Без amount — всё. Возвращает, сколько вернулось, в валюте цели
+function release(user, id, amount, options = {}) {
+  return atomic(options.db, async (db) => {
+    const goal = await db.goal.findFirst({ where: { id: Number(id) || 0, userId: user.id, doneAt: null } });
+    if (!goal) throw new InputError('goal', 404);
+    const [records, rates] = await Promise.all([db.transaction.findMany({ where: { goalId: goal.id }, orderBy: { id: 'desc' } }), ratesOf(db)]);
+    const asked = amount ? readAmount(amount, goal.currency) : Infinity;
+    let back = 0;
+    for (const tx of records) {
+      const worth = tx.currency === goal.currency ? tx.value : roundTo(tx.amount / rates[goal.currency], goal.currency);
+      const rest = roundTo(Math.min(asked - back, worth), goal.currency);
+      if (!(rest > 0)) break;
+      if (rest >= worth) await db.transaction.delete({ where: { id: tx.id } });
+      else {
+        const kept = 1 - rest / worth;
+        await db.transaction.update({ where: { id: tx.id }, data: { value: tx.value && roundTo(tx.value * kept, tx.currency || BASE), amount: roundTo(tx.amount * kept, BASE) } });
+      }
+      back = roundTo(back + rest, goal.currency);
     }
+    return back;
+  });
+}
+
+// Куплено. Чего не хватало в отложенном, доплатили сегодня из остатка, а лишнее вернулось на счета.
+// price — сколько отдали на самом деле, accountId — откуда доплатили
+function completeGoal(user, id, { price, accountId } = {}) {
+  return prisma.$transaction(async (db) => {
+    const find = async () => (await Goal.listByUser(user.id, db)).find((goal) => goal.id === (Number(id) || 0) && !goal.doneAt);
+    let goal = await find();
+    if (!goal) throw new InputError('goal', 404);
+    if (price) {
+      const amount = readAmount(price, goal.currency);
+      await db.goal.update({ where: { id: goal.id }, data: { amount } });
+      if (goal.saved > amount) await release(user, goal.id, goal.saved - amount, { db });
+      goal = await find();
+    }
+    const [now, date] = [new Date(), h.todayStr(user.timezone)];
+    const { count } = await db.goal.updateMany({ where: { id: goal.id, doneAt: null }, data: { doneAt: now } });
+    if (!count) throw new InputError('goal', 404);
+    // отложенное до этой минуты лежало на счетах, а теперь потрачено
+    await db.transaction.updateMany({ where: { goalId: goal.id }, data: { date, createdAt: now } });
+    const missing = roundTo(goal.amount - goal.saved, goal.currency);
+    if (missing > 0) await recordOwn(db, user, { kind: 'goal', amount: missing, currency: goal.currency, accountId }, { goalId: goal.id, date, source: PURCHASE });
   });
 }
 
@@ -303,4 +336,4 @@ function reopenGoal(user, id) {
   });
 }
 
-module.exports = { record, recordAll, replace, remove, moveTo, settleDebt, pay, settleAuto, completeGoal, reopenGoal };
+module.exports = { record, recordAll, replace, remove, moveTo, settleDebt, pay, settleAuto, release, completeGoal, reopenGoal };

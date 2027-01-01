@@ -3,22 +3,28 @@ const { prisma } = require('../database/connection');
 // Основной счёт первый: на него записываем, если другой не назвали. Остальные по порядку карт на главном экране
 const MAIN_FIRST = [{ isMain: 'desc' }, { position: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }];
 
-// Остаток = сколько назвал пользователь + всё, что пришло и ушло с того момента.
-// Запись задним числом остаток не меняет: эти деньги ушли раньше, чем их пересчитали
+// Остаток = сколько назвал пользователь + всё, что пришло и ушло с того момента, − замороженное под цели (frozen).
+// Запись задним числом остаток не меняет: эти деньги ушли раньше, чем их пересчитали.
+// Замороженное со счёта не уходит: в банке оно видно, поэтому вычитаем его всё, когда бы его ни отложили
 function listWithBalance(userId, db = prisma) {
   return db.$queryRaw`
-    SELECT a."id", a."title", a."kind", a."currency", a."digits", a."tone", a."position", a."isMain", a."balance" + COALESCE(SUM(m."value"), 0) AS "balance",
+    SELECT a."id", a."title", a."kind", a."currency", a."digits", a."tone", a."position", a."isMain",
+      a."balance" + COALESCE(SUM(m."value"), 0) - COALESCE(f."value", 0) AS "balance", COALESCE(f."value", 0) AS "frozen",
       (SELECT p."id" FROM "Picture" p WHERE p."accountId" = a."id") AS "picture"
     FROM "Account" a
     LEFT JOIN (
-      SELECT "accountId", "date", "createdAt", CASE WHEN "type" IN ('INCOME', 'LOAN') THEN "value" ELSE -"value" END AS "value"
-      FROM "Transaction" WHERE "userId" = ${userId}
+      SELECT t."accountId", SUM(t."value") AS "value" FROM "Transaction" t JOIN "Goal" g ON g."id" = t."goalId" AND g."doneAt" IS NULL
+      WHERE t."userId" = ${userId} GROUP BY t."accountId"
+    ) f ON f."accountId" = a."id"
+    LEFT JOIN (
+      SELECT t."accountId", t."date", t."createdAt", CASE WHEN t."type" IN ('INCOME', 'LOAN') THEN t."value" ELSE -t."value" END AS "value"
+      FROM "Transaction" t LEFT JOIN "Goal" g ON g."id" = t."goalId" WHERE t."userId" = ${userId} AND (g."id" IS NULL OR g."doneAt" IS NOT NULL)
       UNION ALL SELECT "fromId", "date", "createdAt", -"sent" FROM "Transfer" WHERE "userId" = ${userId}
       UNION ALL SELECT "toId", "date", "createdAt", "received" FROM "Transfer" WHERE "userId" = ${userId}
     ) m ON m."accountId" = a."id"
       AND (m."date" > a."balanceDay" OR (m."date" = a."balanceDay" AND m."createdAt" > a."balanceAt"))
     WHERE a."userId" = ${userId} AND a."isActive"
-    GROUP BY a."id"
+    GROUP BY a."id", f."value"
     ORDER BY a."isMain" DESC, a."position" NULLS LAST, a."id"`;
 }
 

@@ -82,6 +82,8 @@ export default {
   isMainHint: 'Boshqasi tanlanmasa, xarajat shu hisobdan ketadi',
   closeWarning: 'Yozuvlar qoladi, lekin bu hisobdagi pul qoldiqdan chiqadi',
   closedAccount: 'Yopilgan hisob',
+  frozen: 'Maqsadlar uchun muzlatilgan',
+  withFrozen: (money) => `Maqsadlar uchun muzlatilgani bilan birga: ${money}`,
   nothingInMonth: 'Bu davrda hisobda hech narsa bo‘lmagan.',
 
   // ── Перевод и обмен ──
@@ -196,8 +198,16 @@ export default {
   boughtPrice: 'sotib olindi',
   goalFor: 'Nima uchun',
   price: 'Narxi',
-  missing: (money) => `Yana ${money} xarajatlarga yoziladi`,
-  savedToo: 'Unga yig‘ilgan pul yozuvlari ham o‘chadi',
+  goalOrder: 'Eng muhim maqsad yuqorida. O‘rnini almashtirish uchun barmog‘ingizni ushlab turing.',
+  enoughIn(days) {
+    if (days === 0) return 'hoziroq yetadi';
+    if (days <= 45) return `${days} kundan keyin yetadi`;
+    const months = Math.round(days / 30);
+    return months <= 24 ? `${months} oydan keyin yetadi` : '';
+  },
+  missing: (money) => `Hisobdan yana ${money} ketadi`,
+  release: (money) => `Muzdan chiqarish: ${money}`,
+  savedToo: 'Muzlatilgan pul hisoblarga qaytadi',
   returnGoal: 'Maqsadlarga qaytarish',
 
   // ── Настройки ──
@@ -205,24 +215,29 @@ export default {
   chooseLanguage: 'Til',
   botOff: 'Bot ulanmagan: savol va eslatmalar kelmaydi.',
   connect: 'Ulash',
-  evening: 'Kechki savol',
-  eveningHint: 'Bot qancha topganingiz va sarflaganingizni so‘raydi',
+  evening: 'Kechki suhbat',
+  eveningHint: 'Bot qancha topganingiz va sarflaganingizni o‘zi so‘raydi',
   eveningTime: 'Soat nechada',
 
-  // ── Голосовые ──
-  voice: 'Ovozli xabarlar',
-  voiceOn: 'Ulangan',
-  voiceOff: 'Ulanmagan',
-  voiceAbout: 'Qancha topganingiz va sarflaganingizni botga ovozda ayting, u hammasini tushunib, hisoblab, yozib qo‘yadi. Buning uchun unga OpenAI’ning sun’iy intellekti kerak. U pullik: kuniga beshta qisqa ovozli xabar oyiga bir dollardan kamga tushadi.',
-  voiceSteps: {
+  // ── Помощник ──
+  assistant: 'Yordamchi',
+  assistantOff: 'Ulanmagan',
+  assistantName: 'Ismi nima',
+  assistantVoice: 'Ovozi',
+  voices: { male: 'Erkak', female: 'Ayol' },
+  freezePercent: 'Daromadning qanchasini maqsadlar uchun muzlatsin',
+  noFreeze: 'Hech qancha',
+  memory: 'Nimalarni eslab qolgan',
+  memoryEmpty: 'Hozircha hech narsa. Nimadan pul topishingizni va kim kimligini unga aytib bering.',
+  forget: 'Unutish',
+  assistantAbout: 'Qancha topganingiz va sarflaganingizni unga ovozda ayting, u hammasini yozib, hisoblab, eslatib va maslahat berib turadi. Buning uchun unga OpenAI’ning sun’iy intellekti kerak. U pullik: kuniga beshta qisqa ovozli xabar oyiga bir dollardan kamga tushadi.',
+  keySteps: {
     topUp: { title: 'OpenAI hisobini to‘ldiring', hint: 'Kamida 5 dollar' },
     createKey: { title: 'Kalit yarating', hint: 'Create new secret key, keyin Copy' },
   },
   pasteKey: '3. Kalitni shu yerga qo‘ying',
   checkingKey: 'Kalit tekshirilmoqda',
-  voiceReady: 'Botga ovozli xabar yuboring yoki odamga aytib bergandek yozing. Masalan:',
-  voiceExamples: ['Benzinga 150 ming, onamga 500 ming', 'Mijozdan kartaga 300 dollar tushdi', 'Said menga 20-yanvargacha ikki million qarz berdi', 'Bu oy ovqatga qancha ketdi?'],
-  voicePrivacy: 'Kalit faqat sizning serveringizda saqlanadi. OpenAI’ga botga yuborgan xabarlaringiz va ularni tushunishga yordam beradigan ma’lumotlar boradi: hisoblar va qoldiqlar, to‘lovlar, maqsadlar, qarzlar va oxirgi yozuvlar.',
+  privacy: 'Kalit faqat sizning serveringizda saqlanadi. OpenAI’ga yordamchiga aytgan, yozgan va yuborganlaringiz hamda ularni tushunishga yordam beradigan ma’lumotlar boradi: hisoblar va qoldiqlar, to‘lovlar, maqsadlar, qarzlar, oxirgi yozuvlar va u eslab qolganlar.',
   disconnect: 'Uzish',
   disconnectSure: 'Uzish uchun yana bir marta bosing',
 };

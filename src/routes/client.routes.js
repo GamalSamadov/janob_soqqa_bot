@@ -30,10 +30,12 @@ router.delete('/payments/:id', reply(client.removePayment));
 router.post('/payments/:id/pay', reply(client.pay));
 
 router.post('/goals', reply(client.createGoal));
+router.put('/goals', reply(client.orderGoals));
 router.put('/goals/:id', reply(client.updateGoal));
 router.delete('/goals/:id', reply(client.removeGoal));
 router.post('/goals/:id/done', reply(client.completeGoal));
 router.post('/goals/:id/reopen', reply(client.reopenGoal));
+router.post('/goals/:id/release', reply(client.releaseGoal));
 
 router.post('/debts', reply(client.createDebt));
 router.put('/debts/:id', reply(client.updateDebt));
@@ -43,6 +45,7 @@ router.post('/debts/:id/done', reply(client.closeDebt));
 router.post('/debts/:id/reopen', reply(client.reopenDebt));
 
 router.patch('/settings', reply(client.updateSettings));
+router.delete('/memory/:id', reply(client.forgetFact));
 router.post('/voice', reply(client.connectVoice));
 router.delete('/voice', reply(client.disconnectVoice));
 

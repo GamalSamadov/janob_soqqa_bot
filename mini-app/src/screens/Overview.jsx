@@ -4,7 +4,7 @@ import { useApp } from '../context';
 import { openDebts, owed, wordsFor } from '../debts';
 import { dueLabel, money, monthOf, num, percent, short, shown } from '../format';
 import { t } from '../i18n';
-import { SPENDING, spentOf } from '../kinds';
+import { SPENDING, spentOf, sumOf } from '../kinds';
 import Period from '../Period';
 import { accountOptions, Bar, Chips, RoundButton, Submit, Total } from '../ui';
 import { PaidFrom, usePay } from '../usePay';
@@ -19,12 +19,13 @@ export default function Overview() {
   const current = !allTime && untilNow && month === until;
   const known = untilNow && accounts.length > 0;
   const spent = spentOf(sums);
-  const left = known ? balance : sums.income - spent;
+  const left = known ? balance : sums.income - spent - sums.frozen;
   // Другие валюты посчитаны по курсу, поэтому сумма приблизительная
   const foreign = known && accounts.some((account) => account.currency !== shown && account.balance);
   const before = (foreign && '≈ ') || (!known && left > 0 && '+') || '';
-  // Все деньги за это время: потраченные и оставшиеся. Каждая полоска — доля от этой суммы
-  const whole = known ? spent + Math.max(0, balance) : Math.max(sums.income, spent);
+  // Все деньги за это время: потраченные, замороженные и оставшиеся. Каждая полоска — доля от этой суммы
+  const gone = spent + sums.frozen;
+  const whole = known ? gone + Math.max(0, balance) : Math.max(sums.income, gone);
   const share = (value) => (whole > 0 ? Math.max(0, value) / whole : 0);
   const due = current ? payments.filter((payment) => !payment.auto && payment.nextDue <= today) : [];
   const debts = openDebts(state);
@@ -63,11 +64,11 @@ export default function Overview() {
           </div>
         </div>
         {flows.map((kind) => (
-          <button key={kind} type="button" className="row flow" disabled={!sums[kind] && kind !== 'debt'} onClick={() => open('group', { kind, allTime })}>
+          <button key={kind} type="button" className="row flow" disabled={!sumOf(sums, kind) && kind !== 'debt'} onClick={() => open('group', { kind, allTime })}>
             <span className="name">{t.kinds[kind]}{kind === 'debt' && debts.length > 0 && <small>{t.stillOwe(total.before + short(total.value, shown))}</small>}</span>
-            {share(sums[kind]) > 0 && <small>{percent(share(sums[kind]))}</small>}
-            <span className="number">{num(sums[kind], shown)}</span>
-            <Bar share={share(sums[kind])} />
+            {share(sumOf(sums, kind)) > 0 && <small>{percent(share(sumOf(sums, kind)))}</small>}
+            <span className="number">{num(sumOf(sums, kind), shown)}</span>
+            <Bar share={share(sumOf(sums, kind))} />
           </button>
         ))}
       </section>

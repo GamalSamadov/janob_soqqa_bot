@@ -5,11 +5,14 @@ const Category = require('../models/Category');
 const Payment = require('../models/Payment');
 const Goal = require('../models/Goal');
 const Debt = require('../models/Debt');
+const Fact = require('../models/Fact');
 const { textsFor } = require('../i18n');
 const { accountsOf } = require('./accounts');
 const { roundTo, worthOf } = require('./currency');
 const { ratesOf } = require('./rates');
-const { kindOf, nameOf, titleOf, sumByKind } = require('./kinds');
+const { outlookOf } = require('./outlook');
+const { nameOf: assistantNameOf } = require('./persona');
+const { isFrozen, kindOf, nameOf, titleOf, sumByKind } = require('./kinds');
 const h = require('./helpers');
 
 const totalOf = (accounts) => accounts.reduce((total, { worth }) => total + worth, 0);
@@ -22,7 +25,7 @@ function toItem(tx, t) {
   const { id, worth, date, note, categoryId, paymentId, goalId, debtId, accountId } = tx;
   return {
     id, kind: kindOf(tx), title: titleOf(tx, t), amount: worth, value: tx.value ?? tx.amount, currency: tx.currency,
-    date, note, categoryId, paymentId, goalId, debtId, accountId,
+    date, note, categoryId, paymentId, goalId, debtId, accountId, frozen: isFrozen(tx),
   };
 }
 
@@ -54,7 +57,7 @@ async function monthsOf(user, { month, until }, today, t) {
 async function allTimeOf(user, t) {
   const [found, rates] = await Promise.all([Transaction.totalsByTitle(user.id), ratesOf()]);
   const rows = priced(found, user, rates);
-  return { sums: sumByKind(rows, user.currency), items: rows.map((row) => ({ kind: kindOf(row), title: titleOf(row, t), amount: row.worth })) };
+  return { sums: sumByKind(rows, user.currency), items: rows.map((row) => ({ kind: kindOf(row), frozen: isFrozen(row), title: titleOf(row, t), amount: row.worth })) };
 }
 
 // Долги вместе со своей историей: по ней видно, когда и сколько отдано
@@ -71,7 +74,7 @@ async function debtsOf(user, t) {
 async function stateOf(user, period = {}) {
   const t = textsFor(user.language);
   const today = h.todayStr(user.timezone);
-  const [accounts, rates, month, months, total, lost, categories, payments, goals, debts] = await Promise.all([
+  const [accounts, rates, month, months, total, lost, categories, payments, goals, debts, outlook, facts] = await Promise.all([
     accountsOf(user),
     ratesOf(),
     monthsOf(user, period, today, t),
@@ -82,7 +85,11 @@ async function stateOf(user, period = {}) {
     Payment.listActive(user.id),
     Goal.listByUser(user.id),
     debtsOf(user, t),
+    outlookOf(user),
+    Fact.listByUser(user.id),
   ]);
+  // через сколько дней хватит на цель: 0 — уже хватает, null — пока неизвестно
+  const daysTo = new Map(outlook.goals.map(({ id, days }) => [id, days]));
   return {
     today,
     accounts,
@@ -98,9 +105,13 @@ async function stateOf(user, period = {}) {
       .map((category) => ({ id: category.id, name: nameOf(category, t), kind: category.kind }))
       .filter(({ name, kind }) => name !== t.kinds[kind]),
     payments: payments.map(({ id, title, amount, currency, accountId, period, nextDue, auto }) => ({ id, title, amount, currency, accountId, period, nextDue, auto })),
-    goals: goals.map(({ id, title, amount, currency, saved, doneAt }) => ({ id, title, amount, currency, saved, done: Boolean(doneAt) })),
+    goals: goals.map(({ id, title, amount, currency, saved, doneAt }) => ({ id, title, amount, currency, saved, done: Boolean(doneAt), days: daysTo.get(id) ?? null })),
     debts,
-    settings: { language: user.language, currency: user.currency, reminderTime: user.reminderTime, remindersOn: user.remindersOn },
+    settings: {
+      language: user.language, currency: user.currency, reminderTime: user.reminderTime, remindersOn: user.remindersOn,
+      assistantName: assistantNameOf(user), assistantVoice: user.assistantVoice, freezePercent: user.freezePercent,
+    },
+    memory: facts.map(({ id, text }) => ({ id, text })),
   };
 }
 

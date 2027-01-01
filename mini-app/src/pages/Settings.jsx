@@ -34,8 +34,8 @@ export default function Settings() {
           value={settings.language}
           onPick={(language) => change('PATCH', '/settings', { language })}
         />
-        <button type="button" className="toggle" onClick={() => open('voice')}>
-          <span>{t.voice}<small>{state.voice.on ? t.voiceOn : t.voiceOff}</small></span>
+        <button type="button" className="toggle" onClick={() => open('assistant')}>
+          <span>{t.assistant}<small>{state.voice.on ? settings.assistantName : t.assistantOff}</small></span>
           <ArrowRight size={20} />
         </button>
         <Toggle label={t.evening} hint={t.eveningHint} value={remindersOn} onChange={setRemindersOn} />

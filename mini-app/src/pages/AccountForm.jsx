@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useApp } from '../context';
-import { BASE, CURRENCIES, signOf } from '../format';
+import { BASE, CURRENCIES, money, signOf } from '../format';
 import { t } from '../i18n';
 import { AmountField, Choice, DeleteButton, Field, Header, Submit, Toggle } from '../ui';
 import { DebtFields } from './DebtForm';
@@ -28,7 +28,9 @@ export default function AccountForm({ account, lent }) {
 
 function AccountFields({ account, kind }) {
   const { state, change, back } = useApp();
-  const [form, setForm] = useState(account || { title: '', currency: BASE, digits: '', balance: 0, isMain: false });
+  // в банке видно и замороженное под цели, поэтому остаток здесь вместе с ним
+  const inBank = account && Number((account.balance + account.frozen).toFixed(2));
+  const [form, setForm] = useState(account ? { ...account, balance: inBank } : { title: '', currency: BASE, digits: '', balance: 0, isMain: false });
   const set = (fields) => setForm((old) => ({ ...old, ...fields }));
   const { currency, digits, balance, isMain } = form;
   const cash = currency === BASE ? t.accountKinds.cash : `${t.accountKinds.cash} ${signOf(currency)}`;
@@ -39,7 +41,7 @@ function AccountFields({ account, kind }) {
     const body = { title, kind, digits, isMain };
     // остаток отправляем, только если его исправили: иначе он начал бы считаться заново
     const saved = account
-      ? await change('PUT', `/accounts/${account.id}`, { ...body, ...(balance !== account.balance && { balance }) })
+      ? await change('PUT', `/accounts/${account.id}`, { ...body, ...(balance !== inBank && { balance }) })
       : await change('POST', '/accounts', { ...body, currency, balance });
     if (saved) back();
   };
@@ -57,7 +59,7 @@ function AccountFields({ account, kind }) {
         </Field>
       )}
       {/* здесь валюта — это валюта самого счёта: число не пересчитываем, а у старого счёта она уже не меняется */}
-      <AmountField label={t.balanceNow} value={balance} currency={currency} onChange={(value) => set({ balance: value })} onCurrency={account ? undefined : (id) => set({ currency: id })} />
+      <AmountField label={t.balanceNow} hint={account?.frozen > 0 && t.withFrozen(money(account.frozen, currency))} value={balance} currency={currency} onChange={(value) => set({ balance: value })} onCurrency={account ? undefined : (id) => set({ currency: id })} />
       {state.accounts.length > 0 && !account?.isMain && <Toggle label={t.isMain} hint={t.isMainHint} value={isMain} onChange={(value) => set({ isMain: value })} />}
       <Submit disabled={!title}>{t.save}</Submit>
     </form>
