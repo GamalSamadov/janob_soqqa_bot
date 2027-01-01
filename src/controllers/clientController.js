@@ -8,6 +8,7 @@ const openai = require('../core/openai');
 const { InputError } = require('../core/input');
 const { countriesFor } = require('../core/places');
 const plans = require('../core/plans');
+const school = require('../core/school');
 const { saveSettings } = require('../core/settings');
 const { refreshSchedule } = require('../core/scheduler');
 const { stateOf } = require('../core/overview');
@@ -32,8 +33,8 @@ function reply(change = async () => {}) {
     req.body ||= {};
     const extra = await change(req, tellTo(req, res));
     await ledger.settleAuto(req.user);
-    const [state, credit] = await Promise.all([stateOf(req.user, req.query), config.openaiKey ? creditOf(req.user) : null]);
-    const answer = { ...state, botOff: !config.botToken, voice: voiceOf(), credit: credit && { ...credit, url: openai.BILLING }, ...extra };
+    const [state, credit, schoolStatus] = await Promise.all([stateOf(req.user, req.query), config.openaiKey ? creditOf(req.user) : null, school.statusOf(req.user)]);
+    const answer = { ...state, botOff: !config.botToken, voice: voiceOf(), credit: credit && { ...credit, url: openai.BILLING }, school: schoolStatus, ...extra };
     if (res.headersSent) res.end(JSON.stringify(answer));
     else res.json(answer);
   };
@@ -42,6 +43,20 @@ function reply(change = async () => {}) {
 // fixed — ключ задан на сервере, в приложении его не поменять
 function voiceOf() {
   return { on: Boolean(config.openaiKey), fixed: !config.openaiKeyFile };
+}
+
+// ── Онлайн-школа ───────────────────────────────────────────────
+// Открыли приложение: доход оттуда должен быть уже здесь
+async function refreshSchool() {
+  await school.refresh();
+}
+
+async function connectSchool({ user, body }) {
+  await school.connect(user, String(body.key || ''));
+}
+
+async function disconnectSchool({ user }) {
+  await school.disconnect(user);
 }
 
 // ── Записи ─────────────────────────────────────────────────────
@@ -223,6 +238,9 @@ async function checkCredit() {
 
 module.exports = {
   reply,
+  refreshSchool,
+  connectSchool,
+  disconnectSchool,
   createRecord,
   updateRecord,
   removeRecord,

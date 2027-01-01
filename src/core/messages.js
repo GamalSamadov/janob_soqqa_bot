@@ -1,6 +1,7 @@
 // Сообщения бота: из чего складывается текст и какие под ним кнопки
+const { SCHOOL } = require('../models/Account');
 const Debt = require('../models/Debt');
-const { accountsOf } = require('./accounts');
+const { accountsOf, isFromSchool } = require('./accounts');
 const { BASE, roundTo } = require('./currency');
 const { SPENDING, isFrozen, isIncoming, aboutOf, groupOf, signed, titleOf, spentOf } = require('./kinds');
 const { periodOf, totalOf } = require('./overview');
@@ -63,8 +64,10 @@ function aboutLine(tx, t, today) {
 function entryLine(tx, t, today, old) {
   const title = (row) => e(titleOf(row, t));
   const day = ({ date }) => t.day(date, today);
-  const sum = (row) => t.money(row.value ?? row.amount, row.currency || BASE);
-  return `${aboutLine(tx, t, today)}: ${isIncoming(tx) ? '+' : '−'}${sum(tx)}${wasLine(tx, old, t, [title, day, sum])}`;
+  const sum = (row) => t.money(Math.abs(row.value ?? row.amount), row.currency || BASE);
+  // доход от школы за день бывает и меньше нуля: прибыль там пересчитали
+  const isMore = isIncoming(tx) === tx.amount >= 0;
+  return `${aboutLine(tx, t, today)}: ${isMore ? '+' : '−'}${sum(tx)}${wasLine(tx, old, t, [title, day, sum])}`;
 }
 
 function transferLine({ from, to, sent, received, date }, t, today) {
@@ -108,8 +111,8 @@ const LINES = {
     const due = ({ due: day }) => day && t.due(day, today);
     return debt.closedAt ? words.closed(e(debt.title)) : debtLine({ ...debt, title: words.name(debt.title) }, today, t) + wasLine(debt, old, t, [due]);
   },
-  record: entryLine,
   transfer: transferLine,
+  record: entryLine,
 };
 
 // Общие суммы — в той валюте, которую выбрал пользователь
@@ -258,19 +261,23 @@ async function savedMessage({ user, t }, made, { changed = [], removed = [], tol
   const owed = debtsLeft(debts.filter(({ id }) => !(made.debt || []).some((debt) => debt.id === id)), records, t);
   const only = accounts.length === 1 && records.length && accounts[0];
   const left = only ? [`${t.left}: <b>${t.money(only.balance, only.currency)}</b>`] : touched.map((account) => accountLine(account, t));
-  const waiting = accounts.length > 0 && recordsOf([...added, ...changed]).find(isWaiting);
+  const own = accounts.filter(({ kind }) => kind !== SCHOOL);
+  const waiting = own.length > 0 && recordsOf([...added, ...changed]).find(isWaiting);
   const question = waiting && !told ? [`<b>${records.length > 1 ? `${e(titleOf(waiting, t))}. ` : ''}${t.whereTo}</b>`] : [];
+  const school = (made.transfer || []).find(isFromSchool);
+  const title = (school && (school.from.kind === SCHOOL ? t.school.taken : t.school.returned)) || t.saved;
   const text = joinBlocks([
-    block(t.saved, added), block(t.changed, changed), block(t.removed, removed),
+    block(title, added), block(t.changed, changed), block(t.removed, removed),
     [...paid, ...owed], left, question,
   ]);
 
   const batch = added.find(([, row]) => row.batch)?.[1].batch;
-  const buttons = batch ? [{ text: t.buttons.undo, callback_data: `undo:${batch}` }] : [];
-  // перенести на другой счёт можно, если все записи с одного
+  // деньги из школы пришли сами: отменить это здесь нельзя
+  const buttons = batch && !school ? [{ text: t.buttons.undo, callback_data: `undo:${batch}` }] : [];
+  // перенести на другой счёт можно, если все записи с одного. А деньги из школы — вместе с тем, что из них отложено
   const same = (made.record || []).length > 0 && !changed.length && added.every(([name]) => name === 'record') && touched.length === 1;
-  if (batch && !waiting && accounts.length > 1 && same) buttons.push({ text: t.buttons.account, callback_data: `mv:${batch}` });
-  const rows = [...(waiting ? accountButtons(accounts, `to:${waiting.id}`, waiting.currency) : []), buttons];
+  if (batch && !waiting && own.length > 1 && (same || school?.from.kind === SCHOOL)) buttons.push({ text: t.buttons.account, callback_data: `mv:${batch}` });
+  const rows = [...(waiting ? accountButtons(own, `to:${waiting.id}`, waiting.currency) : []), buttons];
   return [text, { ...HTML, ...keyboard(...rows) }];
 }
 

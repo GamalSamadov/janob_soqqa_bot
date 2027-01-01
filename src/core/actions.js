@@ -206,6 +206,10 @@ async function perform(user, actions, options) {
     },
     async change_transfer({ id, from, to, sent, received, date }) {
       const old = await accounts.findTransfer(user, idOf('transfer', id));
+      if (accounts.isFromSchool(old)) { // сколько там прошло, знает школа: меняем только то, что он назвал
+        did('changed', 'transfer', await accounts.updateTransfer(user, old.id, named({ fromId: idOf('account', from), toId: idOf('account', to), sent, received, date })));
+        return;
+      }
       const ids = { fromId: idOf('account', from) ?? old.fromId, toId: idOf('account', to) ?? old.toId };
       // назвал одну сумму — вторая меняется вместе с ней. Только сколько вышло из обмена, узнают и потом: отдал он столько же
       const isSame = ids.fromId === old.fromId && ids.toId === old.toId;

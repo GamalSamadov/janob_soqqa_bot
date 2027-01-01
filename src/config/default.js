@@ -2,9 +2,10 @@ require('dotenv').config({ quiet: true });
 const crypto = require('crypto');
 const fs = require('fs');
 
-// Сюда ложится то, что владелец вставил сам: токен на странице /token и ключ OpenAI в приложении
+// Сюда ложится то, что владелец вставил сам: токен на странице /token, ключ OpenAI и ключ своей онлайн-школы
 const tokenFile = '/data/bot-token';
 const openaiKeyFile = '/data/openai-key';
+const schoolKeyFile = '/data/school-key';
 const saved = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '');
 const botToken = process.env.BOT_TOKEN || saved(tokenFile);
 // Номер бота, первая часть токена. С ним сервер запускается и без токена: Mini App работает, а бот пока молчит
@@ -44,6 +45,10 @@ module.exports = {
   // Пока ключа нет, голосовые не разбираем, а сообщения понимаем по простым правилам
   openaiKey: process.env.OPENAI_API_KEY || saved(openaiKeyFile),
   openaiKeyFile: process.env.OPENAI_API_KEY ? null : openaiKeyFile,
+  // Онлайн-школа владельца: оттуда приходит его доход (src/core/school.js). Что она отвечает: https://app.janob.io/api/v1/docs
+  schoolUrl: 'https://app.janob.io/api/v1',
+  schoolKey: saved(schoolKeyFile),
+  schoolKeyFile,
   // Здесь лежат картинки карт. Без ключей они остаются в базе
   s3: Object.values(s3).every(Boolean) ? s3 : null,
   timezone: process.env.TIMEZONE || 'Asia/Tashkent',

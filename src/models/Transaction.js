@@ -1,4 +1,5 @@
 const { prisma } = require('../database/connection');
+const { OWN } = require('./Account');
 
 // Всё, что нужно, чтобы назвать запись и показать её счёт
 const RELATIONS = { category: true, payment: true, goal: true, debt: true, account: true };
@@ -22,7 +23,7 @@ function listByUser(userId, { from, to }) {
 
 // Деньги пришли, а на какой счёт, ещё не сказали. Записанное до первого счёта не спрашиваем: это уже учтено в его остатке
 async function listWithoutAccount(userId) {
-  const first = await prisma.account.findFirst({ where: { userId, isActive: true }, orderBy: { id: 'asc' } });
+  const first = await prisma.account.findFirst({ where: { userId, ...OWN }, orderBy: { id: 'asc' } });
   if (!first) return [];
   return prisma.transaction.findMany({
     where: { userId, accountId: null, outside: false, type: { in: ['INCOME', 'LOAN'] }, createdAt: { gt: first.createdAt } },

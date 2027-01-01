@@ -55,6 +55,7 @@ model User {
   debts             Debt[]
   facts             Fact[]
   messages          Message[]
+  school            School?
 
   // Поля прежних версий: новый код их не читает. Удалить отдельной миграцией, когда откат уже не понадобится
   balance        Float?
@@ -72,7 +73,7 @@ model Account {
   userId       Int
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   title        String
-  kind         String        @default("card") // card | cash
+  kind         String        @default("card") // card | cash | school: его ведёт программа, см. School
   currency     String        @default("UZS")
   digits       String? // последние 4 цифры карты. Номер целиком не храним
   tone         Int           @default(0) // цвет карточки в приложении, его видно, пока нет картинки
@@ -91,8 +92,21 @@ model Account {
   sent         Transfer[]    @relation("from")
   received     Transfer[]    @relation("to")
   picture      Picture?
+  school       School?
 
   @@index([userId, isActive])
+}
+
+// Онлайн-школа человека, app.janob.io (src/core/school.js): его чистая прибыль там — это его доход здесь. Ключ от неё лежит в файле, он один
+model School {
+  userId     Int      @id
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId  Int      @unique // заработанное, которое он ещё не забрал
+  account    Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  owner      String // чья она: новый ключ должен быть от неё же
+  profitFrom Float // его прибыль в тот момент, когда школу подключили. Доход здесь — то, что сверх неё
+  at         DateTime // когда школа ответила в последний раз, по её часам
+  refused    Boolean  @default(false) // ключ больше не подходит, и об этом уже сказано
 }
 
 // Перевод между своими счетами или обмен валюты: это не доход и не расход

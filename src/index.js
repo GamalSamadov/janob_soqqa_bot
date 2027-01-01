@@ -6,6 +6,7 @@ const { registerBotRoutes } = require('./routes/bot.routes');
 const { tidy } = require('./core/pictures');
 const { startRates } = require('./core/rates');
 const { startScheduler } = require('./core/scheduler');
+const { startSchool } = require('./core/school');
 const { settled } = require('./core/talk');
 const { applyCommands, startWebAppWatcher } = require('./core/webapp');
 
@@ -34,6 +35,7 @@ async function main() {
   startRates();
   tidy();
   registerBotRoutes();
+  startSchool();
   app.listen(config.port, () => console.log(`🚀 API запущен: ${config.serverUrl || `http://localhost:${config.port}`}`));
   console.log(`🔐 Бот открыт ${config.allowedIds.length ? `только ID из ALLOWED_TELEGRAM_IDS: ${config.allowedIds.length}` : 'только владельцу из базы: не указан ALLOWED_TELEGRAM_IDS'}`);
   console.log(`🖼  Картинки карт: ${config.s3 ? 'в хранилище S3' : 'в базе, для хранилища S3 нужны S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY и S3_SECRET_KEY'}`);

@@ -2,6 +2,7 @@
 const { prisma } = require('../database/connection');
 const Account = require('../models/Account');
 const { isCurrency, roundTo, convert } = require('./currency');
+const ledger = require('./ledger');
 const { setPicture } = require('./pictures');
 const { ratesOf } = require('./rates');
 const { MAX_AMOUNT, InputError, readAmount, readText, readDay } = require('./input');
@@ -18,9 +19,16 @@ async function accountsOf(user, db = prisma) {
   });
 }
 
-async function findAccount(user, id, db = prisma) {
+async function findAny(user, id, db = prisma) {
   const account = await Account.findActive(user.id, Number(id) || 0, db);
   if (!account) throw new InputError('account', 404);
+  return account;
+}
+
+// Счёт, деньгами на котором человек распоряжается сам: не школьный
+async function findAccount(user, id, db = prisma) {
+  const account = await findAny(user, id, db);
+  if (account.kind === Account.SCHOOL) throw new InputError('school');
   return account;
 }
 
@@ -52,18 +60,23 @@ async function createAccount(user, body, { batch = null, db = prisma } = {}) {
   return account;
 }
 
-// Валюту не меняем: в ней уже посчитаны записи счёта
+// Валюту не меняем: в ней уже посчитаны записи счёта. Школьный можно только назвать по-своему
 async function updateAccount(user, id, body, db = prisma) {
-  const account = await findAccount(user, id, db);
+  const account = await findAny(user, id, db);
+  const fields = readAccount({ ...account, ...body });
+  if (account.kind === Account.SCHOOL) {
+    if (body.balance !== undefined || body.isMain) throw new InputError('school');
+    return db.account.update({ where: { id: account.id }, data: { title: fields.title } });
+  }
   const balance = body.balance === undefined ? {} : balanceNow(user, body.balance, account.currency);
-  const updated = await db.account.update({ where: { id: account.id }, data: { ...readAccount({ ...account, ...body }), ...balance } });
+  const updated = await db.account.update({ where: { id: account.id }, data: { ...fields, ...balance } });
   if (body.isMain && !account.isMain) await Account.setMain(user.id, account.id, db);
   return updated;
 }
 
 // Как выглядит карта: цвет и картинка поверх него
 async function setAccountLook(user, id, { tone, picture }) {
-  const account = await findAccount(user, id);
+  const account = await findAny(user, id);
   if (Number.isInteger(tone)) await prisma.account.update({ where: { id: account.id }, data: { tone: Math.abs(tone) % 100 } });
   if (picture !== undefined) await setPicture({ accountId: account.id }, picture);
 }
@@ -101,13 +114,37 @@ async function findTransfer(user, id) {
   return found;
 }
 
-async function updateTransfer(user, id, body) {
-  const { id: found } = await findTransfer(user, id);
-  return prisma.transfer.update({ where: { id: found }, data: await readTransfer(user, body, prisma), include: { from: true, to: true } });
+const isFromSchool = ({ from, to }) => [from, to].some(({ kind }) => kind === Account.SCHOOL);
+
+// Забрали деньги из школы или вернули туда: сколько и когда, известно от неё. Сказать можно только, с каким своим счётом это было
+// и сколько там прошло на самом деле. Чего в body нет, то остаётся прежним
+async function readTaken(user, old, body, db) {
+  const [side, sum, known, school] = old.from.kind === Account.SCHOOL
+    ? ['toId', 'received', ['fromId', 'sent', 'date'], { value: old.sent, currency: old.from.currency }]
+    : ['fromId', 'sent', ['toId', 'received', 'date'], { value: old.received, currency: old.to.currency }];
+  if (known.some((key) => (body[key] ?? old[key]) !== old[key])) throw new InputError('school');
+  const account = await findAccount(user, body[side] ?? old[side], db);
+  const usual = account.id === old[side] ? old[sum] : convert(school.value, school.currency, account.currency, await ratesOf(db));
+  return { [side]: account.id, [sum]: readAmount(body[sum] || usual, account.currency) };
+}
+
+function updateTransfer(user, id, body) {
+  return prisma.$transaction(async (db) => {
+    const old = await findTransfer(user, id);
+    const fields = await (isFromSchool(old) ? readTaken(user, old, body, db) : readTransfer(user, body, db));
+    const updated = await db.transfer.update({ where: { id: old.id }, data: fields, include: { from: true, to: true } });
+    // из денег школы программа отложила на цель: отложенное лежит там же, где они
+    if (isFromSchool(old) && updated.toId !== old.toId) {
+      const frozen = await db.transaction.findMany({ where: { userId: user.id, batch: old.batch, goal: { doneAt: null } } });
+      await ledger.moveTo(user, frozen.map((tx) => tx.id), updated.toId, { db });
+    }
+    return updated;
+  });
 }
 
 async function removeTransfer(user, id) {
   const found = await findTransfer(user, id);
+  if (isFromSchool(found)) throw new InputError('school');
   await prisma.transfer.deleteMany({ where: { id: found.id } });
   return found;
 }
@@ -118,4 +155,4 @@ async function orderCards(user, order) {
   await prisma.$transaction(cards.map(({ kind, id, position }) => prisma[kind === 'd' ? 'debt' : 'account'].updateMany({ where: { id, userId: user.id }, data: { position } })));
 }
 
-module.exports = { accountsOf, findAccount, createAccount, updateAccount, setAccountLook, orderCards, closeAccount, transfer, findTransfer, updateTransfer, removeTransfer };
+module.exports = { accountsOf, isFromSchool, findAccount, createAccount, updateAccount, setAccountLook, orderCards, closeAccount, transfer, findTransfer, updateTransfer, removeTransfer };

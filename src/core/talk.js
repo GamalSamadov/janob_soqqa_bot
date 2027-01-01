@@ -1,5 +1,6 @@
 // Разговор с помощником: одна реплика от начала до конца. Отсюда говорят и бот, и чат в приложении, и живой разговор,
 // поэтому помнит он всё одинаково, где бы его ни спросили
+const { SCHOOL } = require('../models/Account');
 const Message = require('../models/Message');
 const User = require('../models/User');
 const { textsFor } = require('../i18n');
@@ -9,6 +10,7 @@ const { listBatch, removeBatch } = require('./batch');
 const { BASE } = require('./currency');
 const { contextOf, receiptOf, reportData, reportOf } = require('./messages');
 const { AiError } = require('./openai');
+const school = require('./school');
 const { lookedSteps, stepsOf } = require('./steps');
 
 // Столько снимков разбираем за один раз
@@ -32,7 +34,7 @@ const settled = () => Promise.all(queues.values());
 // Счета, на которых от этих слов стало меньше нуля. Не бывает такого: значит, неверен остаток, и о нём надо спросить, но только один раз
 const totalOf = ({ balance, frozen = 0 }) => balance + frozen;
 function shortOf(before, now) {
-  return now.filter((account) => totalOf(account) < 0 && before.some((known) => known.id === `${assistant.LETTERS.account}${account.id}` && totalOf(known) >= 0));
+  return now.filter((account) => account.kind !== SCHOOL && totalOf(account) < 0 && before.some((known) => known.id === `${assistant.LETTERS.account}${account.id}` && totalOf(known) >= 0));
 }
 
 // То, что знает только программа, а сказать об этом нужно: посчитанное, замороженное и то, чего не вышло
@@ -54,7 +56,7 @@ function resultOf({ reports, converted, frozen, problems, short }, t) {
 // warned — помощник сказал и о счёте OpenAI: low — денег там мало, unknown — спросил, сколько их
 async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = spoken, live = false, photos = [], links, batch, source = 'app', tell = () => {} }) {
   // пока ждали очереди, прошлые слова могли поменять и имя, и язык
-  const user = await User.findById(id);
+  const [user] = await Promise.all([User.findById(id), school.refresh()]);
   const opening = hello && await Message.create({ userId: id, role: 'assistant', text: hello, spoken: true });
   const heard = await Message.create({ userId: id, role: 'user', text, spoken, photos: photos.map(({ small }) => small) });
   // номера сообщений бота положительные: эти с ними не совпадут

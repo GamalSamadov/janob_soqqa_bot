@@ -8,7 +8,7 @@ const Goal = require('../models/Goal');
 const Debt = require('../models/Debt');
 const Transaction = require('../models/Transaction');
 const ledger = require('../core/ledger');
-const { accountsOf } = require('../core/accounts');
+const { accountsOf, updateTransfer } = require('../core/accounts');
 const { listBatch } = require('../core/batch');
 const { classifyAll, pickAccount, isBorrowing, isLending } = require('../core/classify');
 const { creditOf } = require('../core/credit');
@@ -23,6 +23,7 @@ const {
   e, HTML, keyboard, pairs, appButton, accountButtons, examples, aboutDebt, debtLine, accountLine, totalText,
   dayText, periodText, isWaiting, savedMessage, cancelledText,
 } = require('../core/messages');
+const school = require('../core/school');
 const { saveSettings } = require('../core/settings');
 const { refresh, undo } = require('../core/talk');
 const { applyLanguage } = require('../core/webapp');
@@ -250,9 +251,11 @@ async function onWhereTo(ctx, id, accountId) {
 async function onOtherAccount(ctx, batch, accountId) {
   const { user, t } = ctx;
   if (!accountId) return ctx.editMessageReplyMarkup(keyboard(...accountButtons(await Account.listActive(user.id), `mv:${batch}`)));
-  const { record } = await listBatch(user, Number(batch));
-  if (!record.length) return ctx.reply(t.gone);
-  await ledger.moveTo(user, record.filter((tx) => tx.accountId !== Number(accountId)).map((tx) => tx.id), accountId);
+  const { record, transfer: [taken] } = await listBatch(user, Number(batch));
+  if (!record.length && !taken) return ctx.reply(t.gone);
+  // деньги из школы: вместе с ними переедет и то, что из них отложено
+  if (taken) await updateTransfer(user, taken.id, { toId: Number(accountId) });
+  else await ledger.moveTo(user, record.filter((tx) => tx.accountId !== Number(accountId)).map((tx) => tx.id), accountId);
   return editSaved(ctx, await listBatch(user, Number(batch)), Number(batch));
 }
 
@@ -413,8 +416,20 @@ async function onCallback(ctx) {
   }
 }
 
+// Прислали ключ от своей школы: подключаем её, а сообщение убираем — ключу в переписке не место
+async function connectSchool(ctx, text) {
+  const { user, t } = ctx;
+  try {
+    const { balance, currency } = await school.connect(user, text);
+    await ctx.reply(t.school.connected(t.money(balance, currency)), keyboard(appButton(t.buttons.open)));
+  } finally {
+    await ctx.deleteMessage().catch(() => {});
+  }
+}
+
 async function onText(ctx) {
   const text = ctx.message.text.trim();
+  if (school.hasKey(text)) return connectSchool(ctx, text);
   if (Object.hasOwn(OLD_MENU, text)) return onOldMenu(ctx, OLD_MENU[text]);
   if (text.startsWith('/')) return help(ctx);
   return assistant.canTalk() ? assistant.onText(ctx, text, onWords) : onWords(ctx, text);

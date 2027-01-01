@@ -10,7 +10,9 @@ const { openLine, notePhone } = require('../core/live');
 const { speak } = require('../core/openai');
 const { MANNER, emptyVoice, voiceOf } = require('../core/persona');
 const { readPicture } = require('../core/pictures');
+const school = require('../core/school');
 const { MOST_PHOTOS, inTurn, talk, undo } = require('../core/talk');
+const { textsFor } = require('../i18n');
 
 const PAGE = 40;
 const MAX_TEXT = 4000;
@@ -51,6 +53,7 @@ async function send(req, tell) {
   const text = textOf(body.text);
   const photos = photosOf(body.photos);
   if (!text && !photos.length) throw new InputError('notHeard');
+  if (school.hasKey(text)) return connectSchool(user, text);
   const [spoken, aloud, live] = [body.spoken, body.aloud, body.live].map(Boolean);
   const [hello, also] = aloud ? [body.hello, body.also].map(textOf) : [];
   const turn = await inTurn(user, () => talk(user, {
@@ -59,6 +62,14 @@ async function send(req, tell) {
   // словами можно поменять имя, язык и валюту: экран должен прийти уже с ними
   req.user = turn.user;
   return { messages: [turn.opening, turn.heard, turn.answer].filter(Boolean).map(shape), matters: turn.matters, unfinished: turn.unfinished };
+}
+
+// Прислали ключ от своей школы: в переписке его не оставляем и ИИ не показываем
+async function connectSchool(user, text) {
+  const t = textsFor(user.language);
+  const { balance, currency } = await school.connect(user, text);
+  const say = (role, words) => Message.create({ userId: user.id, role, text: words });
+  return { messages: [await say('user', school.hideKey(text)), await say('assistant', t.school.connected(t.money(balance, currency)))].map(shape) };
 }
 
 // Прежний разговор остаётся в базе, до него можно долистать

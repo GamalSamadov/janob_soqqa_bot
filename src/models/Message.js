@@ -33,9 +33,9 @@ function remove(id) {
   return prisma.message.delete({ where: { id } });
 }
 
-// Ответ, под которым показано всё, что записано вместе
+// Ответ, под которым показано всё, что записано вместе. О деньгах из школы помощник говорит сам, и номер у них — от этого же сообщения
 function updateBatch(userId, batch, data) {
-  return prisma.message.updateMany({ where: { userId, batch }, data });
+  return prisma.message.updateMany({ where: { userId, OR: [{ batch }, { id: -batch, role: 'assistant' }] }, data });
 }
 
 module.exports = { listLast, previous, find, create, update, remove, updateBatch };

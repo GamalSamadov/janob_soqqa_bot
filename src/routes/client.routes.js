@@ -11,7 +11,7 @@ router.use(telegramAuth);
 router.use('/chat', express.json({ limit: '30mb' }));
 router.use(express.json({ limit: '1mb' }));
 
-router.get('/state', reply());
+router.get('/state', reply(client.refreshSchool));
 
 router.post('/records', reply(client.createRecord));
 router.put('/records/:id', reply(client.updateRecord));
@@ -54,6 +54,8 @@ router.put('/memory/:id', reply(client.correctFact));
 router.delete('/memory/:id', reply(client.forgetFact));
 router.post('/voice', reply(client.connectVoice));
 router.delete('/voice', reply(client.disconnectVoice));
+router.post('/school', reply(client.connectSchool));
+router.delete('/school', reply(client.disconnectSchool));
 router.put('/credit', reply(client.setCredit));
 router.post('/credit/check', reply(client.checkCredit));
 router.get('/credit/voice', chat.sayEmpty);

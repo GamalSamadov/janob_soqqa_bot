@@ -135,6 +135,7 @@ async function accountOf(db, user, { kind, accountId, currency, asking }, old) {
   if (accountId) {
     const account = await db.account.findFirst({ where: { id: Number(accountId) || 0, userId: user.id } });
     if (!account || !(account.isActive || account.id === old.accountId)) throw new InputError('account', 404);
+    if (account.kind === Account.SCHOOL) throw new InputError('school');
     return account;
   }
   const accounts = await Account.listActive(user.id, db);
@@ -171,6 +172,8 @@ async function moneyOf(db, user, input, old = {}) {
 async function findOwn(db, user, id) {
   const tx = await db.transaction.findFirst({ where: { id: Number(id) || 0, userId: user.id }, include: RELATIONS });
   if (!tx) throw new InputError('record', 404);
+  // доход школы пришёл от неё самой: здесь его не правят
+  if (tx.account?.kind === Account.SCHOOL) throw new InputError('school');
   return tx;
 }
 
@@ -375,4 +378,4 @@ function reopenGoal(user, id) {
   });
 }
 
-module.exports = { NOWHERE, findOwn, record, recordAll, replace, remove, moveTo, settleDebt, pay, settleAuto, release, completeGoal, reopenGoal };
+module.exports = { NOWHERE, findOrCreateCategory, findOwn, record, recordAll, replace, remove, moveTo, settleDebt, pay, settleAuto, release, completeGoal, reopenGoal };

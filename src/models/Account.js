@@ -1,5 +1,9 @@
 const { prisma } = require('../database/connection');
 
+// kind счёта онлайн-школы: деньги на нём появляются и уходят только вместе с ней (src/core/school.js). Платить с него нельзя, и основным он не бывает
+const SCHOOL = 'school';
+const OWN = { isActive: true, kind: { not: SCHOOL } };
+
 // Основной счёт первый: на него записываем, если другой не назвали. Остальные по порядку карт на главном экране
 const MAIN_FIRST = [{ isMain: 'desc' }, { position: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }];
 
@@ -28,8 +32,9 @@ function listWithBalance(userId, db = prisma) {
     ORDER BY a."isMain" DESC, a."position" NULLS LAST, a."id"`;
 }
 
+// Из них и выбирают: с какого заплатили, куда пришло
 function listActive(userId, db = prisma) {
-  return db.account.findMany({ where: { userId, isActive: true }, orderBy: MAIN_FIRST });
+  return db.account.findMany({ where: { userId, ...OWN }, orderBy: MAIN_FIRST });
 }
 
 function findActive(userId, id, db = prisma) {
@@ -38,7 +43,7 @@ function findActive(userId, id, db = prisma) {
 
 // Основной счёт. Когда его закрывают, вместо него становится самый первый из оставшихся
 function findMain(userId, db = prisma) {
-  return db.account.findFirst({ where: { userId, isActive: true }, orderBy: MAIN_FIRST });
+  return db.account.findFirst({ where: { userId, ...OWN }, orderBy: MAIN_FIRST });
 }
 
 async function setMain(userId, id, db = prisma) {
@@ -56,4 +61,4 @@ function count(userId, db = prisma) {
   return db.account.count({ where: { userId } });
 }
 
-module.exports = { listWithBalance, listActive, findActive, findMain, setMain, keepMain, count };
+module.exports = { SCHOOL, OWN, listWithBalance, listActive, findActive, findMain, setMain, keepMain, count };

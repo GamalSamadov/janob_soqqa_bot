@@ -238,6 +238,16 @@ module.exports = {
     },
   },
 
+  // ── Онлайн-школа ── слова те же, что в самой школе: «Sof foyda», «Hali olinmagan»
+  school: {
+    title: 'Onlayn maktab',
+    connected: (money) => `Onlayn maktab ulandi. Hali olinmagan: ${money}. Endi hammasi o‘zi bo‘ladi: u yerda sof foydangiz oshsa, bu yerda daromad oshadi, pulni olsangiz, u hisobingizda paydo bo‘ladi.`,
+    taken: 'Maktabdan olingan pul',
+    returned: 'Pul maktabga qaytdi',
+    corrected: 'Maktabda bu tuzatildi',
+    refused: 'Onlayn maktab kalitni endi qabul qilmayapti, u yerdagi daromad bu yerga kelmayapti. U yerda yangisini yarating, «Moliya» → «API», va menga yuboring.',
+  },
+
   // ── Запись дня ──
   askIncome: (when) => `${when} qancha topdingiz?`,
   askSpent: (when) => `${when} qancha sarfladingiz?`,
@@ -290,5 +300,9 @@ module.exports = {
     aiDown: 'OpenAI hozir javob bermayapti',
     aiUnclear: 'Sun’iy intellekt buni tushuna olmadi',
     notHeard: 'So‘zlar eshitilmadi, yana bir marta ayting',
+    school: 'Bu hisobni onlayn maktab yuritadi, undagi pul faqat maktab bilan birga o‘zgaradi',
+    schoolKey: 'Maktab bu kalitni qabul qilmayapti. Uni to‘liq nusxalang yoki yangisini yarating: «Moliya» → «API»',
+    schoolDown: 'Maktab hozir javob bermayapti, keyinroq urinib ko‘ring',
+    schoolOther: 'Boshqa maktab ulangan, avval uni uzing',
   },
 };
