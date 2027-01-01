@@ -64,9 +64,9 @@ function talkOf(app) {
     // Свои слова видны сразу. Ответ приходит вместе со свежими деньгами, вернётся он же, а если не вышло — null.
     // wav — сказанное голосом: сначала станет словами. aloud — ответ прозвучит вслух, live — прямо в живом разговоре:
     // там тишина и эхо (isEcho) не ошибка, их просто пропускаем. hello — чем он начал этот разговор, topic — о чём рассказывают, also() — как ту же фразу расслышала живая линия.
-    // onLost({ text, photo, preview } или { wav }) — не дошло: сказанное не должно пропасть
-    say: async ({ text = '', wav, photo, preview, spoken = Boolean(wav), aloud = false, live = false, hello, topic, isEcho = () => false, also = () => '', onLost }) => {
-      const draft = { id: `draft-${drafts += 1}`, mine: true, text, spoken, photo: preview, receipt: [], steps: [] };
+    // photos — снимки: [{ photo, preview }], см. picture.js. onLost({ text, photos } или { wav }) — не дошло: сказанное не должно пропасть
+    say: async ({ text = '', wav, photos = [], spoken = Boolean(wav), aloud = false, live = false, hello, topic, isEcho = () => false, also = () => '', onLost }) => {
+      const draft = { id: `draft-${drafts += 1}`, mine: true, text, spoken, photos: photos.map(({ preview }) => preview), receipt: [], steps: [] };
       set({ messages: [...feed.messages, draft], waiting: feed.waiting + 1 });
       const before = turn;
       const lose = (words) => {
@@ -80,11 +80,11 @@ function talkOf(app) {
         if (wav && (!words || isEcho(words))) return null;
         if (wav) swap(draft.id, [{ ...draft, text: words }]);
         set({ doing: [] });
-        const reply = await app.current.change('POST', '/chat', { text: words, also: also(), topic, spoken, aloud, live, hello, photo, preview }, {
+        const reply = await app.current.change('POST', '/chat', { text: words, also: also(), topic, spoken, aloud, live, hello, photos }, {
           isQuiet: true,
           onPart: ({ steps }) => set({ doing: steps }),
         });
-        if (!reply) return lose({ text: words, photo, preview });
+        if (!reply) return lose({ text: words, photos });
         if (reply.messages.at(-1).receipt.length) vibrate('success'); // толчок — деньги записаны, а не просто ответ
         return reply;
       })();
@@ -100,7 +100,7 @@ function talkOf(app) {
       return next;
     },
 
-    greet: (text) => set({ messages: [...feed.messages.filter(({ id }) => id !== HELLO), ...(text ? [{ id: HELLO, mine: false, text, spoken: true, receipt: [], steps: [] }] : [])] }),
+    greet: (text) => set({ messages: [...feed.messages.filter(({ id }) => id !== HELLO), ...(text ? [{ id: HELLO, mine: false, text, spoken: true, photos: [], receipt: [], steps: [] }] : [])] }),
 
     // Голос ответил сам: в чате остаются его слова
     rewrite: async (id, text) => {

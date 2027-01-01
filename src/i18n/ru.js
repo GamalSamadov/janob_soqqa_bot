@@ -204,12 +204,12 @@ module.exports = {
       };
       return { ...Object.fromEntries(Object.entries(verbs).map(([key, verb]) => [key, isFemale ? `${verb}а` : verb])), now: 'Теперь', failed: 'Не вышло' };
     },
-    looked({ accounts, payments, debts, goals, records }, photo) {
+    looked({ photos, accounts, payments, debts, goals, records }) {
       const counts = [
-        [accounts, ['счёт', 'счёта', 'счетов']], [payments, ['платёж', 'платежа', 'платежей']], [debts, ['долг', 'долга', 'долгов']],
+        [photos, ['снимок', 'снимка', 'снимков']], [accounts, ['счёт', 'счёта', 'счетов']], [payments, ['платёж', 'платежа', 'платежей']], [debts, ['долг', 'долга', 'долгов']],
         [goals, ['цель', 'цели', 'целей']], [records, ['запись', 'записи', 'записей']],
       ].filter(([count]) => count).map(([count, forms]) => `${count} ${plural(count, forms)}`);
-      return [...(photo ? ['снимок'] : []), ...counts].join(', ') || 'пока пусто';
+      return counts.join(', ') || 'пока пусто';
     },
     outside: (line) => `мимо счетов: ${line}`,
     nowhere: 'мимо счетов',

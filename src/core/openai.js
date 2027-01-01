@@ -70,9 +70,10 @@ async function transcribe(audio, { name = 'voice.ogg', prompt, ...options } = {}
   return text.trim();
 }
 
-// Ответ строго по схеме. photo — снимок, о котором речь. isUrgent — человек ждёт: отвечает быстрее, но вдвое дороже. У модели бывает несколько сообщений подряд, последнее слово — final_answer
-async function ask(system, user, schema, { model = TEXT_MODEL, effort = 'medium', isUrgent = false, photo, ...options } = {}) {
-  const content = photo ? [{ type: 'input_text', text: user }, { type: 'input_image', image_url: photo, detail: 'high' }] : user;
+// Ответ строго по схеме. photos — снимки, о которых речь. isUrgent — человек ждёт: отвечает быстрее, но вдвое дороже. У модели бывает несколько сообщений подряд, последнее слово — final_answer
+async function ask(system, user, schema, { model = TEXT_MODEL, effort = 'medium', isUrgent = false, photos = [], ...options } = {}) {
+  const images = photos.map((photo) => ({ type: 'input_image', image_url: photo, detail: 'high' }));
+  const content = images.length ? [{ type: 'input_text', text: user }, ...images] : user;
   const { status, output, usage, service_tier: tier } = await call('/responses', {
     model,
     input: [{ role: 'system', content: system }, { role: 'user', content }],

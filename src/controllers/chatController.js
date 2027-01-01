@@ -10,22 +10,22 @@ const { openLine, notePhone } = require('../core/live');
 const { speak } = require('../core/openai');
 const { MANNER, emptyVoice, voiceOf } = require('../core/persona');
 const { readPicture } = require('../core/pictures');
-const { inTurn, talk, undo } = require('../core/talk');
+const { MOST_PHOTOS, inTurn, talk, undo } = require('../core/talk');
 
 const PAGE = 40;
 const MAX_TEXT = 4000;
 
 const dataUrl = (image) => `data:image/jpeg;base64,${Buffer.from(image).toString('base64')}`;
 
-// Сообщение, каким его видит приложение
-const shape = ({ id, role, text, spoken, photo, receipt, steps, batch, undone }) => ({
-  id, mine: role === 'user', text, spoken, undone, photo: photo ? dataUrl(photo) : null, receipt: receipt || [], steps: steps || [], canUndo: batch !== null && !undone,
+// Сообщение, каким его видит приложение. photo — для страницы, которую открыли ещё до выкладки: она знает только один снимок
+const shape = ({ id, role, text, spoken, photos, receipt, steps, batch, undone }) => ({
+  id, mine: role === 'user', text, spoken, undone, photos: (photos || []).map(dataUrl), receipt: receipt || [], steps: steps || [], photo: photos?.[0] ? dataUrl(photos[0]) : null, canUndo: batch !== null && !undone,
 });
 
 // С начала нынешнего разговора, а с until — прежние, до этого сообщения включительно. older — с какого продолжить дальше
 async function list({ user, query }, res) {
   const before = Number(query.until) + 1 || undefined;
-  const rows = await Message.listLast(user.id, { take: PAGE, since: before ? undefined : user.chatFrom, before, photo: true });
+  const rows = await Message.listLast(user.id, { take: PAGE, since: before ? undefined : user.chatFrom, before, photos: true });
   res.json({ messages: rows.map(shape), older: await Message.previous(user.id, rows[0]?.id ?? before) });
 }
 
@@ -38,17 +38,23 @@ async function hearWords({ user, body }, res) {
 const textOf = (value) => String(value || '').trim().slice(0, MAX_TEXT);
 const topicOf = (body) => (Object.hasOwn(TOPICS, String(body?.topic)) ? body.topic : undefined);
 
-// photo — снимок целиком, его увидит ИИ. preview — уменьшенный, он останется в ленте. hello — чем помощник начал живой разговор,
+// photo — снимок целиком, его увидит ИИ, preview — уменьшенный, он останется в ленте
+const photosOf = (photos = []) => {
+  if (!Array.isArray(photos) || photos.length > MOST_PHOTOS) throw new InputError('picture');
+  return photos.map(({ photo, preview }) => ({ full: dataUrl(readPicture(photo)), small: readPicture(preview) }));
+};
+
+// photos — снимки, см. photosOf. hello — чем помощник начал живой разговор,
 // also — как эти же слова расслышала OpenAI на живой линии, topic — о чём он рассказывает
 async function send(req, tell) {
   const { user, body } = req;
   const text = textOf(body.text);
-  const photo = body.photo ? { full: dataUrl(readPicture(body.photo)), small: readPicture(body.preview) } : undefined;
-  if (!text && !photo) throw new InputError('notHeard');
+  const photos = photosOf(body.photos || (body.photo ? [body] : [])); // так один снимок присылает прежняя страница
+  if (!text && !photos.length) throw new InputError('notHeard');
   const [spoken, aloud, live] = [body.spoken, body.aloud, body.live].map(Boolean);
   const [hello, also] = aloud ? [body.hello, body.also].map(textOf) : [];
   const turn = await inTurn(user, () => talk(user, {
-    text, also, topic: topicOf(body), hello, spoken, aloud, live, photo, source: spoken ? 'voice' : 'app', tell: (steps) => tell({ steps }),
+    text, also, topic: topicOf(body), hello, spoken, aloud, live, photos, source: spoken ? 'voice' : 'app', tell: (steps) => tell({ steps }),
   }));
   // словами можно поменять имя, язык и валюту: экран должен прийти уже с ними
   req.user = turn.user;

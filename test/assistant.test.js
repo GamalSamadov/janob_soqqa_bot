@@ -714,6 +714,7 @@ test('вопрос, снимок, непонятное и сбой', async () =>
   // суммы нет, и он спрашивает о ней сам: второй раз о том же не говорим
   brain = () => ({ actions: [act('record', { kind: 'extra', title: 'Цветы', currency: 'UZS', date: today })], say: 'Сколько стоили цветы?' });
   assert.deepEqual(textsOf(await say(me.id, 'цветы')), ['Сколько стоили цветы?']);
+  heard = 'спасибо';
   brain = () => ({ say: ' ' });
   assert.deepEqual(textsOf(await voice(me.id)), ['Окей']);
 
@@ -727,11 +728,11 @@ test('вопрос, снимок, непонятное и сбой', async () =>
   const [, image] = JSON.parse(asked.at(-1).body).input[1].content;
   const [, encoded] = image.image_url.split('data:image/jpeg;base64,');
   assert.match(Buffer.from(encoded, 'base64').toString(), /photos\/1280\.jpg$/);
-  assert.match(words, /снимок/);
-  const kept = await prisma.message.findFirst({ where: { photo: { not: null }, user: { telegramId: BigInt(me.id) } } });
-  assert.match(Buffer.from(kept.photo).toString(), /photos\/320\.jpg$/);
+  assert.match(words, /снимки без слов/);
+  const kept = await prisma.message.findFirst({ where: { photos: { isEmpty: false }, user: { telegramId: BigInt(me.id) } } });
+  assert.match(Buffer.from(kept.photos[0]).toString(), /photos\/320\.jpg$/);
   // дальше от снимка остаётся то, что на нём было
-  brain = ({ dialog }) => ({ say: dialog.at(-2).photo });
+  brain = ({ dialog }) => ({ say: dialog.at(-2).photos });
   assert.deepEqual(textsOf(await say(me.id, 'а что там было?')), ['Чек, 90 000']);
 
   heard = '';
@@ -739,6 +740,29 @@ test('вопрос, снимок, непонятное и сбой', async () =>
   heard = 'что-то';
   brain = () => ({ actions: [{ type: 'unknown' }] });
   assert.match((await voice(me.id))[0].text, /Что-то пошло не так/);
+});
+
+test('альбом в боте: всё вместе, одним ответом', async () => {
+  const me = await owner();
+  let words;
+  brain = (data, text) => {
+    words = text;
+    return { say: 'Понял', seen: 'Сайт' };
+  };
+  const shot = (n, fields) => deliver(me.id, { photo: [320, 1280].map((width) => ({ file_id: `${n}-${width}.jpg`, file_unique_id: `${n}-${width}`, width, height: 50 })), ...fields });
+  // Telegram отдаёт снимки по одному: следующий — когда мы отозвались на прошлый. В альбом помещается десять, одиннадцатый приходит отдельно
+  for (let n = 1; n <= 10; n += 1) assert.deepEqual(await shot(n, { media_group_id: 'a', ...(n === 1 && { caption: 'Мой сайт' }) }), []);
+  assert.deepEqual(await shot(11), []);
+  await settled();
+  assert.deepEqual(telegram.sent.filter(({ method }) => method === 'sendMessage').map(({ payload }) => payload.text), ['Понял']);
+  const names = (width) => Array.from({ length: 11 }, (_, i) => `${i + 1}-${width}.jpg`);
+  const [, ...images] = JSON.parse(asked.at(-1).body).input[1].content;
+  assert.deepEqual(images.map(({ image_url: url }) => path.basename(Buffer.from(url.split('base64,')[1], 'base64').toString())), names(1280));
+  assert.match(words, /^Мой сайт\n\nСнимков он прислал сразу 11/);
+  const kept = await prisma.message.findFirst({ where: { role: 'user', user: { telegramId: BigInt(me.id) } } });
+  assert.deepEqual(kept.photos.map((photo) => path.basename(Buffer.from(photo).toString())), names(320));
+  // а следующий снимок — уже другая реплика
+  assert.deepEqual(textsOf(await shot(12)), ['Понял']);
 });
 
 test('ИИ не отвечает: текст понимаем по словам, голосовое просим повторить', async () => {
@@ -1289,15 +1313,17 @@ test('вслух: на языке этой фразы, а узбекские ч�
   assert.equal(rules(), 'Ответь на том языке, на котором сказана эта фраза.');
 });
 
+// Ответ по частям, как его получает приложение
+async function parts(me, words) {
+  const headers = { Authorization: `tma ${initData(me.id)}`, 'X-Timezone': TZ, 'Content-Type': 'application/json', Accept: 'application/x-ndjson' };
+  const response = await realFetch(urlOf('/api/client/chat'), { method: 'POST', headers, body: JSON.stringify(words) });
+  return { status: response.status, lines: (await response.text()).split('\n').map((line) => JSON.parse(line)) };
+}
+
 test('шаги видно раньше ответа', async () => {
   const me = await owner({ title: 'Uzcard', balance: 1000000 });
-  const parts = async (text) => {
-    const headers = { Authorization: `tma ${initData(me.id)}`, 'X-Timezone': TZ, 'Content-Type': 'application/json', Accept: 'application/x-ndjson' };
-    const response = await realFetch(urlOf('/api/client/chat'), { method: 'POST', headers, body: JSON.stringify({ text }) });
-    return { status: response.status, lines: (await response.text()).split('\n').map((line) => JSON.parse(line)) };
-  };
   brain = () => ({ actions: [act('record', { kind: 'extra', title: 'Кола', amount: 12000, date: today })], say: 'Записал' });
-  const { status, lines: [looked, did, answer, ...rest] } = await parts('кола 12000');
+  const { status, lines: [looked, did, answer, ...rest] } = await parts(me, { text: 'кола 12000' });
   const { text, steps } = answer.messages.at(-1);
   assert.deepEqual([status, rest, text], [200, [], 'Записал']);
   assert.deepEqual([looked, did], [{ steps: steps.slice(0, 1) }, { steps }]);
@@ -1306,7 +1332,7 @@ test('шаги видно раньше ответа', async () => {
 
   // часть ответа уже ушла, а OpenAI отказала: об этом скажет последняя строка
   refusal = { status: 429, code: 'credit_balance_exhausted' };
-  const broken = (await parts('кола 12000')).lines;
+  const broken = (await parts(me, { text: 'кола 12000' })).lines;
   assert.deepEqual([broken.length, Object.keys(broken[0]), broken[1].error], [2, ['steps'], LANGUAGES.ru.errors.aiMoney]);
   assert.match(broken[1].url, /billing/);
 });
@@ -1320,10 +1346,11 @@ test('чат: голос, снимок и сбой', async () => {
   assert.equal((await me.send('/chat/hear', Buffer.alloc(0), 'audio/wav')).status, 400);
 
   brain = () => ({ seen: 'Чек', say: 'Записал чек' });
-  const { messages } = (await me.post('/chat', { photo: `data:image/jpeg;base64,${JPEG}`, preview: `data:image/jpeg;base64,${JPEG}` })).body;
-  assert.deepEqual([messages[0].text, messages[0].photo, messages[1].text], ['', `data:image/jpeg;base64,${JPEG}`, 'Записал чек']);
-  assert.equal(JSON.parse(asked.at(-1).body).input[1].content[1].image_url, `data:image/jpeg;base64,${JPEG}`);
-  assert.equal((await me.post('/chat', { photo: 'R0lGODlh', preview: JPEG })).status, 400);
+  const url = `data:image/jpeg;base64,${JPEG}`;
+  const { messages } = (await me.post('/chat', { photos: [{ photo: url, preview: url }] })).body;
+  assert.deepEqual([messages[0].text, messages[0].photos, messages[1].text], ['', [url], 'Записал чек']);
+  assert.equal(JSON.parse(asked.at(-1).body).input[1].content[1].image_url, url);
+  assert.equal((await me.post('/chat', { photos: [{ photo: 'R0lGODlh', preview: JPEG }] })).status, 400);
   assert.equal((await me.post('/chat', { text: ' ' })).status, 400);
 
   // не ответил — слова не остались висеть без ответа: их пошлют ещё раз
@@ -1333,6 +1360,23 @@ test('чат: голос, снимок и сбой', async () => {
   assert.equal((await me.get('/chat')).body.messages.length, 2);
   config.openaiKey = '';
   assert.equal((await me.post('/chat', { text: 'кола 12' })).status, 502);
+});
+
+test('чат: много снимков сразу', async () => {
+  const me = await owner({ title: 'Uzcard', balance: 1000000 });
+  brain = () => ({ seen: 'Сайт', say: 'Понял' });
+  // запрос бывает и больше мегабайта, но только от своего и только в разговоре
+  const big = Buffer.concat([Buffer.from(JPEG, 'base64'), Buffer.alloc(600e3)]).toString('base64');
+  const many = (count) => ({ text: 'мой сайт', photos: Array(count).fill({ photo: big, preview: JPEG }) });
+  const { lines: [{ steps }, answer] } = await parts(me, many(12));
+  assert.match(steps[0].what, /^12 снимков, /);
+  assert.deepEqual([answer.messages[0].photos.length, JSON.parse(asked.at(-1).body).input[1].content.length], [12, 13]);
+  assert.equal((await me.post('/chat', { photos: Array(31).fill({ photo: JPEG, preview: JPEG }) })).status, 400);
+  assert.equal((await person({ stranger: true }).post('/chat', many(2))).status, 403);
+  assert.equal((await me.post('/records', many(2))).status, 413);
+  // страница, которую открыли ещё до выкладки, присылает и ждёт один снимок
+  const old = (await me.post('/chat', { photo: JPEG, preview: JPEG })).body.messages[0];
+  assert.deepEqual([old.photo, old.photos], [`data:image/jpeg;base64,${JPEG}`, [`data:image/jpeg;base64,${JPEG}`]]);
 });
 
 const health = async () => (await realFetch(urlOf('/api/health'))).json();

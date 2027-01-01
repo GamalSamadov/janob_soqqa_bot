@@ -17,11 +17,15 @@ const SETTINGS = {
   assistantVoice: isFemale,
 };
 
-// С чего начинается любой ответ: с чем он сверил эти слова. data — то, что он прочитал, см. dataOf в assistant.js
-function lookedStep(user, { accounts, payments, debts, lent, goals, records }, t, photo) {
-  const counts = { accounts: accounts.length, payments: payments.length, debts: debts.length + lent.length, goals: goals.length, records: records.length };
-  return { did: t.steps.did(isFemale(user)).looked, what: t.steps.looked(counts, Boolean(photo)) };
+// С чего начинается любой ответ: с чем он сверил эти слова. data — то, что он прочитал, см. dataOf в assistant.js, photos — сколько снимков посмотрел
+function lookedStep(user, { accounts, payments, debts, lent, goals, records }, t, photos) {
+  const counts = { photos, accounts: accounts.length, payments: payments.length, debts: debts.length + lent.length, goals: goals.length, records: records.length };
+  return { did: t.steps.did(isFemale(user)).looked, what: t.steps.looked(counts) };
 }
+
+// Запомнил целый рассказ — здесь хватит его начала: весь он в профиле
+const LONGEST = 120;
+const startOf = (text) => (text.length > LONGEST ? `${text.slice(0, LONGEST).replace(/[\s,;:.]+\S*$/, '')}…` : text);
 
 // done — что вернул perform, reports — посчитанное по его вопросам, третьим — contextOf из messages.js.
 // Возвращает [{ did: 'Снял', what: '400 ₺: Продукты' }, …]
@@ -116,8 +120,8 @@ function stepsOf({ user, log }, reports, context) {
     converted({ amount, from, result, to }) {
       add('counted', amount === undefined ? t.steps.all(t.money(result, to)) : `${t.money(amount, from)} = ${t.money(result, to)}`);
     },
-    remembered: (text) => add('remembered', text),
-    forgot: (text) => add('forgot', text),
+    remembered: (text) => add('remembered', startOf(text)),
+    forgot: (text) => add('forgot', startOf(text)),
     set: (keys) => keys.forEach((key) => add('set', t.steps.set[key](SETTINGS[key] ? SETTINGS[key](user, t) : user[key]))),
     toppedUp: (left) => left !== null && add('marked', t.steps.credit(t.money(left, 'USD'))),
     failed(key) {

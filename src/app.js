@@ -34,6 +34,8 @@ function website(folder) {
 
 const app = express();
 app.use(compression());
+// Приложение бывает присылает десятки снимков сразу, поэтому его запросы читаем, только когда ясно, что это свой человек
+app.use('/api/client', clientRoutes);
 app.use(express.json({ limit: '1mb' }));
 
 // since — когда сервер запустился: после выкладки по нему видно, что работает уже новая версия
@@ -53,7 +55,6 @@ if (config.serverUrl && config.botToken) {
     res.sendStatus(200);
   }));
 }
-app.use('/api/client', clientRoutes);
 // Картинка карты. Подпись Telegram к ней не приложить, поэтому открывается только по случайному id
 app.get('/api/pictures/:id', async (req, res, next) => {
   const picture = await findPicture(req.params.id);

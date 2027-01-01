@@ -133,7 +133,7 @@ function FactForm({ fact, onClose }) {
   };
   return (
     <form className="fact-form" onSubmit={save}>
-      <textarea ref={field} className="box" rows={2} maxLength={600} aria-label={t.about.edit} value={text} onChange={(event) => setText(event.target.value)} />
+      <textarea ref={field} className="box" rows={2} maxLength={1000} aria-label={t.about.edit} value={text} onChange={(event) => setText(event.target.value)} />
       <Submit disabled={!text.trim()}>{t.save}</Submit>
       <DeleteButton label={t.forget} sure={t.forgetSure} onDelete={() => change('DELETE', `/memory/${fact.id}`)} />
     </form>

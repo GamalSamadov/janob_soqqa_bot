@@ -1,10 +1,10 @@
 const { prisma } = require('../database/connection');
 
-// Последние сообщения разговора, старые первыми. photo — вместе со снимками
-async function listLast(userId, { take, since, before, photo = false }) {
+// Последние сообщения разговора, старые первыми. photos — вместе со снимками
+async function listLast(userId, { take, since, before, photos = false }) {
   const rows = await prisma.message.findMany({
     where: { userId, ...(since && { createdAt: { gte: since } }), ...(before && { id: { lt: before } }) },
-    omit: { photo: !photo },
+    omit: { photos: !photos },
     orderBy: { id: 'desc' },
     take,
   });
@@ -18,7 +18,7 @@ async function previous(userId, id) {
 }
 
 function find(userId, id) {
-  return prisma.message.findFirst({ where: { id, userId }, omit: { photo: true } });
+  return prisma.message.findFirst({ where: { id, userId }, omit: { photos: true } });
 }
 
 function create(data) {

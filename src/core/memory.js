@@ -5,7 +5,7 @@ const { InputError, readText } = require('./input');
 // О чём: кто ему платит, какое у него дело, кто есть кто, чего хочет, о чём договорились
 const ABOUT = ['income', 'business', 'people', 'plans', 'habits', 'other'];
 const MOST = 100;
-const LONGEST = 600;
+const LONGEST = 1000;
 
 // С id исправляет то, что уже запомнено. Возвращает то, что запомнил, а если он это и так знает — null
 async function remember(user, { id, about, text }) {

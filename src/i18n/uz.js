@@ -213,9 +213,9 @@ module.exports = {
       added: 'Qo‘shdim', changed: 'Tuzatdim', removed: 'O‘chirdim', marked: 'Belgiladim', shared: 'Ajratdim', counted: 'Hisobladim', ordered: 'Tartibladim',
       remembered: 'Eslab qoldim', forgot: 'Unutdim', set: 'O‘zgartirdim', now: 'Endi', failed: 'Bo‘lmadi',
     }),
-    looked({ accounts, payments, debts, goals, records }, photo) {
-      const counts = [[accounts, 'hisob'], [payments, 'to‘lov'], [debts, 'qarz'], [goals, 'maqsad'], [records, 'yozuv']].filter(([count]) => count).map(([count, name]) => `${count} ta ${name}`);
-      return [...(photo ? ['surat'] : []), ...counts].join(', ') || 'hozircha bo‘sh';
+    looked({ photos, accounts, payments, debts, goals, records }) {
+      const counts = [[photos, 'surat'], [accounts, 'hisob'], [payments, 'to‘lov'], [debts, 'qarz'], [goals, 'maqsad'], [records, 'yozuv']].filter(([count]) => count).map(([count, name]) => `${count} ta ${name}`);
+      return counts.join(', ') || 'hozircha bo‘sh';
     },
     outside: (line) => `hisoblarga tegmasdan: ${line}`,
     nowhere: 'hisobsiz',

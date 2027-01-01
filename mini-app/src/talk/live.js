@@ -351,9 +351,9 @@ export async function startCall({ sound, talk, topic, gender, unsaid, hello: ope
       isSilent = value;
       voice?.silence(value);
     },
-    // написал или прислал снимок: сам голос этого не слышал
+    // написал или прислал снимки: сам голос этого не слышал
     tell(words) {
-      if (words.photo) say(t.liveLooking);
+      if (words.photos.length) say(t.liveLooking);
       answer({ ...words, isTyped: true });
     },
     end,

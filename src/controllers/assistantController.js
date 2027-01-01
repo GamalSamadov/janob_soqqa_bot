@@ -11,7 +11,7 @@ const { InputError } = require('../core/input');
 const { HTML, appButton, e, keyboard, plain, reportText, savedMessage } = require('../core/messages');
 const { AiError, BILLING, speak } = require('../core/openai');
 const { MANNER, emptyVoice, voiceOf } = require('../core/persona');
-const { inTurn, talk } = require('../core/talk');
+const { MOST_PHOTOS, inTurn, talk } = require('../core/talk');
 
 // Telegram отдаёт боту файлы до 20 МБ
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -21,6 +21,12 @@ const MAX_CAPTION = 1024;
 const TYPING_MS = 4500;
 // Снимок для чата в приложении: с такой стороной он и виден, и почти ничего не весит
 const PREVIEW = 320;
+// Альбом приходит по одному снимку: столько ждём следующий. А если их ровно десять, больше в альбом не помещается, и за ним может идти ещё один
+const ALBUM = 10;
+const MORE_MS = 1500;
+const NEXT_MS = 4000;
+// Столько снимков скачиваем одновременно
+const AT_ONCE = 5;
 
 const canTalk = () => Boolean(config.openaiKey);
 
@@ -72,8 +78,8 @@ async function whileBusy(ctx, action, work) {
   }
 }
 
-async function converse(ctx, { text, spoken = false, photo }) {
-  const { user, t, say, made, changed, removed, reports, isTouched, warned } = await talk(ctx.user, { text, spoken, photo, batch: ctx.batch, source: spoken ? 'voice' : 'bot' });
+async function converse(ctx, { text, spoken = false, photos }) {
+  const { user, t, say, made, changed, removed, reports, isTouched, warned } = await talk(ctx.user, { text, spoken, photos, batch: ctx.batch, source: spoken ? 'voice' : 'bot' });
   const [saved, extra] = isTouched ? await savedMessage({ user, t }, made, { changed, removed, told: true }) : [];
   const rest = [...reports.map((report) => reportText(report, user, t)), saved].filter(Boolean).join('\n\n');
   await tell(user, say, { rest, extra: warned === 'low' ? withRow(extra, topUpRow(t)) : extra, aloud: spoken });
@@ -132,19 +138,58 @@ async function onVoice(ctx) {
   });
 }
 
-// Чек или экран банка. Telegram присылает один снимок в нескольких размерах, от маленького к большому
-async function onPhoto(ctx) {
-  const { t, message: { photo: sizes, caption = '' } } = ctx;
-  if (!canTalk()) return withoutKey(ctx);
-  return answer(ctx, 'typing', async () => {
-    try {
-      const preview = sizes.find(({ width, height }) => Math.max(width, height) >= PREVIEW) || sizes.at(-1);
-      const [full, small] = await Promise.all([sizes.at(-1), preview].map(({ file_id: id }) => download(id)));
-      await converse(ctx, { text: caption, photo: { full: `data:image/jpeg;base64,${full.bytes.toString('base64')}`, small: small.bytes } });
-    } catch (error) {
-      await explain(ctx, error, t.ai.again);
-    }
+// Чек, экран банка, сайт. Telegram присылает один снимок в нескольких размерах, от маленького к большому
+async function openPhoto({ photo: sizes }) {
+  const preview = sizes.find(({ width, height }) => Math.max(width, height) >= PREVIEW) || sizes.at(-1);
+  const [full, small] = await Promise.all([sizes.at(-1), preview].map(({ file_id: id }) => download(id)));
+  return { full: `data:image/jpeg;base64,${full.bytes.toString('base64')}`, small: small.bytes };
+}
+
+async function openPhotos(messages) {
+  const photos = [];
+  for (let i = 0; i < messages.length; i += AT_ONCE) photos.push(...await Promise.all(messages.slice(i, i + AT_ONCE).map(openPhoto)));
+  return photos;
+}
+
+async function lookAt(ctx, messages) {
+  if (!canTalk()) {
+    await withoutKey(ctx);
+    return;
+  }
+  try {
+    const text = messages.map(({ caption }) => caption).filter(Boolean).join('\n');
+    await converse(ctx, { text, photos: await openPhotos(messages) });
+  } catch (error) {
+    await explain(ctx, error, ctx.t.ai.again);
+  }
+}
+
+// Всё, что прислали сразу, разбираем вместе, одним ответом
+const albums = new Map(); // user.id → альбом, который ещё собираем
+
+function add(album, message) {
+  album.messages.push(message);
+  clearTimeout(album.timer);
+  album.timer = setTimeout(album.finish, album.messages.length % ALBUM ? MORE_MS : NEXT_MS);
+}
+
+function onPhoto(ctx) {
+  const { user, message } = ctx;
+  const known = albums.get(user.id);
+  if (known && known.messages.length < MOST_PHOTOS) return add(known, message);
+  if (!message.media_group_id) return answer(ctx, 'typing', () => lookAt(ctx, [message]));
+
+  const album = { messages: [] };
+  const allCame = new Promise((resolve) => { album.finish = resolve; });
+  albums.set(user.id, album);
+  add(album, message);
+  // ответа здесь не ждём: пока мы не отозвались на этот снимок, Telegram не отдаст следующий
+  answer(ctx, 'typing', async () => {
+    await allCame;
+    if (albums.get(user.id) === album) albums.delete(user.id);
+    await lookAt(ctx, album.messages);
   });
+  return undefined;
 }
 
 // ── Заговорить самому ──────────────────────────────────────────

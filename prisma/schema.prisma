@@ -284,8 +284,8 @@ model Message {
   role      String // user | assistant
   text      String
   spoken    Boolean  @default(false) // сказано голосом
-  photo     Bytes? // уменьшенный снимок, который прислали: чек или экран банка
-  seen      String? // что на нём было: по маленькому снимку этого уже не прочитать
+  photos    Bytes[]  @default([]) // уменьшенные снимки, которые прислали: чеки, экран банка, сайт
+  seen      String? // что на них было: по маленьким снимкам этого уже не прочитать
   receipt   Json? // что записано по этим словам: строки, как их видно в чате
   steps     Json? // что помощник для этого сделал, по порядку, см. steps.js
   batch     Int? // как в Transaction

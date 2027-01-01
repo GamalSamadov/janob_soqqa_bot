@@ -11,6 +11,9 @@ const { contextOf, receiptOf, reportData, reportOf } = require('./messages');
 const { AiError } = require('./openai');
 const { lookedStep, stepsOf } = require('./steps');
 
+// Столько снимков разбираем за один раз
+const MOST_PHOTOS = 30;
+
 // ── По очереди ─────────────────────────────────────────────────
 // Сказали два раза подряд — разбираем по порядку: ответ на вопрос понятен, только когда уже разобрано то, что было до него
 const queues = new Map();
@@ -44,25 +47,25 @@ function resultOf({ reports, converted, frozen, problems, short }, t) {
 }
 
 // text — что сказал или написал человек. topic — о чём он рассказывает, см. TOPICS в assistant.js. also — как ту же фразу расслышала живая линия. spoken — сказал голосом. aloud — ответ прозвучит вслух, live — прямо в живом разговоре.
-// hello — с чего помощник сам начал разговор, если это первый ответ ему. photo — { full, small }: снимок для ИИ и уменьшенный для разговора. batch — номер сообщения в боте, без него он берётся из разговора.
+// hello — с чего помощник сам начал разговор, если это первый ответ ему. photos — [{ full, small }]: снимки для ИИ и уменьшенные для разговора. batch — номер сообщения в боте, без него он берётся из разговора.
 // tell(steps) — показать, что он уже сделал, пока ответа ещё нет: каждый раз все шаги с начала, см. steps.js
 // Возвращает ответ (say) и всё, что по этим словам записано. matters — ответ стоит сказать, даже если голос уже откликнулся сам.
 // unfinished — в живом разговоре человек ещё не договорил: вслух отвечать рано, а если и записывать нечего, ответа (answer) нет вовсе.
 // warned — помощник сказал и о счёте OpenAI: low — денег там мало, unknown — спросил, сколько их
-async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = spoken, live = false, photo, batch, source = 'app', tell = () => {} }) {
+async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = spoken, live = false, photos = [], batch, source = 'app', tell = () => {} }) {
   // пока ждали очереди, прошлые слова могли поменять и имя, и язык
   const user = await User.findById(id);
   const opening = hello && await Message.create({ userId: id, role: 'assistant', text: hello, spoken: true });
-  const heard = await Message.create({ userId: id, role: 'user', text, spoken, photo: photo?.small });
+  const heard = await Message.create({ userId: id, role: 'user', text, spoken, photos: photos.map(({ small }) => small) });
   // номера сообщений бота положительные: эти с ними не совпадут
   const number = batch ?? -heard.id;
   const how = (live && 'live') || (aloud ? 'voice' : 'text');
   let data;
   const onRead = (read) => {
     data = read;
-    tell([lookedStep(user, data, textsFor(user.language), photo)]);
+    tell([lookedStep(user, data, textsFor(user.language), photos.length)]);
   };
-  const { actions, say, seen, matters, unfinished, warned, next } = await assistant.understand(user, text, { how, also, topic, photo: photo?.full, before: heard.id, onRead }).catch(async (error) => {
+  const { actions, say, seen, matters, unfinished, warned, next } = await assistant.understand(user, text, { how, also, topic, photos: photos.map(({ full }) => full), before: heard.id, onRead }).catch(async (error) => {
     // ответа не будет: эти слова ещё повторят
     await Message.remove(heard.id);
     if (opening) await Message.remove(opening.id);
@@ -81,7 +84,7 @@ async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = 
   const receipt = receiptOf(context, made, done);
   // просто поговорили — показывать нечего
   const did = stepsOf(done, reports, context);
-  const steps = did.length ? [lookedStep(done.user, data, t, photo), ...did] : undefined;
+  const steps = did.length ? [lookedStep(done.user, data, t, photos.length), ...did] : undefined;
   if (steps) tell(steps);
 
   const short = isAsked ? [] : shortOf(data.accounts, context.fresh.account);
@@ -112,4 +115,4 @@ async function undo(user, batch) {
   return removed;
 }
 
-module.exports = { inTurn, settled, talk, refresh, undo };
+module.exports = { MOST_PHOTOS, inTurn, settled, talk, refresh, undo };

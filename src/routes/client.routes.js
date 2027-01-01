@@ -7,6 +7,9 @@ const { reply } = client;
 const router = express.Router();
 
 router.use(telegramAuth);
+// Снимков в сообщении бывает до тридцати, каждый до 860 КБ текста
+router.use('/chat', express.json({ limit: '30mb' }));
+router.use(express.json({ limit: '1mb' }));
 
 router.get('/state', reply());
 

@@ -42,7 +42,10 @@ export const openPhoto = (file) => open(file, (image, width, height) => {
     photo = whole.toDataURL('image/jpeg', quality);
     if (photo.length < MAX_LENGTH) break;
   }
-  return { photo, preview: small.toDataURL('image/jpeg', 0.7) };
+  const preview = small.toDataURL('image/jpeg', 0.7);
+  // iPhone освобождает холсты не сразу, а снимков бывает много: на следующий памяти может не хватить
+  [whole, small].forEach((canvas) => { canvas.width = 0; });
+  return { photo, preview };
 });
 
 // ── Картинка карты ──

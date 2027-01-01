@@ -123,7 +123,9 @@ function Doing({ steps, isOpen, onToggle }) {
   );
 }
 
-function Said({ name, message: { id, mine, text, spoken, photo, receipt, steps, undone, canUndo }, isOpen, onUndo }) {
+const MOST_COLUMNS = 5;
+
+function Said({ name, message: { id, mine, text, spoken, photos, receipt, steps, undone, canUndo }, isOpen, onUndo }) {
   const { busy } = useApp();
   const [wasOpen] = useState(isOpen);
   return (
@@ -135,8 +137,8 @@ function Said({ name, message: { id, mine, text, spoken, photo, receipt, steps, 
           <Steps steps={steps} />
         </details>
       )}
-      {photo && <img src={photo} alt={t.photo} />}
-      {text ? <p>{text}</p> : !photo && <p className="hearing" role="status" aria-label={t.thinking}><i /><i /><i /></p>}
+      {photos.length > 0 && <div className="photos" style={{ '--columns': Math.min(MOST_COLUMNS, Math.ceil(Math.sqrt(photos.length))) }}>{photos.map((photo, i) => <img key={i} src={photo} alt={t.photo} />)}</div>}
+      {text ? <p>{text}</p> : photos.length === 0 && <p className="hearing" role="status" aria-label={t.thinking}><i /><i /><i /></p>}
       {receipt.length > 0 && (
         <div className={`receipt ${undone ? 'undone' : ''}`}>
           {receipt.map(({ what, lines }) => lines.map((line) => <small key={`${what}-${line}`}>{glued(what === 'saved' ? line : `${t.receipt[what]}: ${line}`)}</small>))}
