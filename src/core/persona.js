@@ -1,4 +1,5 @@
 // Кто такой помощник: имя, голос и то, как он говорит. Одинаково в боте, в чате и в живом разговоре
+const path = require('path');
 const { textsFor } = require('../i18n');
 
 const NAME = 'Janob Soqqa';
@@ -25,4 +26,7 @@ const personaOf = (user) => `Ты — ${nameOf(user)}: ведёшь личные
 // Как читать его слова вслух: указание для голосовых
 const MANNER = 'Говори как близкий друг в голосовом сообщении: живо, тепло и просто, в естественном темпе, с короткими паузами, будто думаешь на ходу. Не читай по бумаге, не изображай диктора. Русские слова произноси по-русски, узбекские — по-узбекски.';
 
-module.exports = { VOICES, MANNER, nameOf, voiceOf, languageOf, personaOf };
+// «На OpenAI ноль, пополни» его же голосом: когда там пусто, сам он этого уже не скажет, поэтому записано заранее
+const emptyVoice = ({ language, assistantVoice }) => path.join(__dirname, '..', 'voice', `empty-${language === 'uz' ? 'uz' : 'ru'}-${VOICES[assistantVoice] ? assistantVoice : 'male'}.mp3`);
+
+module.exports = { VOICES, MANNER, nameOf, voiceOf, languageOf, personaOf, emptyVoice };

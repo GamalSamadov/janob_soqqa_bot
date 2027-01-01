@@ -267,6 +267,21 @@ export default {
   forget: 'Забыть',
   forgetSure: 'Нажми ещё раз, чтобы забыть',
 
+  // ── Счёт OpenAI ──
+  credit: {
+    left: 'Осталось примерно',
+    enough(minutes) {
+      const [hours, rest] = [Math.floor(minutes / 60), minutes % 60];
+      return `Хватит на ${[hours && `${hours} ч`, (rest || !hours) && `${rest} мин`].filter(Boolean).join(' ')} живого разговора`;
+    },
+    unknown: 'Сколько сейчас на счёте OpenAI?',
+    empty: 'Пополни, и продолжим с того же места',
+    now: 'Сколько там сейчас',
+    paid: 'О, деньги пришли! Сколько теперь на счёте?',
+    spent: { today: 'Ушло сегодня', month: 'Ушло за месяц' },
+    hint: 'Приложение считает само, поэтому сумма примерная. Точная видна на странице OpenAI, там же, где пополняют.',
+  },
+
   // ── Помощник ──
   assistant: 'Помощник',
   assistantOff: 'Не подключён',
@@ -298,6 +313,7 @@ export default {
   send: 'Отправить',
   cancel: 'Отмена',
   dictate: 'Сказать голосом',
+  keptVoice: 'Голос не ушёл. Ещё раз?',
   talkLive: 'Живой разговор',
   listening: 'Слушаю',
   thinking: 'Думает',

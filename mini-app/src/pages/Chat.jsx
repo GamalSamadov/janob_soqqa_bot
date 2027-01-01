@@ -6,12 +6,13 @@ import Composer from '../talk/Composer';
 import { openSound } from '../talk/ear';
 import { useFeed, useTalk } from '../talk/feed';
 import ring from '../talk/ring.webp';
-import { hasBackButton } from '../telegram';
-import { RoundButton } from '../ui';
+import { money } from '../format';
+import { hasBackButton, openLink } from '../telegram';
+import { RoundButton, keepFocus } from '../ui';
 
 // Чат с помощником. Здесь же остаётся текстом всё, что сказано вслух и отправлено боту
 export default function Chat() {
-  const { state: { settings, voice }, open, back } = useApp();
+  const { state: { settings, voice, credit }, open, back } = useApp();
   const { messages, older, isLoaded, waiting } = useFeed();
   const talk = useTalk();
   const screen = useRef(null);
@@ -54,8 +55,20 @@ export default function Chat() {
         </div>
       </div>
 
+      {['low', 'empty'].includes(credit?.status) && <CreditLine credit={credit} />}
       <Composer onSay={say} onLive={() => (voice.on ? open('live', { sound: openSound() }) : open('assistant'))} />
     </div>
+  );
+}
+
+// Деньги на счёте OpenAI кончаются или уже кончились: пополнить можно прямо отсюда
+function CreditLine({ credit: { status, left, url } }) {
+  const isEmpty = status === 'empty';
+  return (
+    <button type="button" className="credit-line" onPointerDown={keepFocus} onClick={() => openLink(url)}>
+      <span>{t.billing}: {isEmpty ? '' : '≈ '}{money(left, 'USD')}{isEmpty && <small>{t.credit.empty}</small>}</span>
+      <b>{t.topUp}</b>
+    </button>
   );
 }
 

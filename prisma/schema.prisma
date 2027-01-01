@@ -294,3 +294,18 @@ model Message {
 
   @@index([userId, id])
 }
+
+// Счёт OpenAI, в долларах. Строка одна: ключ тоже один. Остаток OpenAI не сообщает, его считает src/core/credit.js
+model Credit {
+  id      Int     @id @default(1)
+  had     Float? // сколько там было, когда остаток назвали; null — неизвестно
+  spent   Float   @default(0) // потрачено с тех пор
+  isEmpty Boolean @default(false) // OpenAI ответила, что денег нет
+  told    String? // о чём помощник уже сказал: день, когда предупреждал, что денег мало, или unknown — спросил, сколько их
+}
+
+// Сколько ИИ стоил за каждый час: в каком это было дне, зависит от того, где человек
+model Spending {
+  hour DateTime @id
+  usd  Float
+}

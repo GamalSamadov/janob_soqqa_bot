@@ -1,9 +1,11 @@
 const accounts = require('../core/accounts');
+const { creditOf, topUp } = require('../core/credit');
 const debts = require('../core/debts');
 const { freezeIncome } = require('../core/freeze');
 const ledger = require('../core/ledger');
 const { correct, forget } = require('../core/memory');
 const openai = require('../core/openai');
+const { InputError } = require('../core/input');
 const { countriesFor } = require('../core/places');
 const plans = require('../core/plans');
 const { saveSettings } = require('../core/settings');
@@ -30,7 +32,8 @@ function reply(change = async () => {}) {
     req.body ||= {};
     const extra = await change(req, tellTo(req, res));
     await ledger.settleAuto(req.user);
-    const answer = { ...(await stateOf(req.user, req.query)), botOff: !config.botToken, voice: voiceOf(), ...extra };
+    const [state, credit] = await Promise.all([stateOf(req.user, req.query), config.openaiKey ? creditOf(req.user) : null]);
+    const answer = { ...state, botOff: !config.botToken, voice: voiceOf(), credit: credit && { ...credit, url: openai.BILLING }, ...extra };
     if (res.headersSent) res.end(JSON.stringify(answer));
     else res.json(answer);
   };
@@ -203,6 +206,21 @@ async function disconnectVoice() {
   openai.disconnect();
 }
 
+// ── Счёт OpenAI ────────────────────────────────────────────────
+// Сколько там сейчас: это человек видит на странице OpenAI
+async function setCredit({ body }) {
+  const left = Number(body.left);
+  if (!(left >= 0 && left <= 100000) || body.left === '') throw new InputError('amount');
+  await topUp({ left });
+}
+
+// Был пуст, и человек вернулся: может быть, уже пополнил. Ответила OpenAI — счёт сам станет непустым
+async function checkCredit() {
+  await openai.ping().catch((error) => {
+    if (!(error instanceof openai.AiError)) throw error;
+  });
+}
+
 module.exports = {
   reply,
   createRecord,
@@ -240,4 +258,6 @@ module.exports = {
   forgetFact,
   connectVoice,
   disconnectVoice,
+  setCredit,
+  checkCredit,
 };

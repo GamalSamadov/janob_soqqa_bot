@@ -6,6 +6,9 @@ import { t } from './i18n';
 import { isIncoming } from './kinds';
 import { hasBackButton } from './telegram';
 
+// Нажали рядом с полем, пока открыта клавиатура: без этого она закроется, всё сдвинется, и нажатие придётся мимо кнопки
+export const keepFocus = (event) => event.preventDefault();
+
 export function Header({ title, children }) {
   const { nested, back } = useApp();
   return (

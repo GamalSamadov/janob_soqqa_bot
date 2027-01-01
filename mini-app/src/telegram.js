@@ -52,6 +52,17 @@ export function onBackButton(handler) {
   };
 }
 
+// Вернулись в приложение: из браузера или из другого чата, где оно было свёрнуто
+export function onReturn(handler) {
+  const check = () => document.visibilityState === 'visible' && handler();
+  document.addEventListener('visibilitychange', check);
+  tg?.onEvent?.('activated', check);
+  return () => {
+    document.removeEventListener('visibilitychange', check);
+    tg?.offEvent?.('activated', check);
+  };
+}
+
 // В обычном браузере, а не внутри Telegram: там человек обычно уже вошёл на сайт
 export function openLink(url) {
   tg.openLink(url);

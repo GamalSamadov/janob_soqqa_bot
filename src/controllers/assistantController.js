@@ -2,13 +2,15 @@
 const path = require('path');
 const { InputFile } = require('grammy');
 const config = require('../config/default');
+const { textsFor } = require('../i18n');
 const bot = require('../core/bot');
 const { hear } = require('../core/assistant');
 const { callEvening, callIdea, callWeek } = require('../core/calls');
+const { creditOf } = require('../core/credit');
 const { InputError } = require('../core/input');
 const { HTML, appButton, e, keyboard, plain, reportText, savedMessage } = require('../core/messages');
-const { AiError, speak } = require('../core/openai');
-const { MANNER, voiceOf } = require('../core/persona');
+const { AiError, BILLING, speak } = require('../core/openai');
+const { MANNER, emptyVoice, voiceOf } = require('../core/persona');
 const { inTurn, talk } = require('../core/talk');
 
 // Telegram отдаёт боту файлы до 20 МБ
@@ -44,6 +46,10 @@ async function tell(user, say, { rest = '', extra = {}, aloud = true } = {}) {
   await bot.api.sendMessage(chat, text, { ...HTML, ...extra });
 }
 
+const topUpRow = (t) => [{ text: t.buttons.topUp, url: BILLING }];
+// Ещё ряд кнопок к тем, что уже под сообщением
+const withRow = (extra = {}, row) => ({ ...extra, ...keyboard(...(extra.reply_markup?.inline_keyboard || []), row) });
+
 // ── Ответить ───────────────────────────────────────────────────
 // ИИ бывает думает дольше, чем Telegram ждёт ответа, и ошибку отсюда уже никто не поймает: сообщаем о ней сами
 function answer(ctx, action, work) {
@@ -67,21 +73,24 @@ async function whileBusy(ctx, action, work) {
 }
 
 async function converse(ctx, { text, spoken = false, photo }) {
-  const { user, t, say, made, changed, removed, reports, isTouched } = await talk(ctx.user, { text, spoken, photo, batch: ctx.batch, source: spoken ? 'voice' : 'bot' });
+  const { user, t, say, made, changed, removed, reports, isTouched, warned } = await talk(ctx.user, { text, spoken, photo, batch: ctx.batch, source: spoken ? 'voice' : 'bot' });
   const [saved, extra] = isTouched ? await savedMessage({ user, t }, made, { changed, removed, told: true }) : [];
   const rest = [...reports.map((report) => reportText(report, user, t)), saved].filter(Boolean).join('\n\n');
-  await tell(user, say, { rest, extra, aloud: spoken });
+  await tell(user, say, { rest, extra: warned === 'low' ? withRow(extra, topUpRow(t)) : extra, aloud: spoken });
 }
 
-// Что случилось с ИИ и что теперь делать
-async function explain(ctx, error, advice) {
+// Что случилось с ИИ и что теперь делать. Денег нет — на голосовое он всё равно ответит голосом, записанным заранее
+async function explain(ctx, error, advice, { aloud = false } = {}) {
   if (!(error instanceof AiError)) throw error;
-  const { t } = ctx;
-  const buttons = {
-    aiKey: appButton(t.buttons.voice, '/?page=voice'),
-    aiMoney: [{ text: t.buttons.topUp, url: error.url }],
-  };
-  await ctx.reply(`${t.errors[error.message]}. ${advice}`, keyboard(buttons[error.message]));
+  const { t, user } = ctx;
+  const buttons = { aiKey: appButton(t.buttons.voice, '/?page=voice'), aiMoney: topUpRow(t) };
+  const text = `${t.errors[error.message]}. ${advice}`;
+  const extra = keyboard(buttons[error.message]);
+  if (error.message !== 'aiMoney' || !aloud) {
+    await ctx.reply(text, extra);
+    return;
+  }
+  await ctx.replyWithVoice(new InputFile(emptyVoice(user)), { caption: text, ...extra }).catch(() => ctx.reply(text, extra));
 }
 
 // ИИ не ответил — понимаем сообщение по словам и суммам (byWords), как до него
@@ -118,7 +127,7 @@ async function onVoice(ctx) {
       const text = await hear(user, bytes, { name });
       await (text ? converse(ctx, { text, spoken: true }) : ctx.reply(t.ai.notHeard));
     } catch (error) {
-      await explain(ctx, error, t.ai.again);
+      await explain(ctx, error, t.ai.again, { aloud: true });
     }
   });
 }
@@ -151,8 +160,11 @@ async function open(user, call, options) {
   }
 }
 
-const openEvening = (user, extra) => open(user, () => callEvening(user), { extra });
+async function openEvening(user, extra) {
+  const { warn } = await creditOf(user);
+  return open(user, () => callEvening(user), { extra: warn === 'low' ? withRow(extra, topUpRow(textsFor(user.language))) : extra });
+}
 const openWeek = (user, from, to, rest) => open(user, () => callWeek(user, from, to), { rest });
 const openIdea = (user) => open(user, () => callIdea(user));
 
-module.exports = { canTalk, onText, onVoice, onPhoto, openEvening, openWeek, openIdea };
+module.exports = { topUpRow, canTalk, onText, onVoice, onPhoto, openEvening, openWeek, openIdea };

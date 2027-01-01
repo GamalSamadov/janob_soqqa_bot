@@ -4,7 +4,7 @@ import { problemOf, request } from './api';
 import { AppContext } from './context';
 import { monthOf, setShown } from './format';
 import { setLanguage, t } from './i18n';
-import { insideTelegram, onBackButton, openLink, vibrate } from './telegram';
+import { insideTelegram, onBackButton, onReturn, openLink, vibrate } from './telegram';
 import ring from './talk/ring.webp';
 import Overview from './screens/Overview';
 import Day from './screens/Day';
@@ -22,6 +22,7 @@ import Look from './pages/Look';
 import TransferPage from './pages/TransferPage';
 import Settings from './pages/Settings';
 import Assistant from './pages/Assistant';
+import Credit from './pages/Credit';
 import Profile from './pages/Profile';
 import Chat from './pages/Chat';
 import Live from './pages/Live';
@@ -36,14 +37,18 @@ const SCREENS = {
   overview: Overview, day: Day, payments: Payments, goals: Goals,
   group: Group, record: RecordPage, payment: PaymentPage, goal: GoalPage, settings: Settings,
   account: AccountPage, accountForm: AccountForm, look: Look, transfer: TransferPage, debt: DebtPage, debtForm: DebtForm,
-  assistant: Assistant, profile: Profile, chat: Chat, live: Live,
+  assistant: Assistant, profile: Profile, credit: Credit, chat: Chat, live: Live,
 };
+const SHOW_CREDIT = ['chat', 'live']; // эти экраны сами показывают, что на счёте OpenAI пусто
 const REFRESH_MS = 60 * 1000;
+const CREDIT_MS = 15 * 1000;
+const REFUSED_MS = 5 * 1000;
 
 // Кнопки бота открывают приложение сразу на нужной вкладке (?tab=day) или странице (?page=voice)
 const PAGES = {
   voice: [{ name: 'overview' }, { name: 'settings' }, { name: 'assistant' }],
   profile: [{ name: 'overview' }, { name: 'profile' }],
+  credit: [{ name: 'overview' }, { name: 'profile' }, { name: 'credit' }],
   debt: [{ name: 'payments' }, { name: 'debtForm' }],
   lent: [{ name: 'overview' }, { name: 'accountForm', props: { lent: true } }],
   talk: [{ name: 'overview' }, { name: 'chat' }, { name: 'live' }],
@@ -96,20 +101,43 @@ export default function App() {
   const viewed = state && !(period.month === now && period.until === now) ? period : undefined;
   const viewedKey = viewed && JSON.stringify(viewed);
   // Вернулись в приложение: за это время что-то могли записать через бота
+  useEffect(() => onReturn(() => {
+    const stale = loadedAt.current && Date.now() - loadedAt.current > REFRESH_MS;
+    if (stale) load('GET', '/state', undefined, viewedKey && JSON.parse(viewedKey)).catch(() => {});
+  }), [load, viewedKey]);
+
+  // Сказать внизу экрана. С url — на счёте OpenAI кончились деньги: это должен знать не только тот экран, где это выяснилось
+  const refusedAt = useRef(0);
+  const notify = useCallback((next) => {
+    if (next?.url) {
+      refusedAt.current = Date.now();
+      setState((known) => (known?.credit ? { ...known, credit: { ...known.credit, status: 'empty', left: 0, minutes: 0 } } : known));
+    }
+    setNotice(next);
+  }, []);
+
+  // Пока на счёте пусто, проверяем, не пополнили ли его: когда открыли приложение или вернулись в него и время от времени. Отказ OpenAI ничего не стоит
+  const isBroke = state?.credit?.status === 'empty';
   useEffect(() => {
-    const refresh = () => {
-      const stale = loadedAt.current && Date.now() - loadedAt.current > REFRESH_MS;
-      if (document.visibilityState === 'visible' && stale) load('GET', '/state', undefined, viewedKey && JSON.parse(viewedKey)).catch(() => {});
+    if (!isBroke) return undefined;
+    const check = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - refusedAt.current < REFUSED_MS) return;
+      request('POST', '/credit/check').then(({ credit }) => setState((known) => ({ ...known, credit }))).catch(() => {});
     };
-    document.addEventListener('visibilitychange', refresh);
-    return () => document.removeEventListener('visibilitychange', refresh);
-  }, [load, viewedKey]);
+    check();
+    const timer = setInterval(check, CREDIT_MS);
+    const forget = onReturn(check);
+    return () => {
+      clearInterval(timer);
+      forget();
+    };
+  }, [isBroke]);
 
   const showMonth = async (month, until = month) => {
     try {
       return await load('GET', '/state', undefined, { month, until });
     } catch (error) {
-      setNotice(problemOf(error));
+      notify(problemOf(error));
       return null;
     }
   };
@@ -123,7 +151,7 @@ export default function App() {
       return next;
     } catch (error) {
       vibrate('error');
-      setNotice(problemOf(error));
+      notify(problemOf(error));
       return null;
     }
   };
@@ -174,14 +202,14 @@ export default function App() {
   );
 
   return (
-    <AppContext.Provider value={{ state, busy, change, showMonth, open, back, go, notify: setNotice, nested }}>
+    <AppContext.Provider value={{ state, busy, change, showMonth, open, back, go, notify, nested }}>
       <div className="app" onPointerDown={closeKeyboard}>
         {stack.map(({ name, props }, index) => {
           const Screen = SCREENS[name];
           return <main key={`${index}-${name}`} hidden={index < top}><Screen {...props} /></main>;
         })}
 
-        {notice && (
+        {notice && !(notice.url && SHOW_CREDIT.includes(stack[top].name)) && (
           <div className="notice" role="status">
             <span>{notice.text}</span>
             {notice.undo && <button type="button" onClick={() => { setNotice(null); notice.undo(); }}>{t.undo}</button>}

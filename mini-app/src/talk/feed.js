@@ -37,11 +37,11 @@ function talkOf(app) {
     }
   };
 
-  // Слов нет — null
+  // Не вышло — null, ничего не сказано — пустая строка
   const hear = async (wav, isSilenceFine) => {
     const heard = await quietly(() => request('POST', '/chat/hear', wav));
     if (heard && !heard.text && !isSilenceFine) app.current.notify({ text: t.notHeard });
-    return heard?.text || null;
+    return heard && (heard.text || '');
   };
 
   return {
@@ -58,18 +58,25 @@ function talkOf(app) {
 
     // Свои слова видны сразу. Ответ приходит вместе со свежими деньгами, вернётся он же, а если не вышло — null.
     // wav — сказанное голосом: сначала станет словами. aloud — ответ прозвучит вслух, live — прямо в живом разговоре:
-    // там тишина и эхо (isEcho) не ошибка, их просто пропускаем. hello — чем он начал живой разговор, topic — о чём рассказывают, also() — как ту же фразу расслышала живая линия
-    say: async ({ text = '', wav, photo, preview, spoken = Boolean(wav), aloud = false, live = false, hello, topic, isEcho = () => false, also = () => '' }) => {
+    // там тишина и эхо (isEcho) не ошибка, их просто пропускаем. hello — чем он начал живой разговор, topic — о чём рассказывают, also() — как ту же фразу расслышала живая линия.
+    // onLost({ text, photo, preview } или { wav }) — не дошло: сказанное не должно пропасть
+    say: async ({ text = '', wav, photo, preview, spoken = Boolean(wav), aloud = false, live = false, hello, topic, isEcho = () => false, also = () => '', onLost }) => {
       const draft = { id: `draft-${drafts += 1}`, mine: true, text, spoken, photo: preview, receipt: [] };
       set({ messages: [...feed.messages, draft], waiting: feed.waiting + 1 });
       const before = turn;
+      const lose = (words) => {
+        onLost?.(words);
+        return null;
+      };
       const answer = (async () => {
         const words = wav ? await hear(wav, live) : text;
         await before;
-        if (words === null || (wav && isEcho(words))) return null;
+        if (words === null) return lose({ wav });
+        if (wav && (!words || isEcho(words))) return null;
         if (wav) swap(draft.id, [{ ...draft, text: words }]);
         const reply = await app.current.change('POST', '/chat', { text: words, also: also(), topic, spoken, aloud, live, hello, photo, preview }, true);
-        if (reply?.messages.at(-1).receipt.length) vibrate('success'); // толчок — деньги записаны, а не просто ответ
+        if (!reply) return lose({ text: words, photo, preview });
+        if (reply.messages.at(-1).receipt.length) vibrate('success'); // толчок — деньги записаны, а не просто ответ
         return reply;
       })();
       turn = answer.catch(() => {});

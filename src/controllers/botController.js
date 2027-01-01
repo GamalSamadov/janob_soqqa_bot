@@ -11,6 +11,7 @@ const ledger = require('../core/ledger');
 const { accountsOf } = require('../core/accounts');
 const { listBatch } = require('../core/batch');
 const { classifyAll, pickAccount, isBorrowing, isLending } = require('../core/classify');
+const { creditOf } = require('../core/credit');
 const { convert } = require('../core/currency');
 const { updateDebt } = require('../core/debts');
 const { freezeIncome } = require('../core/freeze');
@@ -492,12 +493,15 @@ async function sendDailyQuestion(user) {
   const nothing = [{ text: t.buttons.nothing, callback_data: `ci:done:${day}` }];
   if (await assistant.openEvening(user, keyboard(appButton(t.buttons.talk, '/?page=talk'), nothing))) return;
 
-  const [{ sums, rows }, unpaid] = await Promise.all([periodOf(user, day, day), unpaidOf(user, day, t)]);
+  const [{ sums, rows }, unpaid, credit] = await Promise.all([periodOf(user, day, day), unpaidOf(user, day, t), creditOf(user)]);
   const talks = assistant.canTalk();
-  const lines = [`<b>${t.evening}</b>`, ...(talks ? [t.ai.evening] : [])];
+  const isEmpty = talks && credit.status === 'empty';
+  const lines = [`<b>${t.evening}</b>`, ...(talks ? [isEmpty ? `${t.errors.aiMoney}.` : t.ai.evening] : [])];
   if (rows.length) lines.push('', t.eveningAlready(t.money(sums.income, user.currency), t.money(spentOf(sums), user.currency)));
   if (unpaid.length) lines.push('', t.unpaid, ...unpaid.map(({ line }) => line));
-  await send(user, lines.join('\n'), keyboard(appButton(t.buttons.write, '/?tab=day'), talks ? nothing : [{ text: t.buttons.answer, callback_data: `ci:income:${day}` }]));
+  await send(user, lines.join('\n'), keyboard(
+    appButton(t.buttons.write, '/?tab=day'), talks ? nothing : [{ text: t.buttons.answer, callback_data: `ci:income:${day}` }], isEmpty && assistant.topUpRow(t),
+  ));
 }
 
 async function sendWeeklyReport(user) {

@@ -119,6 +119,7 @@ function stepsOf({ user, log }, reports, context) {
     remembered: (text) => add('remembered', text),
     forgot: (text) => add('forgot', text),
     set: (keys) => keys.forEach((key) => add('set', t.steps.set[key](SETTINGS[key] ? SETTINGS[key](user, t) : user[key]))),
+    toppedUp: (left) => left !== null && add('marked', t.steps.credit(t.money(left, 'USD'))),
     failed(key) {
       // сумму, которую не назвали, он спросит сам
       if (key !== 'amount') add('failed', t.errors[key]);

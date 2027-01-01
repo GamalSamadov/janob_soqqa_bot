@@ -224,6 +224,7 @@ module.exports = {
     all: (money) => `hisoblardagi hamma pul: ${money}`,
     empty: 'hech narsa yozilmagan',
     over: (title) => `${title}: boshqa to‘lash kerak emas`,
+    credit: (money) => `OpenAI hisobida ${money}`,
     set: {
       language: (name) => `til: ${name}`,
       currency: (name) => `valyuta: ${name}`,
@@ -284,7 +285,7 @@ module.exports = {
     picture: 'Rasm to‘g‘ri kelmadi, boshqasini tanlang',
     keyFormat: 'Bu OpenAI kalitiga o‘xshamaydi, u sk- bilan boshlanadi',
     aiKey: 'OpenAI kalitni qabul qilmayapti: uni to‘liq nusxalang yoki yangisini yarating',
-    aiMoney: 'OpenAI hisobida pul yo‘q',
+    aiMoney: 'OpenAI hisobida 0 $. To‘ldiring, keyin davom etamiz',
     aiDown: 'OpenAI hozir javob bermayapti',
     aiUnclear: 'Sun’iy intellekt buni tushuna olmadi',
     notHeard: 'So‘zlar eshitilmadi, yana bir marta ayting',

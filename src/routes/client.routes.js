@@ -51,6 +51,9 @@ router.put('/memory/:id', reply(client.correctFact));
 router.delete('/memory/:id', reply(client.forgetFact));
 router.post('/voice', reply(client.connectVoice));
 router.delete('/voice', reply(client.disconnectVoice));
+router.put('/credit', reply(client.setCredit));
+router.post('/credit/check', reply(client.checkCredit));
+router.get('/credit/voice', chat.sayEmpty);
 
 // Голос приходит как есть, без JSON: десять минут записи — это 19 МБ
 router.get('/chat', chat.list);
@@ -63,5 +66,6 @@ router.post('/chat/speak', chat.readAloud);
 router.post('/live', chat.startLive);
 router.post('/live/hello', chat.sayHello);
 router.post('/live/state', chat.noteLive);
+router.post('/live/spent', chat.spendLive);
 
 module.exports = router;

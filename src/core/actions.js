@@ -8,6 +8,7 @@ const { textsFor } = require('../i18n');
 const { LETTERS } = require('./assistant');
 const accounts = require('./accounts');
 const { dropEmpty } = require('./batch');
+const { topUp } = require('./credit');
 const { BASE, convert, isCurrency, roundTo, saidOf } = require('./currency');
 const debts = require('./debts');
 const { freezeIncome } = require('./freeze');
@@ -284,6 +285,12 @@ async function perform(user, actions, options) {
       planned = true;
     },
 
+    // его собственный счёт, в долларах
+    async top_up({ currency, ...sums }) {
+      if (!isCurrency(currency)) throw new InputError('currency');
+      const rates = await ratesOf();
+      did('toppedUp', await topUp(Object.fromEntries(Object.entries(named(sums)).map(([key, sum]) => [key, convert(sum, currency, 'USD', rates)]))));
+    },
     async report({ from, to, kind, target, currency }) {
       const { letter, id } = isNamed(target) ? parse(target) : {};
       const match = (FIELDS[letter] && ((tx) => tx[FIELDS[letter]] === id)) || (kind && ((tx) => groupOf(tx) === kind));

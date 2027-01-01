@@ -15,8 +15,10 @@ function escapeHtml(text = '') {
 }
 
 // ── Даты (все дни хранятся строкой YYYY-MM-DD в часовом поясе пользователя) ──
-function todayStr(timezone = config.timezone, date = new Date()) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+const dayIn = (timezone = config.timezone) => new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format;
+
+function todayStr(timezone, date = new Date()) {
+  return dayIn(timezone)(date);
 }
 
 function nowHM(timezone = config.timezone, date = new Date()) {
@@ -223,6 +225,7 @@ function detectCategory(note, categories) {
 module.exports = {
   formatNumber,
   escapeHtml,
+  dayIn,
   todayStr,
   nowHM,
   addDays,

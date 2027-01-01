@@ -1,6 +1,6 @@
 // Живой разговор. Голос слышит человека и отвечает сам, а каждую фразу слышит ещё и наш сервер: он записывает деньги,
 // и голос рассказывает, что вышло. Линия не открылась — разговор всё равно идёт, только по очереди: сказал, подождал, услышал ответ
-import { request } from '../api';
+import { request, tell } from '../api';
 import { t } from '../i18n';
 import { levelOf, listen, openMicrophone, phrasesOf, wavOf } from './ear';
 import { openLine, openReader } from './line';
@@ -15,19 +15,22 @@ const PATIENCE_MS = 7 * 1000; // не договорил и молчит: сто
 const IDLE_MS = 60 * 1000; // минута на линии стоит денег, даже если молчать
 const LONGEST_MS = 15 * 60 * 1000;
 const MOST_LINES = 3; // линия пропадает раз за разом — говорим по очереди
+const PAID_MS = 15 * 1000; // столько сервер посчитал, когда открывал линию. За остальное время телефон отчитывается такими же частями
 
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const wordsOf = (text) => text.toLowerCase().match(/[\p{L}\d]+/gu) || [];
 
-// sound — звук, открытый нажатием. talk — действия чата. topic — о чём позвали поговорить. gender — каким голосом говорить. onDone(ответ) — фраза разобрана,
-// onEnd — разговор закончился сам: долго молчали. Вернёт { look, mute, show, end }: по look движется кольцо
-export async function startCall({ sound, talk, topic, gender, onDone, onEnd }) {
+// sound — звук, открытый нажатием, закроет его тот, кто открыл. talk — действия чата. topic — о чём позвали поговорить. gender — каким голосом говорить.
+// unsaid — слова, на которые в прошлый раз не хватило денег: с них и начнём, а новые такие же добавятся туда. hello — с чего начать, если их нет.
+// onDone(ответ) — фраза разобрана, onEnd — разговор закончился сам: долго молчали, onBroke(ошибка) — за линию нечем платить.
+// Вернёт { look, mute, show, end }: по look движется кольцо
+export async function startCall({ sound, talk, topic, gender, unsaid, hello: opening, onDone, onEnd, onBroke }) {
   // Что было, по порядку, остаётся на сервере: иначе не понять, почему у человека тишина. voice — слышно помощника,
   // ear — слова человека дошли до нашего сервера, words — их расслышала OpenAI
   const history = [];
   const note = (event) => {
     history.push(event);
-    request('POST', '/live/state', { state: history.join(' ').toLowerCase().replace(/[^a-z]+/g, ' ').trim().slice(0, 100) }).catch(() => {});
+    tell('/live/state', { state: history.join(' ').toLowerCase().replace(/[^a-z]+/g, ' ').trim().slice(0, 100) });
   };
   const noteOnce = (event) => history.includes(event) || note(event);
 
@@ -54,6 +57,7 @@ export async function startCall({ sound, talk, topic, gender, onDone, onEnd }) {
   let current = { said: '', heard: '' }; // последняя фраза человека: heard — как её расслышала OpenAI, said — что голос на неё ответил, before — фраза до неё
   let greeting = ''; // чем помощник начал разговор, пока ему не ответили
   let held = []; // ответы, которые ждут, пока человек договорит
+  let paidAt = 0; // до этого времени сервер линию уже посчитал
   let isUnfinished = false; // замолчал посреди мысли: сейчас продолжит
 
   const hearVoice = () => {
@@ -65,6 +69,13 @@ export async function startCall({ sound, talk, topic, gender, onDone, onEnd }) {
     return own;
   };
   const isVoiceHeard = () => performance.now() - spokeAt < HEARD_MS;
+  // Сколько линия была открыта, знает только телефон, а платят за каждую секунду
+  const pay = () => {
+    const seconds = (performance.now() - paidAt) / 1000;
+    if (!voice?.isLive || seconds <= 0) return;
+    paidAt = performance.now();
+    tell('/live/spent', { seconds });
+  };
   const say = (text, id) => {
     said = text;
     voice?.say(text, id);
@@ -136,7 +147,11 @@ export async function startCall({ sound, talk, topic, gender, onDone, onEnd }) {
     isUnfinished = false;
     sentAt = performance.now();
     working += 1;
-    const next = await talk.say({ ...words, topic, spoken: !words.photo, aloud: true, live: true, hello, isEcho, also: () => (words.wav ? turn.heard.trim() : '') });
+    const next = await talk.say({
+      ...words, topic, spoken: !words.photo, aloud: true, live: true, hello, isEcho,
+      also: () => (words.wav ? turn.heard.trim() : ''),
+      onLost: (lost) => unsaid.push(lost),
+    });
     if (next) {
       if (words.wav) noteOnce('ear');
       onDone(next);
@@ -157,12 +172,13 @@ export async function startCall({ sound, talk, topic, gender, onDone, onEnd }) {
     if (voice.isLive && next.settings.assistantVoice !== gender) {
       // голос выбирают, когда открывают линию: новый — это новая линия
       gender = next.settings.assistantVoice;
+      pay();
       voice.close();
       voice = null;
       ready = connect(message.text);
       return;
     }
-    const fresh = { turn, message, isNeeded: next.matters || Boolean(words.photo) };
+    const fresh = { turn, message, isNeeded: next.matters || Boolean(words.photo) || words.isOld };
     if (!next.unfinished) {
       deliver([...held, fresh]);
       return;
@@ -229,7 +245,8 @@ export async function startCall({ sound, talk, topic, gender, onDone, onEnd }) {
   };
 
   // Первые слова он придумывает, пока открывается линия: в них то, что важно сегодня. Не успел — скажет готовые
-  const thought = request('POST', '/live/hello', { topic }).then(({ hello }) => hello).catch(() => null);
+  const first = unsaid.splice(0);
+  const thought = first.length || opening ? opening : request('POST', '/live/hello', { topic }).then(({ hello }) => hello).catch(() => null);
   const greet = async () => {
     const hello = (lines === 1 && await Promise.race([thought, wait(GREET_MS)])) || voice?.hello || t.liveHello;
     // заговорил раньше: здороваться уже поздно
@@ -241,20 +258,28 @@ export async function startCall({ sound, talk, topic, gender, onDone, onEnd }) {
   const connect = async (hello) => {
     lines += 1;
     delegations = [];
+    const askedAt = performance.now();
     try {
       if (lines > MOST_LINES) throw new Error('lost too often');
       voice = await openLine({
         sound, stream, onEvent,
         onLost() {
           note('lost');
+          pay();
           voice = null;
           if (!isOver) ready = connect();
         },
       });
+      paidAt = askedAt + PAID_MS;
       note('connected');
     } catch (error) {
       if (isOver) return;
-      note(`failed ${error.message}`);
+      note(error.url ? 'no money' : `failed ${error.message}`);
+      if (error.url) {
+        end();
+        onBroke(error);
+        return;
+      }
       voice = openReader({ sound });
     }
     if (isOver) voice.close(); // закрыли, пока линия открывалась
@@ -282,14 +307,15 @@ export async function startCall({ sound, talk, topic, gender, onDone, onEnd }) {
     finish(current);
     clearInterval(watch);
     window.removeEventListener('pagehide', end);
+    pay();
     voice?.close();
     ear.stop();
     stream.getTracks().forEach((track) => track.stop());
-    setTimeout(() => sound.close().catch(() => {}), 400);
   };
   const watch = setInterval(() => {
     const now = performance.now();
     if (isVoiceHeard() || isBusy()) activeAt = now;
+    if (now - paidAt > PAID_MS) pay();
     // после звонка или другого приложения телефон сам звук не возвращает
     if (sound.state !== 'running') sound.resume().catch(() => {});
     const isDeaf = stream.getAudioTracks().every(({ readyState }) => readyState === 'ended');
@@ -299,6 +325,7 @@ export async function startCall({ sound, talk, topic, gender, onDone, onEnd }) {
   }, 1000);
   window.addEventListener('pagehide', end);
   ready = connect();
+  first.forEach((words) => answer({ ...words, isOld: true }));
 
   return {
     look() {
@@ -316,5 +343,18 @@ export async function startCall({ sound, talk, topic, gender, onDone, onEnd }) {
       answer(shot);
     },
     end,
+  };
+}
+
+// На счёте OpenAI пусто, и говорить ему нечем: об этом он скажет записью. Кольцо движется и от неё
+export function sayEmpty({ sound }) {
+  const reader = openReader({ sound });
+  reader.play('GET', '/credit/voice');
+  return {
+    look() {
+      const level = levelOf(reader.loudness());
+      return { mood: level > 0.2 ? 'speaking' : 'waiting', level };
+    },
+    end: reader.close,
   };
 }

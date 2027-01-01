@@ -218,6 +218,7 @@ module.exports = {
     all: (money) => `все деньги на счетах: ${money}`,
     empty: 'ничего не записано',
     over: (title) => `${title}: больше платить не нужно`,
+    credit: (money) => `на счёте OpenAI ${money}`,
     set: {
       language: (name) => `язык: ${name}`,
       currency: (name) => `валюта: ${name}`,
@@ -278,7 +279,7 @@ module.exports = {
     picture: 'Картинка не подошла, выбери другую',
     keyFormat: 'Это не похоже на ключ OpenAI, он начинается с sk-',
     aiKey: 'OpenAI не принимает ключ: скопируй его целиком или создай новый',
-    aiMoney: 'На счёте OpenAI нет денег',
+    aiMoney: 'На счёте OpenAI 0 $. Пополни, и продолжим',
     aiDown: 'OpenAI сейчас не отвечает',
     aiUnclear: 'ИИ не смог это разобрать',
     notHeard: 'Слов не слышно, скажи ещё раз',

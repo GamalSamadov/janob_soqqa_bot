@@ -105,7 +105,7 @@ async function openLine(user, sdp) {
     client: {
       data_channel: {
         allowed_client_events: ['session.commentary.append', 'session.thinking.append', 'session.close'],
-        allowed_server_events: ['session.started', 'session.closed', 'session.usage.updated', 'session.delegation.created', 'session.input_transcript.delta', 'session.output_transcript.delta', 'error'].map((type) => ({ type })),
+        allowed_server_events: ['session.started', 'session.closed', 'session.delegation.created', 'session.input_transcript.delta', 'session.output_transcript.delta', 'error'].map((type) => ({ type })),
       },
     },
   };

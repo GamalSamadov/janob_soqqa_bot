@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { request } from '../api';
 import { useApp } from '../context';
-import { capital } from '../format';
+import { capital, money } from '../format';
 import { t } from '../i18n';
 import Composer from '../talk/Composer';
 import { openSound } from '../talk/ear';
@@ -47,6 +47,7 @@ export default function Profile() {
         </section>
       )}
       <Place />
+      {voice.on && <Balance />}
       {Object.entries(PARTS).map(([part, kinds]) => {
         const facts = memory.filter(({ about }) => kinds.includes(about));
         return (
@@ -63,6 +64,19 @@ export default function Profile() {
         );
       })}
     </>
+  );
+}
+
+// Помощник живёт на деньги со счёта OpenAI: сколько их и надолго ли хватит
+function Balance() {
+  const { state: { credit }, open } = useApp();
+  return (
+    <section className="card">
+      <button type="button" className="row" onClick={() => open('credit')}>
+        <span className="name">{t.billing}<small>{credit.left === null ? t.credit.unknown : (credit.status !== 'empty' && t.credit.enough(credit.minutes)) || t.credit.empty}</small></span>
+        {credit.left !== null && <span className="number">{credit.status === 'empty' ? '' : '≈ '}{money(credit.left, 'USD')}</span>}
+      </button>
+    </section>
   );
 }
 

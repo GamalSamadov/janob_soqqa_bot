@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowRight, ArrowUpRight } from 'lucide-react';
 import { useApp } from '../context';
+import { money } from '../format';
 import { t } from '../i18n';
 import { openLink } from '../telegram';
 import { Choice, DeleteButton, Field, Header, Submit } from '../ui';
@@ -54,7 +55,7 @@ function Connect() {
 
 // Всё это можно поменять и в разговоре: «теперь тебя зовут…», «говори женским голосом», «не замораживай сам»
 function Connected() {
-  const { state: { voice, settings }, change, open } = useApp();
+  const { state: { voice, settings, credit }, change, open } = useApp();
   return (
     <>
       <Character key={JSON.stringify(settings)} settings={settings} />
@@ -62,10 +63,11 @@ function Connected() {
         <span>{t.memory}<small>{t.profileAbout}</small></span>
         <ArrowRight size={20} />
       </button>
-      <button type="button" className="toggle" onClick={() => openLink(STEPS.topUp)}>
-        <span>{t.billing}<small>{t.livePrice}</small></span>
-        <ArrowUpRight size={20} />
+      <button type="button" className="toggle" onClick={() => open('credit')}>
+        <span>{t.billing}<small>{credit.left === null ? t.credit.unknown : `≈ ${money(credit.left, 'USD')}`}</small></span>
+        <ArrowRight size={20} />
       </button>
+      <p className="hint">{t.livePrice}</p>
       <p className="hint">{t.privacy}</p>
       {!voice.fixed && <DeleteButton label={t.disconnect} sure={t.disconnectSure} onDelete={() => change('DELETE', '/voice')} />}
     </>

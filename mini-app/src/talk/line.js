@@ -112,21 +112,23 @@ export function openReader({ sound }) {
     playing?.stop();
     playing = null;
   };
+  const play = async (...args) => {
+    hush();
+    const mine = turn;
+    const buffer = await requestSound(...args).then((file) => sound.decodeAudioData(file)).catch(() => null);
+    if (!buffer || mine !== turn) return; // пока озвучивали, человек заговорил сам
+    playing = sound.createBufferSource();
+    playing.buffer = buffer;
+    playing.connect(meter);
+    playing.start();
+  };
   return {
     isLive: false,
+    play, // запись с сервера
+    say: (text) => play('POST', '/chat/speak', { text }),
     wait() {},
     hush,
     loudness,
     close: hush,
-    async say(text) {
-      hush();
-      const mine = turn;
-      const buffer = await requestSound('POST', '/chat/speak', { text }).then((file) => sound.decodeAudioData(file)).catch(() => null);
-      if (!buffer || mine !== turn) return; // пока озвучивали, человек заговорил сам
-      playing = sound.createBufferSource();
-      playing.buffer = buffer;
-      playing.connect(meter);
-      playing.start();
-    },
   };
 }

@@ -12,10 +12,12 @@ if (!process.env.TEST_DATABASE_URL) {
   return;
 }
 
+const { initData } = require('./telegram');
 const { TZ, today, telegram, urlOf, person, open, balances, deliver, say, press, buttons, button, edited, runAt } = require('./app');
 const config = require('../src/config/default');
 const { prisma } = require('../src/database/connection');
 const { SCHEMA } = require('../src/core/assistant');
+const { creditOf } = require('../src/core/credit');
 const { convert } = require('../src/core/currency');
 const { periodName } = require('../src/core/messages');
 const { ratesOf } = require('../src/core/rates');
@@ -30,6 +32,7 @@ let heard = '';
 // (data, text) — понять слова; (data, text, result) — сказать о том, что получилось; (data) — заговорить самому
 let brain = () => ({});
 let refusal = null; // { status, code, only } — only: на какой запрос OpenAI ответит отказом
+let usage = {}; // { words, tier, seconds } — сколько токенов и секунд OpenAI насчитала за ответ
 
 // В ответе по схеме есть все поля, незаполненные — null
 function act(type, fields) {
@@ -61,18 +64,20 @@ test.before(() => {
     const request = { path: address.split('/v1')[1], key: options.headers.Authorization, body: options.body };
     asked.push(request);
     if (refusal && (refusal.only || request.path) === request.path) return Response.json({ error: { code: refusal.code, message: KEY } }, { status: refusal.status });
-    if (request.path === '/audio/transcriptions') return Response.json({ text: heard });
+    if (request.path === '/audio/transcriptions') return Response.json({ text: heard, usage: { type: 'duration', seconds: usage.seconds } });
     if (request.path === '/live/sessions') return Response.json({ session: { id: 'live_1' }, transport: { type: 'webrtc', sdp: 'ответ' } });
     if (request.path === '/audio/speech') return new Response(`звук: ${JSON.parse(options.body).input}`);
     const reply = await answerOf(JSON.parse(options.body));
     const part = (phase, content) => ({ type: 'message', phase, content: [{ type: 'output_text', text: content }] });
-    return Response.json({ status: 'completed', output: [{ type: 'reasoning' }, part('commentary', 'думаю'), part('final_answer', JSON.stringify(reply))] });
+    return Response.json({ status: 'completed', usage: usage.words, service_tier: usage.tier, output: [{ type: 'reasoning' }, part('commentary', 'думаю'), part('final_answer', JSON.stringify(reply))] });
   };
 });
-test.beforeEach(() => {
+test.beforeEach(async () => {
   config.openaiKey = KEY;
   asked = [];
   refusal = null;
+  usage = {};
+  await prisma.$transaction([prisma.credit.deleteMany(), prisma.spending.deleteMany()]);
 });
 test.after(() => {
   global.fetch = realFetch;
@@ -750,7 +755,9 @@ test('ИИ не отвечает: текст понимаем по словам,
   refusal = { status: 429, code: 'credit_balance_exhausted' };
   asked = [];
   const [broke] = await voice(me.id);
-  assert.match(broke.text, /нет денег/);
+  // и голосом тоже, хотя сказать уже не на что: это записано заранее
+  assert.match(broke.text, /^На счёте OpenAI 0 \$\. Пополни, и продолжим\. Ничего не записано/);
+  assert.deepEqual([broke.aloud, broke.voice.filename], [true, 'empty-ru-male.mp3']);
   assert.match(buttons(broke)[0].url, /^https:\/\/platform\.openai\.com\/settings\/organization\/billing/);
   assert.equal(asked.length, 1);
 
@@ -836,6 +843,10 @@ test('вечером начинает разговор сам, голосом, �
   const [plain] = await say(me.id, '/checkin');
   assert.match(plain.text, /Сколько сегодня заработано и потрачено\?<\/b>\nРасскажи голосом/);
   assert.deepEqual(buttons(plain).map(({ text }) => text), ['Записать', 'Ничего']);
+  refusal = { status: 429, code: 'credit_balance_exhausted' };
+  const [empty] = await say(me.id, '/checkin');
+  assert.match(empty.text, /Сколько сегодня заработано и потрачено\?<\/b>\nНа счёте OpenAI 0 \$\. Пополни, и продолжим\./);
+  assert.deepEqual(buttons(empty).map(({ text }) => text), ['Записать', 'Ничего', 'Пополнить']);
 
   assert.match((await press(me.id, button(question, 'Ничего'))).at(-1).payload.text, /день записан.*\n\nНичего не записано/s);
   assert.deepEqual((await me.row()).checkins, [today]);
@@ -920,7 +931,7 @@ test('ключ OpenAI: подключить и отключить в прило�
     const refused = await me.post('/voice', { key: KEY });
     assert.deepEqual([refused.status, refused.body], [502, { error: 'OpenAI не принимает ключ: скопируй его целиком или создай новый' }]);
     refusal = { status: 404, code: 'model_not_found' };
-    assert.equal((await me.post('/voice', { key: KEY })).body.error, 'На счёте OpenAI нет денег');
+    assert.equal((await me.post('/voice', { key: KEY })).body.error, 'На счёте OpenAI 0 $. Пополни, и продолжим');
     assert.ok(!fs.existsSync(config.openaiKeyFile));
 
     refusal = null;
@@ -938,6 +949,99 @@ test('ключ OpenAI: подключить и отключить в прило�
     config.openaiKeyFile = usual;
     fs.rmSync(folder, { recursive: true });
   }
+});
+
+test('счёт OpenAI: считает каждый ответ, предупреждает заранее, на нуле даёт ссылку, а после пополнения продолжает', async () => {
+  const me = await owner({ title: 'Visa', currency: 'USD', balance: 100 });
+  const near = (real, wanted) => assert.ok(Math.abs(real - wanted) < 1e-9, `${real} вместо ${wanted}`);
+  const row = () => prisma.credit.findFirst();
+  const credit = async () => (await me.state()).credit;
+  let own;
+  brain = (data) => {
+    own = data.openai;
+    return { say: 'Окей' };
+  };
+
+  // сколько там, пока неизвестно: спрашивает об этом один раз
+  assert.deepEqual([(await credit()).status, (await credit()).left], ['unknown', null]);
+  await say(me.id, 'привет');
+  assert.deepEqual(own, { today: 0, month: 0, warn: 'unknown' });
+  await say(me.id, 'привет');
+  assert.equal(own.warn, undefined);
+
+  // ответил — дальше считаем: слова по ценам модели, голос и линию по секундам
+  brain = () => ({ actions: [act('top_up', { left: 5, currency: 'USD' })] });
+  await say(me.id, 'там сейчас пять долларов');
+  assert.deepEqual(await credit(), { status: 'fine', left: 5, minutes: 100, today: 0, month: 0, warn: null, url: 'https://platform.openai.com/settings/organization/billing/overview' });
+  brain = () => ({});
+  usage = { words: { input_tokens: 10000, input_tokens_details: { cached_tokens: 4000, cache_write_tokens: 1000 }, output_tokens: 200 }, tier: 'fast', seconds: 60 };
+  await say(me.id, 'привет');
+  const fast = ((5000 * 0.1 + 4000 * 0.01 + 1000 * 0.125 + 200 * 0.5) / 1e6) * 2;
+  near((await row()).spent, fast);
+  usage.words = undefined;
+  await me.send('/chat/hear', Buffer.from('звук'), 'audio/wav');
+  near((await row()).spent, fast + 0.0045);
+  await me.post('/live', { sdp: 'предложение' });
+  await me.post('/live/spent', { seconds: 45 });
+  await me.post('/live/spent', { seconds: 'сто' });
+  await me.post('/live/spent', { seconds: 86400 }); // столько за раз не бывает
+  near((await row()).spent, fast + 0.0045 + ((15 + 45 + 120) / 60) * 0.05);
+  assert.deepEqual([(await credit()).left, (await credit()).today, (await credit()).month], [4.84, 0.16, 0.16]);
+
+  // осталось мало: говорит раз в день и даёт ссылку
+  brain = (data) => {
+    own = data.openai;
+    return { say: 'Окей, но на OpenAI почти пусто' };
+  };
+  assert.equal((await me.put('/credit', { left: 0.8 })).body.credit.status, 'low');
+  const [warning] = await say(me.id, 'привет');
+  assert.deepEqual([own.left, own.talk_minutes, own.warn], [0.8, 16, 'low']);
+  assert.deepEqual(buttons(warning).map(({ text, url }) => [text, url]), [['Пополнить', 'https://platform.openai.com/settings/organization/billing/overview']]);
+  assert.equal(buttons((await say(me.id, 'привет'))[0]).length, 0);
+  await prisma.credit.updateMany({ data: { told: h.addDays(today, -1) } });
+  const spokenAt = { lastWeeklyReport: today, lastMonthlyReport: today, reminderTime: h.nowHM(TZ) };
+  const [evening] = await runAt(spokenAt, me.id);
+  assert.deepEqual([own.warn, buttons(evening).map(({ text }) => text)], ['low', ['Поговорить', 'Ничего', 'Пополнить']]);
+  // в живом разговоре такое стоит сказать, даже если голос уже ответил сам
+  await prisma.credit.updateMany({ data: { told: null } });
+  assert.equal((await me.post('/chat', { text: 'привет', live: true })).body.matters, true);
+  assert.equal((await me.post('/chat', { text: 'привет', live: true })).body.matters, false);
+
+  // денег нет: видно сразу, и проверить можно, не тратя слов
+  refusal = { status: 429, code: 'credit_balance_exhausted' };
+  assert.equal((await me.post('/chat', { text: 'кола 12' })).body.url, 'https://platform.openai.com/settings/organization/billing/overview');
+  assert.deepEqual([(await credit()).status, (await credit()).left, (await credit()).minutes], ['empty', 0, 0]);
+  assert.equal((await me.post('/credit/check')).body.credit.status, 'empty');
+  const sound = await realFetch(urlOf('/api/client/credit/voice'), { headers: { Authorization: `tma ${initData(me.id)}` } });
+  assert.deepEqual([sound.status, sound.headers.get('content-type')], [200, 'audio/mpeg']);
+
+  // пополнил: разговор идёт дальше, а на сколько пополнил, он спросит
+  refusal = null;
+  usage = { words: { input_tokens: 100, output_tokens: 10 } };
+  assert.equal((await me.post('/credit/check')).body.credit.status, 'unknown');
+  await say(me.id, 'я пополнил');
+  assert.equal(own.warn, 'unknown');
+  brain = () => ({ actions: [act('top_up', { added: 10, currency: 'USD' })] });
+  await say(me.id, 'на десять долларов');
+  assert.deepEqual([(await credit()).status, (await credit()).left], ['fine', 10]);
+  // пополнил ещё — к тому, что осталось. Можно и в другой валюте
+  const rates = await ratesOf();
+  brain = () => ({ actions: [act('top_up', { added: 200, currency: 'TRY' })] });
+  await say(me.id, 'закинул ещё двести лир');
+  near((await credit()).left, Math.round((10 + convert(200, 'TRY', 'USD', rates)) * 100) / 100);
+
+  // по нашему счёту всё потрачено, а OpenAI отвечает: сколько там, снова неизвестно
+  await me.put('/credit', { left: 0.1 });
+  await me.post('/live/spent', { seconds: 120 });
+  assert.equal((await credit()).status, 'unknown');
+  for (const left of ['', -1, 'много', undefined]) assert.equal((await me.put('/credit', { left })).status, 400);
+
+  // дни считаются по часам человека: вечер в Ташкенте — ещё день в UTC
+  const at = (iso) => ({ hour: new Date(iso), usd: 1 });
+  const month = today.slice(0, 7);
+  await prisma.spending.deleteMany();
+  await prisma.spending.createMany({ data: [at(`${h.addDays(`${month}-01`, -1)}T18:00:00Z`), at(`${h.addDays(`${month}-01`, -1)}T20:00:00Z`)] });
+  assert.equal((await creditOf({ timezone: TZ })).month, 1);
 });
 
 // ── Чат в приложении ──
@@ -1096,6 +1200,7 @@ test('шаги: что бы он ни сделал, видно, что имен�
     `Посчитал ${said(0)}, Платежи: расходы 370 $`, `Посчитал ${periodName(day(-9), today, today, ru)}, Продукты: расходы 400 ₺`, `Посчитал ${periodName(day(-9), day(-9), today, ru)}: ничего не записано`,
     `Посчитал 100 $ = ${worth(100, 'USD', 'TRY')}`, `Посчитал все деньги на счетах: ${ru.money(1260 + convert(1000000, 'UZS', 'USD', rates), 'USD')}`,
   );
+  await shows(() => [act('top_up', { added: 10, currency: 'USD' }), act('top_up', { currency: 'USD' })], 'Отметил на счёте OpenAI 10 $');
   // не вышло — тоже видно. А сумму, которую не назвали, он просто спросит
   await shows(() => [record({ title: 'Такси', amount: 5, account: 'a1' }), record({ title: 'Такси' })], 'Не вышло Счёт не найден');
 
@@ -1136,7 +1241,7 @@ test('чат: голос, снимок и сбой', async () => {
   // не ответил — слова не остались висеть без ответа: их пошлют ещё раз
   refusal = { status: 429, code: 'insufficient_quota' };
   const failed = await me.post('/chat', { text: 'кола 12' });
-  assert.deepEqual([failed.status, failed.body.error, failed.body.url], [502, 'На счёте OpenAI нет денег', 'https://platform.openai.com/settings/organization/billing/overview']);
+  assert.deepEqual([failed.status, failed.body.error, failed.body.url], [502, 'На счёте OpenAI 0 $. Пополни, и продолжим', 'https://platform.openai.com/settings/organization/billing/overview']);
   assert.equal((await me.get('/chat')).body.messages.length, 2);
   config.openaiKey = '';
   assert.equal((await me.post('/chat', { text: 'кола 12' })).status, 502);

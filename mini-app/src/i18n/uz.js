@@ -258,6 +258,21 @@ export default {
   forget: 'Unutish',
   forgetSure: 'Unutish uchun yana bir marta bosing',
 
+  // ── Счёт OpenAI ──
+  credit: {
+    left: 'Taxminan qoldi',
+    enough(minutes) {
+      const [hours, rest] = [Math.floor(minutes / 60), minutes % 60];
+      return `${[hours && `${hours} soat`, (rest || !hours) && `${rest} daqiqa`].filter(Boolean).join(' ')} jonli suhbatga yetadi`;
+    },
+    unknown: 'OpenAI hisobida hozir qancha bor?',
+    empty: 'To‘ldiring, shu yeridan davom etamiz',
+    now: 'Hozir u yerda qancha',
+    paid: 'O, pul tushibdi! Hozir hisobda qancha?',
+    spent: { today: 'Bugun ketdi', month: 'Shu oyda ketdi' },
+    hint: 'Ilova o‘zi hisoblaydi, shuning uchun summa taxminiy. Aniq summa OpenAI sahifasida, to‘ldiriladigan joyda ko‘rinadi.',
+  },
+
   // ── Помощник ──
   assistant: 'Yordamchi',
   assistantOff: 'Ulanmagan',
@@ -289,6 +304,7 @@ export default {
   send: 'Yuborish',
   cancel: 'Bekor qilish',
   dictate: 'Ovozda aytish',
+  keptVoice: 'Ovoz ketmadi. Yana bir bor?',
   talkLive: 'Jonli suhbat',
   listening: 'Tinglayapman',
   thinking: 'O‘ylayapti',

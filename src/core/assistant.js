@@ -10,6 +10,7 @@ const Debt = require('../models/Debt');
 const Message = require('../models/Message');
 const { LANGUAGES, textsFor } = require('../i18n');
 const { accountsOf } = require('./accounts');
+const { creditOf, told } = require('./credit');
 const { earningsOf } = require('./earnings');
 const { BASE, convert, roundTo, saidOf } = require('./currency');
 const { ratesOf } = require('./rates');
@@ -68,6 +69,7 @@ const ACTIONS = {
     language: maybe(oneOf(Object.keys(LANGUAGES))), currency: maybe(currency), reminder_time: maybe({ type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }), reminders_on: maybe(flag),
     name: maybe(string), voice: maybe(oneOf(Object.keys(VOICES))), freeze_percent: maybe(number), country: maybe({ type: 'string', pattern: '^[A-Z]{2}$' }),
   },
+  top_up: { added: maybe(number), left: maybe(number), currency },
   report: { from: date, to: date, kind: maybe(kind), target: maybe(string), currency: maybe(currency) },
   convert: { amount: maybe(number), from: maybe(currency), to: currency },
 };
@@ -197,6 +199,11 @@ memory — что ты о нём знаешь. remember — запомнить �
 Так отвечай, когда он спрашивает, как заработать или сэкономить. Сам — изредка и к месту: пришли деньги по делу или он заговорил о клиенте, всё записано, и ты видишь, на чём тут заработать ещё, — добавь одну фразу. В dialog уже есть твой совет — не добавляй.
 Напомни о важном, если он о нём забыл: платёж, долг, цель. А куда вложить деньги — акции, криптовалюта, валюта — не советуй: скажи, что тут ты не советчик.
 
+ТВОЙ СЧЁТ
+Ты работаешь на деньги со счёта OpenAI, и пополняет его он. openai в data, всё в долларах: left — сколько там примерно осталось, talk_minutes — на сколько минут живого разговора этого хватит, today и month — сколько ты ему стоил сегодня и за месяц. Спрашивает, сколько ты стоишь или надолго ли хватит, — отвечай отсюда.
+- warn — скажи всё как обычно, а в конце добавь об этом ещё одну короткую фразу. low: деньги на OpenAI кончаются, сколько там осталось, и пусть пополнит, а то ты замолчишь; ссылка у него на экране. unknown: он недавно пополнил, а на сколько, ты не знаешь, — спроси, сколько там сейчас.
+- Пополнил — top_up: added — на сколько, left — сколько там стало, чего не назвал, то null. Деньги ушли с его карты, поэтому рядом и обычная трата на ту же сумму. Просто сказал, сколько там сейчас, — только top_up с left.
+
 SAY
 Твои слова, всегда, хотя бы одно. Говори своими словами и каждый раз по-новому.
 - Записал деньги — назови их в двух-трёх словах, чтобы он услышал, если ты ослышался. Валюту, которую он сам не назвал, скажи обязательно. Много всего — скажи, сколько их, а суммы не складывай.
@@ -240,13 +247,16 @@ function daysOf(today, t) {
   return Array.from({ length: 8 }, (_, ago) => h.addDays(today, -ago)).map((day) => `${day} ${t.weekdays[h.weekday(day)]}`);
 }
 
+// Счёт самого помощника. Пуст он быть не может, раз помощник отвечает: тогда остаток неизвестен
+const ownOf = ({ status, left, minutes, today, month, warn }) => compact({ ...(status !== 'empty' && { left, talk_minutes: minutes }), today, month, warn });
+
 async function dataOf(user, t) {
   const today = h.todayStr(user.timezone);
   const recent = { from: h.addDays(today, -RECENT_DAYS), to: today };
-  const [accounts, rates, categories, payments, outlook, debts, records, transfers, waiting, facts, earned] = await Promise.all([
+  const [accounts, rates, categories, payments, outlook, debts, records, transfers, waiting, facts, earned, credit] = await Promise.all([
     accountsOf(user), ratesOf(), Category.listFor(user.id), Payment.listActive(user.id), outlookOf(user), Debt.listOpen(user.id),
     Transaction.listByUser(user.id, recent), Transfer.listByUser(user.id, recent), Transaction.listWithoutAccount(user.id), Fact.listByUser(user.id),
-    earningsOf(user, t),
+    earningsOf(user, t), creditOf(user),
   ]);
   const place = placeOf(user);
   return {
@@ -268,6 +278,7 @@ async function dataOf(user, t) {
     free: outlook.free,
     per_day: outlook.perDay,
     freeze_percent: user.freezePercent,
+    openai: ownOf(credit),
     debts: debts.mine.map(debtData),
     lent: debts.lent.map(debtData),
     // сначала последние: чаще всего поправляют то, что только что сказали
@@ -312,7 +323,7 @@ const isForgotten = ({ actions, say }) => !actions.length && CLAIM.test(say);
 // how — как прозвучит ответ: voice, live или text. also — как ту же фразу расслышала живая линия: два распознавания редко ошибаются в одном слове.
 // topic — о чём он рассказывает, см. TOPICS.
 // photo — снимок в виде data:image/jpeg;base64,… before — номер этого сообщения в разговоре. onRead(data) — всё прочитал и теперь думает
-// Вернёт { actions, say, seen, matters, unfinished, next }: seen — что на снимке, next — продолжить тот же разговор, когда станет известно, что получилось
+// Вернёт { actions, say, seen, matters, unfinished, warned, next }: seen — что на снимке, warned — сказал и о своём счёте, next — продолжить тот же разговор, когда станет известно, что получилось
 async function understand(user, text, { how = 'text', also, topic, photo, before, onRead = () => {}, ...options } = {}) {
   const data = { how, ...(await dataOf(user, textsFor(user.language))), dialog: await dialogOf(user, { before }) };
   onRead(data);
@@ -321,13 +332,15 @@ async function understand(user, text, { how = 'text', also, topic, photo, before
   const schema = (photo && SHOWN) || (how === 'live' && LIVE) || SCHEMA;
   const ask = (more = '') => openai.ask(rules, message + more, schema, { isUrgent: true, photo, timeout: photo || topic ? LONG_MS : PATIENCE_MS, ...options });
   const first = await ask();
-  const { actions, say, seen, matters, unfinished } = isForgotten(first) ? await ask(`\n\nТы уже решил сказать «${first.say}», но actions пуст, и ничего не записано. Ответь заново: либо добавь действия, либо не говори, что сделал.`) : first;
+  const { actions, say, seen, matters, unfinished = false } = isForgotten(first) ? await ask(`\n\nТы уже решил сказать «${first.say}», но actions пуст, и ничего не записано. Ответь заново: либо добавь действия, либо не говори, что сделал.`) : first;
   // Сколько потрачено, чего не вышло, сколько заморожено — это знает только программа, поэтому об этом говорим вторым разом
   const next = async (result) => {
     const done = `Ты хотел сказать: «${say}»\nПрограмма всё выполнила, вот что получилось:\n${JSON.stringify(result)}\n\nСкажи ему это коротко, своими словами и на том же языке, числа возьми отсюда и не меняй. reports — то, о чём он спросил. converted — то, что пересчитано в другую валюту. problems — чего не вышло. frozen_now — столько из этих денег ты сразу заморозил под цель.`;
     return (await openai.ask(rules, `${message}\n\n${done}`, SAY, { isUrgent: true, timeout: PATIENCE_MS, ...options })).say;
   };
-  return { actions, say, seen, matters, unfinished, next };
+  const warned = unfinished ? undefined : data.openai.warn;
+  if (warned) await told(user, warned);
+  return { actions, say, seen, matters, unfinished, warned, next };
 }
 
 // Разговор начинает он сам. Вернёт только слова
@@ -341,7 +354,12 @@ const OCCASIONS = {
 
 async function begin(user, occasion, { facts = {}, hours = 72, ...options } = {}) {
   const data = { how: 'voice', ...(await dataOf(user, textsFor(user.language))), dialog: await dialogOf(user, { hours }), ...facts };
-  return (await openai.ask(rulesOf(user), `data:\n${JSON.stringify(data)}\n\n${OCCASIONS[occasion]}`, SAY, options)).say;
+  // о своём счёте сам напоминает только вечером
+  const { warn, ...own } = data.openai;
+  if (occasion !== 'evening') data.openai = own;
+  const { say } = await openai.ask(rulesOf(user), `data:\n${JSON.stringify(data)}\n\n${OCCASIONS[occasion]}`, SAY, options);
+  if (data.openai.warn) await told(user, warn);
+  return say;
 }
 
 // Подсказка для распознавания: о чём речь, как называются его деньги и как пишутся имена, которые он уже завёл

@@ -4,10 +4,11 @@ const Message = require('../models/Message');
 const User = require('../models/User');
 const { TOPICS, hear } = require('../core/assistant');
 const { greet } = require('../core/calls');
+const { spendSound } = require('../core/credit');
 const { InputError } = require('../core/input');
 const { openLine, notePhone } = require('../core/live');
 const { speak } = require('../core/openai');
-const { MANNER, voiceOf } = require('../core/persona');
+const { MANNER, emptyVoice, voiceOf } = require('../core/persona');
 const { readPicture } = require('../core/pictures');
 const { inTurn, talk, undo } = require('../core/talk');
 
@@ -84,6 +85,14 @@ function noteLive({ body }, res) {
   res.json({});
 }
 
+// Линия стоит денег каждую секунду, а сколько она открыта, знает только телефон. Он сообщает об этом по частям: seconds — сколько прошло с прошлого раза
+const MOST_SECONDS = 120;
+
+async function spendLive({ body }, res) {
+  await spendSound('live', Math.min(Number(body.seconds) || 0, MOST_SECONDS));
+  res.json({});
+}
+
 // Голос ответил сам, не дожидаясь разбора: в разговоре должно остаться то, что он сказал
 async function rewrite({ user, params, body }, res) {
   const text = textOf(body.text);
@@ -99,4 +108,9 @@ async function readAloud({ user, body }, res) {
   res.type('audio/mpeg').send(await speak(text, { voice: voiceOf(user), manner: MANNER, format: 'mp3' }));
 }
 
-module.exports = { list, hearWords, send, startNew, undoMessage, startLive, sayHello, noteLive, rewrite, readAloud };
+// На счёте OpenAI пусто, и говорить ему нечем: об этом он скажет записью
+function sayEmpty({ user }, res) {
+  res.sendFile(emptyVoice(user));
+}
+
+module.exports = { list, hearWords, send, startNew, undoMessage, startLive, sayHello, noteLive, spendLive, rewrite, readAloud, sayEmpty };

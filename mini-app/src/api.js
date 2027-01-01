@@ -3,13 +3,14 @@ import { initData } from './telegram';
 
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-// Записанный голос уходит как есть, остальное — JSON
-async function send(method, path, body, period) {
+// Записанный голос уходит как есть, остальное — JSON. isLast — дойдёт, даже если приложение в этот момент закрывают
+async function send(method, path, body, period, isLast = false) {
   const isFile = body instanceof Blob;
   let response;
   try {
     response = await fetch(`/api/client${path}${period ? `?${new URLSearchParams(period)}` : ''}`, {
       method,
+      keepalive: isLast,
       headers: {
         'Content-Type': isFile ? body.type : 'application/json',
         Authorization: `tma ${initData}`,
@@ -39,3 +40,6 @@ export async function request(...args) {
 export async function requestSound(...args) {
   return (await send(...args)).arrayBuffer();
 }
+
+// Сообщить и не ждать, что ответят
+export const tell = (path, body) => send('POST', path, body, undefined, true).catch(() => {});
