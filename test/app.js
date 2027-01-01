@@ -34,7 +34,7 @@ function person({ stranger = false } = {}) {
     const res = await fetch(urlOf(`/api/client${path}`), {
       method,
       headers: { 'Content-Type': 'application/json', Authorization: `tma ${initData(id)}`, 'X-Timezone': TZ, ...headers },
-      body: body && JSON.stringify(body),
+      body: Buffer.isBuffer(body) ? body : body && JSON.stringify(body),
     });
     return { status: res.status, body: await res.json() };
   };
@@ -46,6 +46,7 @@ function person({ stranger = false } = {}) {
     put: (path, body = {}) => call('PUT', path, body),
     patch: (path, body = {}) => call('PATCH', path, body),
     del: (path) => call('DELETE', path),
+    send: (path, bytes, type) => call('POST', path, bytes, { 'Content-Type': type }),
     row: () => prisma.user.findUnique({ where: { telegramId: BigInt(id) } }),
   };
 }

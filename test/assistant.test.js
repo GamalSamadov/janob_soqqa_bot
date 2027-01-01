@@ -649,3 +649,66 @@ test('ключ OpenAI: подключить и отключить в прило�
     fs.rmSync(folder, { recursive: true });
   }
 });
+
+// ── Чат в приложении ──
+const JPEG = Buffer.from('ffd8ffe000104a46', 'hex').toString('base64');
+const said = ({ messages }) => messages.map(({ mine, text }) => [mine ? 'я' : 'он', text]);
+
+test('чат: слова и запись сразу на экране, отменить, начать новый разговор', async () => {
+  const me = await owner({ title: 'Uzcard', balance: 1000000 });
+  assert.deepEqual((await me.get('/chat')).body, { messages: [], older: null });
+  brain = (data, text) => ({ actions: [act('record', { kind: 'extra', title: 'Кола', amount: 12000, currency: 'UZS', date: today })], say: `Записал: ${text}, ${data.how}` });
+  let { status, body } = await me.post('/chat', { text: ' купил колу за 12 ', spoken: true });
+  // ответ — вместе со свежим экраном
+  assert.deepEqual([status, balances(body).Uzcard, said(body)], [200, 988000, [['я', 'купил колу за 12'], ['он', 'Записал: купил колу за 12, text']]]);
+  assert.deepEqual([body.messages[0].spoken, body.messages[1].spoken, body.messages[1].canUndo], [true, false, true]);
+  assert.match(body.messages[1].receipt[0].lines[0], /Кола: −12 000 сум/);
+
+  // разговор с ботом здесь же, и отменить можно то, что записал он
+  await say(me.id, 'ещё одну');
+  body = (await me.get('/chat')).body;
+  assert.deepEqual(said(body).at(-1), ['он', 'Записал: ещё одну, text']);
+  body = (await me.post(`/chat/${body.messages.at(-1).id}/undo`)).body;
+  assert.deepEqual([balances(body).Uzcard, body.messages[0].undone, body.messages[0].canUndo], [988000, true, false]);
+  assert.equal((await me.post(`/chat/${body.messages[0].id - 1}/undo`)).status, 404);
+  assert.equal((await person().post(`/chat/${body.messages[0].id}/undo`)).status, 404);
+
+  brain = () => ({ actions: [act('settings', { name: 'Алишер' })], say: 'Теперь я Алишер' });
+  assert.equal((await me.post('/chat', { text: 'тебя зовут Алишер' })).body.settings.assistantName, 'Алишер');
+
+  let dialog;
+  body = (await me.post('/chat/new')).body;
+  assert.deepEqual([body.messages, balances(body).Uzcard], [[], 988000]);
+  const { older } = body;
+  brain = (data) => { dialog = data.dialog; return { say: 'Слушаю' }; };
+  await me.post('/chat', { text: 'привет' });
+  assert.deepEqual(dialog, []);
+  body = (await me.get('/chat')).body;
+  assert.deepEqual([said(body), body.older], [[['я', 'привет'], ['он', 'Слушаю']], older]);
+  const before = (await me.get(`/chat?until=${older}`)).body;
+  assert.deepEqual([before.messages.length, before.messages.at(-1).id, before.older], [6, older, null]);
+});
+
+test('чат: голос, снимок и сбой', async () => {
+  const me = await owner({ title: 'Uzcard', balance: 1000000 });
+  heard = 'бензин двести';
+  const wav = await me.send('/chat/hear', Buffer.from('звук'), 'audio/wav');
+  assert.deepEqual([wav.status, wav.body], [200, { text: 'бензин двести' }]);
+  assert.equal(asked.at(-1).body.get('file').name, 'voice.wav');
+  assert.equal((await me.send('/chat/hear', Buffer.alloc(0), 'audio/wav')).status, 400);
+
+  brain = () => ({ seen: 'Чек', say: 'Записал чек' });
+  const { messages } = (await me.post('/chat', { photo: `data:image/jpeg;base64,${JPEG}`, preview: `data:image/jpeg;base64,${JPEG}` })).body;
+  assert.deepEqual([messages[0].text, messages[0].photo, messages[1].text], ['', `data:image/jpeg;base64,${JPEG}`, 'Записал чек']);
+  assert.equal(JSON.parse(asked.at(-1).body).input[1].content[1].image_url, `data:image/jpeg;base64,${JPEG}`);
+  assert.equal((await me.post('/chat', { photo: 'R0lGODlh', preview: JPEG })).status, 400);
+  assert.equal((await me.post('/chat', { text: ' ' })).status, 400);
+
+  // не ответил — слова не остались висеть без ответа: их пошлют ещё раз
+  refusal = { status: 429, code: 'insufficient_quota' };
+  const failed = await me.post('/chat', { text: 'кола 12' });
+  assert.deepEqual([failed.status, failed.body.error], [502, 'На счёте OpenAI нет денег']);
+  assert.equal((await me.get('/chat')).body.messages.length, 2);
+  config.openaiKey = '';
+  assert.equal((await me.post('/chat', { text: 'кола 12' })).status, 502);
+});

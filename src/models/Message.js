@@ -11,8 +11,10 @@ async function listLast(userId, { take, since, before, photo = false }) {
   return rows.reverse();
 }
 
-function listAfter(userId, id) {
-  return prisma.message.findMany({ where: { userId, id: { gt: id } }, orderBy: { id: 'asc' } });
+// Номер сообщения, которое было перед этим, а без id — самого последнего
+async function previous(userId, id) {
+  const row = await prisma.message.findFirst({ where: { userId, ...(id && { id: { lt: id } }) }, orderBy: { id: 'desc' }, select: { id: true } });
+  return row?.id ?? null;
 }
 
 function find(userId, id) {
@@ -36,4 +38,4 @@ function updateBatch(userId, batch, data) {
   return prisma.message.updateMany({ where: { userId, batch }, data });
 }
 
-module.exports = { listLast, listAfter, find, create, update, remove, updateBatch };
+module.exports = { listLast, previous, find, create, update, remove, updateBatch };

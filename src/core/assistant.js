@@ -205,12 +205,13 @@ async function dataOf(user, t) {
 }
 
 // ── О чём говорили ─────────────────────────────────────────────
-// Нужно, чтобы понять ответ на вопрос и поправку. Вчерашний разговор уже ни при чём: важное из него — в памяти
+// Нужно, чтобы понять ответ на вопрос и поправку. Вчерашний разговор уже ни при чём, как и тот, что был до нового чата: важное из них — в памяти
 const DIALOG_HOURS = 12;
 const DIALOG_SIZE = 14;
 
 async function dialogOf(user, { hours = DIALOG_HOURS, before } = {}) {
-  const messages = await Message.listLast(user.id, { take: DIALOG_SIZE, since: new Date(Date.now() - hours * 60 * 60 * 1000), before });
+  const since = new Date(Math.max(Date.now() - hours * 60 * 60 * 1000, user.chatFrom || 0));
+  const messages = await Message.listLast(user.id, { take: DIALOG_SIZE, since, before });
   return messages.map(({ role, text, seen, receipt, undone }) => compact({ [role === 'user' ? 'he' : 'you']: text, photo: seen, done: !undone && receipt, cancelled: undone && receipt }));
 }
 
@@ -218,7 +219,7 @@ async function dialogOf(user, { hours = DIALOG_HOURS, before } = {}) {
 const messageOf = (data, text) => `data:\n${JSON.stringify(data)}\n\nЧеловек говорит:\n${text}`;
 
 // Снимок бывает и без слов
-const SILENT = '(прислал снимок без слов)';
+const SILENT = '(прислал снимок без слов: ответь на том языке, на котором вы говорите)';
 
 // how — как прозвучит ответ: voice или text. photo — снимок в виде data:image/jpeg;base64,… before — номер этого сообщения в разговоре
 // Вернёт { actions, say, seen, next }: seen — что на снимке, next — продолжить тот же разговор, когда станет известно, что получилось

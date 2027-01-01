@@ -62,7 +62,7 @@ async function talk({ id }, { text, spoken = false, aloud = spoken, photo, batch
     // записано всё равно: пусть скажет хотя бы то, что собирался
     if (!(error instanceof AiError)) throw error;
     return [say, ...(result.problems || [])].join(' ');
-  }) : say).trim() || t.ai.okay;
+  }) : say).replace(/([?!…])\./g, '$1').trim() || t.ai.okay;
 
   const receipt = await receiptOf({ user: done.user, t }, made, done);
   const isMade = Object.values(made).some((rows) => rows.length);

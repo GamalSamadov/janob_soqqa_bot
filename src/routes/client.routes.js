@@ -1,9 +1,10 @@
-const { Router } = require('express');
+const express = require('express');
 const { telegramAuth } = require('../middlewares/auth.middleware');
 const client = require('../controllers/clientController');
+const chat = require('../controllers/chatController');
 
 const { reply } = client;
-const router = Router();
+const router = express.Router();
 
 router.use(telegramAuth);
 
@@ -48,5 +49,12 @@ router.patch('/settings', reply(client.updateSettings));
 router.delete('/memory/:id', reply(client.forgetFact));
 router.post('/voice', reply(client.connectVoice));
 router.delete('/voice', reply(client.disconnectVoice));
+
+// Голос приходит как есть, без JSON: десять минут записи — это 19 МБ
+router.get('/chat', chat.list);
+router.post('/chat', reply(chat.send));
+router.post('/chat/hear', express.raw({ type: 'audio/*', limit: '20mb' }), chat.hearWords);
+router.post('/chat/new', reply(chat.startNew));
+router.post('/chat/:id/undo', reply(chat.undoMessage));
 
 module.exports = router;

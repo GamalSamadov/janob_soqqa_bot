@@ -230,5 +230,6 @@ module.exports = {
     aiMoney: 'На счёте OpenAI нет денег',
     aiDown: 'OpenAI сейчас не отвечает',
     aiUnclear: 'ИИ не смог это разобрать',
+    notHeard: 'Слов не слышно, скажи ещё раз',
   },
 };

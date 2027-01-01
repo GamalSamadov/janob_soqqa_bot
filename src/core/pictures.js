@@ -55,4 +55,4 @@ function tidy() {
   return last;
 }
 
-module.exports = { setPicture, findPicture, tidy };
+module.exports = { readPicture, setPicture, findPicture, tidy };

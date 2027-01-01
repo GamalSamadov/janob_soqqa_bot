@@ -5,6 +5,7 @@ import { AppContext } from './context';
 import { monthOf, setShown } from './format';
 import { setLanguage, t } from './i18n';
 import { insideTelegram, onBackButton, vibrate } from './telegram';
+import ring from './talk/ring.webp';
 import Overview from './screens/Overview';
 import Day from './screens/Day';
 import Payments from './screens/Payments';
@@ -21,6 +22,7 @@ import Look from './pages/Look';
 import TransferPage from './pages/TransferPage';
 import Settings from './pages/Settings';
 import Assistant from './pages/Assistant';
+import Chat from './pages/Chat';
 
 const TABS = [
   { id: 'overview', Icon: Wallet },
@@ -32,7 +34,7 @@ const SCREENS = {
   overview: Overview, day: Day, payments: Payments, goals: Goals,
   group: Group, record: RecordPage, payment: PaymentPage, goal: GoalPage, settings: Settings,
   account: AccountPage, accountForm: AccountForm, look: Look, transfer: TransferPage, debt: DebtPage, debtForm: DebtForm,
-  assistant: Assistant,
+  assistant: Assistant, chat: Chat,
 };
 const REFRESH_MS = 60 * 1000;
 
@@ -41,6 +43,7 @@ const PAGES = {
   voice: [{ name: 'overview' }, { name: 'settings' }, { name: 'assistant' }],
   debt: [{ name: 'payments' }, { name: 'debtForm' }],
   lent: [{ name: 'overview' }, { name: 'accountForm', props: { lent: true } }],
+  talk: [{ name: 'overview' }, { name: 'chat' }],
 };
 
 function startStack() {
@@ -160,6 +163,13 @@ export default function App() {
     if (!target.closest('input, select, button, label')) document.activeElement?.blur();
   };
 
+  const tab = ({ id, Icon }) => (
+    <button key={id} type="button" aria-current={id === stack[0].name ? 'page' : undefined} onClick={() => go(id)}>
+      <Icon size={24} strokeWidth={1.75} />
+      {t.tabs[id]}
+    </button>
+  );
+
   return (
     <AppContext.Provider value={{ state, busy, change, showMonth, open, back, go, notify: setNotice, nested }}>
       <div className="app" onPointerDown={closeKeyboard}>
@@ -177,12 +187,9 @@ export default function App() {
 
         {!nested && (
           <nav className="tabbar">
-            {TABS.map(({ id, Icon }) => (
-              <button key={id} type="button" aria-current={id === stack[0].name ? 'page' : undefined} onClick={() => go(id)}>
-                <Icon size={24} strokeWidth={1.75} />
-                {t.tabs[id]}
-              </button>
-            ))}
+            {TABS.slice(0, 2).map(tab)}
+            <button type="button" className="tab-ring" aria-label={t.talk} onClick={() => open('chat')}><img src={ring} alt="" /></button>
+            {TABS.slice(2).map(tab)}
           </nav>
         )}
       </div>

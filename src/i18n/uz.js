@@ -244,5 +244,6 @@ module.exports = {
     aiMoney: 'OpenAI hisobida pul yo‘q',
     aiDown: 'OpenAI hozir javob bermayapti',
     aiUnclear: 'Sun’iy intellekt buni tushuna olmadi',
+    notHeard: 'So‘zlar eshitilmadi, yana bir marta ayting',
   },
 };
