@@ -1,7 +1,7 @@
 const { prisma } = require('../database/connection');
 
-function listActive(userId) {
-  return prisma.payment.findMany({ where: { userId, isActive: true }, orderBy: [{ nextDue: 'asc' }, { id: 'asc' }] });
+function listActive(userId, db = prisma) {
+  return db.payment.findMany({ where: { userId, isActive: true }, orderBy: [{ nextDue: 'asc' }, { id: 'asc' }] });
 }
 
 function findActive(userId, id) {

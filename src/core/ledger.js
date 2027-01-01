@@ -1,6 +1,6 @@
 // Всё, что меняет деньги: записи, оплата платежей, цели, долги.
 // Счета и переводы — в accounts.js, сами долги — в debts.js
-const { prisma } = require('../database/connection');
+const { prisma, atomic } = require('../database/connection');
 const Account = require('../models/Account');
 const Debt = require('../models/Debt');
 const Goal = require('../models/Goal');
@@ -11,11 +11,6 @@ const { ratesOf } = require('./rates');
 const { KINDS, SPENDING, isIncoming, isAboutDebt, debtKinds, kindOf } = require('./kinds');
 const { InputError, readAmount, readText, readDay } = require('./input');
 const h = require('./helpers');
-
-// db приходит, когда вместе с этим меняется что-то ещё: сохранится либо всё сразу, либо ничего
-function atomic(db, work) {
-  return db ? work(db) : prisma.$transaction(work);
-}
 
 // ── Сроки платежей ─────────────────────────────────────────────
 // Срок закрываем, только если он ещё открыт: двойное нажатие или параллельный запуск не запишут оплату дважды.

@@ -1,5 +1,5 @@
 // Счета: карты и наличные, каждый в своей валюте. И переводы между ними
-const { prisma } = require('../database/connection');
+const { prisma, atomic } = require('../database/connection');
 const Account = require('../models/Account');
 const { isCurrency, roundTo, convert } = require('./currency');
 const ledger = require('./ledger');
@@ -82,8 +82,8 @@ async function setAccountLook(user, id, { tone, picture }) {
 }
 
 // Счёт убираем из списка, но не из базы: прошлые записи помнят, откуда ушли деньги
-function closeAccount(user, id) {
-  return prisma.$transaction(async (db) => {
+function closeAccount(user, id, options = {}) {
+  return atomic(options.db, async (db) => {
     const account = await findAccount(user, id, db);
     await db.account.update({ where: { id: account.id }, data: { isActive: false, isMain: false } });
     await db.payment.updateMany({ where: { accountId: account.id }, data: { accountId: null } });
@@ -108,8 +108,8 @@ async function transfer(user, body, { batch = null, db = prisma } = {}) {
   return db.transfer.create({ data: { ...(await readTransfer(user, body, db)), userId: user.id, batch }, include: { from: true, to: true } });
 }
 
-async function findTransfer(user, id) {
-  const found = await prisma.transfer.findFirst({ where: { id: Number(id) || 0, userId: user.id }, include: { from: true, to: true } });
+async function findTransfer(user, id, db = prisma) {
+  const found = await db.transfer.findFirst({ where: { id: Number(id) || 0, userId: user.id }, include: { from: true, to: true } });
   if (!found) throw new InputError('transfer', 404);
   return found;
 }
@@ -125,12 +125,14 @@ async function readTaken(user, old, body, db) {
   if (known.some((key) => (body[key] ?? old[key]) !== old[key])) throw new InputError('school');
   const account = await findAccount(user, body[side] ?? old[side], db);
   const usual = account.id === old[side] ? old[sum] : convert(school.value, school.currency, account.currency, await ratesOf(db));
-  return { [side]: account.id, [sum]: readAmount(body[sum] || usual, account.currency) };
+  return { [side]: account.id, [sum]: readAmount(body[sum] ?? usual, account.currency) };
 }
 
 function updateTransfer(user, id, body) {
   return prisma.$transaction(async (db) => {
-    const old = await findTransfer(user, id);
+    // пока перевод меняет он, школа ждёт: в ту же секунду она могла узнать, что забрали не столько
+    await db.$queryRaw`SELECT "id" FROM "Transfer" WHERE "id" = ${Number(id) || 0} FOR UPDATE`;
+    const old = await findTransfer(user, id, db);
     const fields = await (isFromSchool(old) ? readTaken(user, old, body, db) : readTransfer(user, body, db));
     const updated = await db.transfer.update({ where: { id: old.id }, data: fields, include: { from: true, to: true } });
     // из денег школы программа отложила на цель: отложенное лежит там же, где они

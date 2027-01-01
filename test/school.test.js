@@ -13,9 +13,10 @@ if (!process.env.TEST_DATABASE_URL) {
   return;
 }
 
-const { today, telegram, urlOf, person, open, balances, say, press, buttons, button, edited } = require('./app');
+const { today, telegram, urlOf, person, open, balances, deliver, say, press, buttons, button, edited } = require('./app');
 const config = require('../src/config/default');
 const { prisma } = require('../src/database/connection');
+const ledger = require('../src/core/ledger');
 const { sync } = require('../src/core/school');
 const h = require('../src/core/helpers');
 const { ru } = require('../src/i18n').LANGUAGES;
@@ -102,14 +103,15 @@ test('школу подключают ключом: её счёт отдельн
   assert.deepEqual(failure(await me.post('/school', { key: 'не ключ' })), [400, ru.errors.schoolKey]);
   school.status = 401;
   assert.deepEqual(failure(await me.post('/school', { key: KEY })), [400, ru.errors.schoolKey]);
-  for (const broken of [{ status: 500 }, { status: 200, currency: 'UZS' }, { status: 200, currency: 'USD', profit: null }]) {
-    Object.assign(school, broken);
+  const well = { status: 200, profit: 5000, withdrawn: 4600 };
+  for (const broken of [{ status: 500 }, { currency: 'UZS' }, { profit: null }, { owner: null }, { owner: '' }]) {
+    school = { ...well, ...broken };
     assert.deepEqual(failure(await me.post('/school', { key: KEY })), [502, ru.errors.schoolDown]);
   }
   let state = await me.state();
   assert.deepEqual([state.school, state.accounts, config.schoolKey], [null, [], '']);
 
-  school.profit = 5000;
+  school = well;
   state = (await me.post('/school', { key: `вот ключ: ${KEY}\napp.janob.io` })).body;
   assert.equal(state.school, 'ok');
   assert.deepEqual(state.accounts.map(({ title, kind, currency, balance, isMain }) => [title, kind, currency, balance, isMain]), [[SCHOOL, 'school', 'USD', 400, false]]);
@@ -122,6 +124,14 @@ test('школу подключают ключом: её счёт отдельн
   assert.deepEqual((await me.state()).unassigned, []);
   await open(me, VISA);
   assert.deepEqual((await me.state()).accounts.map(({ title, isMain }) => [title, isMain]), [['Visa', true], [SCHOOL, false]]);
+});
+
+test('двое подключают школу одновременно: ключ на сервере один, поэтому и школа одна', async () => {
+  const both = [person(), person()];
+  const answers = await Promise.all(both.map((me) => me.post('/school', { key: KEY })));
+  assert.deepEqual(answers.map(({ status }) => status).sort(), [200, 409]);
+  const states = await Promise.all(both.map((me) => me.state()));
+  assert.deepEqual(states.map((state) => state.accounts.length), answers.map(({ status }) => (status === 200 ? 1 : 0)));
 });
 
 test('прибыль выросла — вырос доход, за день это одна запись', async () => {
@@ -184,6 +194,21 @@ test('забрал деньги: они пришли на основной сч�
   assert.deepEqual(moves(state)[0], [SCHOOL, 'Uzcard', 50, 600000]);
   state = (await me.put(`/transfers/${state.month.transfers[0].id}`, { toId: me.ids.Visa, received: 48.5 })).body;
   assert.deepEqual(moves(state)[0], [SCHOOL, 'Visa', 50, 48.5]);
+  assert.deepEqual(failure(await me.put(`/transfers/${state.month.transfers[0].id}`, { received: 0 })), [400, ru.errors.amount]);
+});
+
+test('сервер остановился посередине: забранное записано целиком или никак', async (t) => {
+  const me = await student(VISA);
+  await me.post('/goals', { title: 'Велосипед', amount: 1000, currency: 'USD' });
+  const { mock } = t.mock.method(ledger, 'record', () => { throw new Error('остановился'); });
+  await assert.rejects(become({ profit: 5100, withdrawn: 4800 }), /остановился/);
+  const { id: userId } = await me.row();
+  assert.deepEqual(await Promise.all([prisma.transfer.count({ where: { userId } }), prisma.transaction.count({ where: { userId } }), prisma.message.count({ where: { userId } })]), [0, 0, 0]);
+
+  mock.restore();
+  assert.equal((await become({})).length, 1);
+  const state = await me.state();
+  assert.deepEqual([moves(state), incomes(state), frozen(state)], [[[SCHOOL, 'Visa', 200, 200]], [[today, SCHOOL, 100]], { Visa: 100 }]);
 });
 
 test('в школе исправили, сколько забрали: в тот же день исправляется и перевод, позже — это возврат', async () => {
@@ -327,15 +352,21 @@ test('помощник знает, что школу ведёт программ
 test('ключ прислали в чат: он не остаётся в переписке и не уходит к ИИ', async () => {
   think();
   const me = person();
-  const replies = await say(me.id, `${KEY}\n\napp.janob.io это моя школа`);
+  const replies = await deliver(me.id, { message_id: 77, text: `${KEY}\n\napp.janob.io это моя школа` });
   assert.deepEqual(replies.map(({ text }) => text), [ru.school.connected('400 $')]);
-  assert.ok(telegram.sent.some(({ method }) => method === 'deleteMessage'));
+  const deleted = () => telegram.sent.filter(({ method }) => method === 'deleteMessage').map(({ payload }) => payload);
+  assert.deepEqual(deleted(), [{ chat_id: me.id, message_id: 77 }]);
+  await me.del('/school');
+  // и подписью к снимку
+  const [signed] = await deliver(me.id, { message_id: 78, photo: [{ file_id: 'x.jpg', width: 90, height: 90 }], caption: KEY });
+  assert.deepEqual([signed.text, deleted()], [ru.school.connected('400 $'), [{ chat_id: me.id, message_id: 78 }]]);
   await me.del('/school');
 
-  const { messages } = (await me.post('/chat', { text: KEY })).body;
-  assert.deepEqual(messages.map(({ mine, text }) => [mine, text]), [[true, 'janob_…'], [false, ru.school.connected('400 $')]]);
+  const old = `janob_${'s'.repeat(32)}`;
+  const { messages } = (await me.post('/chat', { text: `${KEY} вместо ${old}` })).body;
+  assert.deepEqual(messages.map(({ mine, text }) => [mine, text]), [[true, 'janob_… вместо janob_…'], [false, ru.school.connected('400 $')]]);
   const { id } = await me.row();
-  assert.equal(await prisma.message.count({ where: { userId: id, text: { contains: KEY } } }), 0);
+  for (const key of [KEY, old]) assert.equal(await prisma.message.count({ where: { userId: id, text: { contains: key } } }), 0);
 
   school.status = 401;
   assert.deepEqual((await say(me.id, KEY)).map(({ text }) => text), [ru.errors.schoolKey]);

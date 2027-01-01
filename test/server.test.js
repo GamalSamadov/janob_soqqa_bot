@@ -537,6 +537,23 @@ test('цели: порядок, срок и замороженное, котор
   assert.equal((await person().post(`/goals/${ids.MacBook}/release`)).status, 404);
 });
 
+test('на цель в сумах откладывают доллары: последние сумы меньше цента, и копим уже на следующую', async () => {
+  const me = person();
+  const { Visa } = await open(me, { title: 'Visa', currency: 'USD', balance: 0 }, { title: 'Наличные', kind: 'cash', currency: 'USD', balance: 0 });
+  const { rates } = await me.state();
+  await me.post('/goals', { title: 'Ремонт', amount: Math.round(100 * rates.USD) + 40, currency: 'UZS' });
+  await me.post('/goals', { title: 'Отпуск', amount: 900, currency: 'USD' });
+  // куда пришёл доход, сказали потом: тогда половина его и откладывается
+  const earn = async () => {
+    const { unassigned: [{ id }] } = (await me.post('/records', { kind: 'income', amount: 1000, currency: 'USD' })).body;
+    return me.post(`/records/${id}/account`, { accountId: Visa });
+  };
+  const saved = ({ goals }) => goals.map((goal) => goal.amount - goal.saved);
+  assert.deepEqual(saved((await earn()).body), [40, 900]);
+  const { status, body } = await earn();
+  assert.deepEqual([status, saved(body)], [200, [40, 400]]);
+});
+
 // ── Долги ──
 const debtOf = (state, title) => state.debts.find((debt) => debt.title === title);
 

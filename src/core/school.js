@@ -5,7 +5,6 @@ const fs = require('fs');
 const config = require('../config/default');
 const { prisma } = require('../database/connection');
 const Account = require('../models/Account');
-const Message = require('../models/Message');
 const { textsFor } = require('../i18n');
 const { accountsOf, closeAccount, createAccount } = require('./accounts');
 const { listBatch } = require('./batch');
@@ -30,7 +29,7 @@ const TRANSFER = { include: { from: true, to: true } };
 // Его присылают и вместе с другими словами
 const KEY = /janob_[\w-]{20,}/;
 const hasKey = (text) => KEY.test(text);
-const hideKey = (text) => text.replace(KEY, 'janob_…');
+const hideKey = (text) => text.replace(new RegExp(KEY, 'g'), 'janob_…');
 
 // Чем кончился последний вопрос: ok, schoolKey — ключ не подошёл, schoolDown — школа не ответила. Это видно в /api/health
 let outcome = null;
@@ -45,7 +44,7 @@ async function ask(key) {
   const response = await fetch(`${config.schoolUrl}/profit`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000) }).catch(() => null);
   if (response?.status === 401) throw refusal('schoolKey');
   const { owner, currency, at, net_profit: profit, withdrawn } = (response?.ok && await response.json().catch(() => null)) || {};
-  if (currency !== CURRENCY || ![profit, withdrawn, Date.parse(at)].every(Number.isFinite)) throw refusal('schoolDown', 502);
+  if (!owner || currency !== CURRENCY || ![profit, withdrawn, Date.parse(at)].every(Number.isFinite)) throw refusal('schoolDown', 502);
   outcome = 'ok';
   return { owner: String(owner), at: new Date(at), profit, withdrawn };
 }
@@ -57,23 +56,26 @@ const find = () => prisma.school.findFirst({ include: { user: true } });
 async function connect(user, text) {
   const [key] = KEY.exec(text) || [];
   if (!key) throw new InputError('schoolKey');
-  const [now, known] = await Promise.all([ask(key), find()]);
-  // у другой школы и прибыль другая: разница стала бы доходом
-  if (known && (known.userId !== user.id || known.owner !== now.owner)) throw new InputError('schoolOther', 409);
-  fs.writeFileSync(config.schoolKeyFile, key, { mode: 0o600 });
+  const now = await ask(key);
+  await prisma.$transaction(async (db) => {
+    // двое сразу её не подключат: второй подождёт и увидит, что школа уже есть
+    await db.$executeRaw`LOCK TABLE "School" IN SHARE ROW EXCLUSIVE MODE`;
+    const known = await db.school.findFirst();
+    // у другой школы и прибыль другая: разница стала бы доходом
+    if (known && (known.userId !== user.id || known.owner !== now.owner)) throw new InputError('schoolOther', 409);
+    if (!known) await open(db, user, now);
+    fs.writeFileSync(config.schoolKeyFile, key, { mode: 0o600 });
+  });
   config.schoolKey = key;
-  if (!known) await open(user, now);
   await tell(user, await settle(user, now));
   return (await accountsOf(user)).find(({ kind }) => kind === Account.SCHOOL);
 }
 
 // Заработанное раньше доходом не записываем: оно уже потрачено или лежит на счетах
-function open(user, { owner, at, profit, withdrawn }) {
-  return prisma.$transaction(async (db) => {
-    const { id: accountId } = await createAccount(user, { title: textsFor(user.language).school.title, currency: CURRENCY, balance: profit - withdrawn }, { db });
-    await db.account.update({ where: { id: accountId }, data: { kind: Account.SCHOOL, isMain: false } });
-    await db.school.create({ data: { userId: user.id, accountId, owner, at, profitFrom: profit } });
-  });
+async function open(db, user, { owner, at, profit, withdrawn }) {
+  const { id: accountId } = await createAccount(user, { title: textsFor(user.language).school.title, currency: CURRENCY, balance: profit - withdrawn }, { db });
+  await db.account.update({ where: { id: accountId }, data: { kind: Account.SCHOOL, isMain: false } });
+  await db.school.create({ data: { userId: user.id, accountId, owner, at, profitFrom: profit } });
 }
 
 // Всё записанное остаётся: дальше это обычный закрытый счёт
@@ -82,11 +84,11 @@ async function disconnect(user) {
   if (school?.userId !== user.id) return;
   fs.rmSync(config.schoolKeyFile, { force: true });
   config.schoolKey = '';
-  await prisma.$transaction([
-    prisma.school.delete({ where: { userId: user.id } }),
-    prisma.account.update({ where: { id: school.accountId }, data: { kind: 'card' } }),
-  ]);
-  await closeAccount(user, school.accountId);
+  await prisma.$transaction(async (db) => {
+    await db.school.delete({ where: { userId: user.id } });
+    await db.account.update({ where: { id: school.accountId }, data: { kind: 'card' } });
+    await closeAccount(user, school.accountId, { db });
+  });
 }
 
 // ok, silent — школа давно не отвечает, refused — ключ больше не подходит, null — не подключена
@@ -98,7 +100,8 @@ async function statusOf(user) {
 }
 
 // ── Доход и забранное ──────────────────────────────────────────
-// Сделать здесь всё таким же, как в школе. Возвращает, что стало с деньгами, которые он забрал или вернул, см. move
+// Сделать здесь всё таким же, как в школе: сохранится либо всё сразу, либо ничего, и тогда повторится в следующий раз.
+// Возвращает, что стало с деньгами, которые он забрал или вернул, см. move
 function settle(user, { at, profit, withdrawn }) {
   return prisma.$transaction(async (db) => {
     // спросить школу могли сразу двое: расписание и приложение. Применяем по очереди, и старый ответ после нового ничего не портит
@@ -139,8 +142,8 @@ async function setIncome(db, user, { id: accountId, title }, { date, total }) {
   await db.transaction.create({ data: { userId: user.id, type: 'INCOME', kind: 'income', categoryId, accountId, currency: CURRENCY, ...money, date, source: SOURCE } });
 }
 
-// gone — сколько ушло из школы на его счета, меньше нуля — сколько вернулось.
-// Возвращает { message, changed, removed }: сообщение об этом, под его номером и новый перевод, и исправленные и удалённые переводы, как в savedMessage
+// gone — сколько ушло из школы на его счета, меньше нуля — сколько вернулось. Из пришедшего часть сразу откладываем на цель, как с любого дохода.
+// Об этом он узнаёт и в чате приложения: там видно, что записано. Возвращает то же для бота: [что появилось, { changed, removed }], см. savedMessage
 async function move(db, user, school, { date, gone }) {
   const own = await ownOf(db, user, school);
   if (!own) { // других счетов у него здесь нет, и показать перевод негде
@@ -148,16 +151,20 @@ async function move(db, user, school, { date, gone }) {
     return null;
   }
   const { changed, removed, left } = gone < 0 ? await takeBack(db, school, { date, sum: -gone }) : { changed: [], removed: [], left: gone };
-  const t = textsFor(user.language).school;
-  const text = (left && (gone > 0 ? t.taken : t.returned)) || t.corrected;
-  const message = await db.message.create({ data: { userId: user.id, role: 'assistant', text } });
+  const t = textsFor(user.language);
+  const text = (left && (gone > 0 ? t.school.taken : t.school.returned)) || t.school.corrected;
+  const { id } = await db.message.create({ data: { userId: user.id, role: 'assistant', text } });
+  const batch = -id; // под этим номером и перевод, и отложенное из него
   if (left) {
     const there = { account: school, sum: left };
     const here = { account: own, sum: convert(left, CURRENCY, own.currency, await ratesOf(db)) };
     const [from, to] = gone > 0 ? [there, here] : [here, there];
-    await db.transfer.create({ data: { userId: user.id, fromId: from.account.id, toId: to.account.id, sent: from.sum, received: to.sum, date, batch: -message.id } });
+    await db.transfer.create({ data: { userId: user.id, fromId: from.account.id, toId: to.account.id, sent: from.sum, received: to.sum, date, batch } });
+    if (gone > 0) await freezeIncome(user, [{ accountId: to.account.id, value: to.sum }], { source: SOURCE, batch, db });
   }
-  return { message, changed, removed };
+  const made = await listBatch(user, batch, db);
+  await db.message.update({ where: { id }, data: { receipt: receiptOf(await contextOf({ user, t }, db), made, { changed, removed }) } });
+  return [made, { changed, removed }];
 }
 
 // Деньги приходят туда же, куда в прошлый раз, а в первый раз — на основной счёт
@@ -172,6 +179,8 @@ async function takeBack(db, { id: fromId }, { date, sum }) {
   const changed = [];
   const removed = [];
   let left = sum;
+  // пока меняем мы, ждёт он: в ту же секунду он мог выбрать другой счёт
+  await db.$queryRaw`SELECT "id" FROM "Transfer" WHERE "fromId" = ${fromId} AND "date" = ${date} FOR UPDATE`;
   for (const old of await db.transfer.findMany({ where: { fromId, date }, orderBy: { id: 'desc' }, ...TRANSFER })) {
     const sent = roundTo(Math.max(0, old.sent - left), CURRENCY);
     left = roundTo(left - (old.sent - sent), CURRENCY);
@@ -189,18 +198,8 @@ async function takeBack(db, { id: fromId }, { date, sum }) {
 }
 
 // ── Сказать об этом ────────────────────────────────────────────
-// Пришли деньги — часть сразу откладываем на цель, как с любого дохода. Об этом он узнаёт и в боте, и в чате приложения: там видно, что записано, и можно выбрать другой счёт
 async function tell(user, news) {
-  if (!news) return;
-  const { message, ...others } = news;
-  const batch = -message.id;
-  const { transfer: [taken] } = await listBatch(user, batch);
-  if (taken?.from.kind === Account.SCHOOL) await freezeIncome(user, [{ accountId: taken.toId, value: taken.received }], { source: SOURCE, batch });
-
-  const t = textsFor(user.language);
-  const made = await listBatch(user, batch);
-  await Message.update(message.id, { receipt: receiptOf(await contextOf({ user, t }), made, others) });
-  await send(user, ...(await savedMessage({ user, t }, made, others)));
+  if (news) await send(user, ...(await savedMessage({ user, t: textsFor(user.language) }, ...news)));
 }
 
 // Без звука: он сам только что взял эти деньги

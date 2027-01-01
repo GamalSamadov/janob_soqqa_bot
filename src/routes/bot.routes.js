@@ -16,6 +16,7 @@ function registerBotRoutes() {
   bot.command('help', botController.help);
 
   bot.on('callback_query:data', botController.onCallback);
+  bot.on(['message:text', 'message:caption'], botController.onKey);
   bot.on('message:text', botController.onText);
   bot.on(['message:voice', 'message:audio', 'message:video_note'], assistantController.onVoice);
   bot.on('message:photo', assistantController.onPhoto);

@@ -13,17 +13,20 @@ function neat(value, currency) {
   return roundTo(Math.floor(value / step) * step, currency);
 }
 
-// incomes — записи о доходе, про которые уже известно, на какой счёт пришли деньги. Откладывает на самую важную цель:
+// incomes — записи о доходе, про которые уже известно, на какой счёт пришли деньги. Откладывает на самую важную цель, на которую их ещё не хватает:
 // только свободное и не больше выбранной доли того, что пришло. Возвращает запись или null, если свободного нет
-async function freezeIncome(user, incomes, options) {
+async function freezeIncome(user, incomes, options = {}) {
   if (!user.freezePercent || !incomes.length) return null;
-  const [{ free, goals, currency }, rates, accounts] = await Promise.all([outlookOf(user), ratesOf(), accountsOf(user)]);
-  const goal = goals.find(({ left }) => left > 0);
+  const { db } = options;
+  const [{ free, goals, currency }, rates, accounts] = await Promise.all([outlookOf(user, db), ratesOf(db), accountsOf(user, db)]);
   const account = accounts.find(({ id }) => id === incomes.at(-1).accountId);
-  if (!goal || !account) return null;
+  if (!account) return null;
+  const inOwn = (value, from) => convert(value, from, account.currency, rates);
+  // на цель в сумах откладывали доллары: последние сумы меньше цента, и отложить их нельзя
+  const goal = goals.find(({ left, currency: own }) => inOwn(left, own) > 0);
+  if (!goal) return null;
 
   const came = incomes.filter(({ accountId }) => accountId === account.id).reduce((sum, { value }) => sum + value, 0);
-  const inOwn = (value, from) => convert(value, from, account.currency, rates);
   const left = inOwn(goal.left, goal.currency);
   const most = Math.min(inOwn(free, currency), (came * user.freezePercent) / 100, account.balance);
   if (!(most > 0) || most < inOwn(goal.amount, goal.currency) * SMALLEST) return null;

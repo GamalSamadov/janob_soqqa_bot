@@ -416,20 +416,22 @@ async function onCallback(ctx) {
   }
 }
 
-// Прислали ключ от своей школы: подключаем её, а сообщение убираем — ключу в переписке не место
-async function connectSchool(ctx, text) {
-  const { user, t } = ctx;
+// Прислали ключ от своей школы, хоть и подписью к снимку: подключаем её, а сообщение убираем — ключу в переписке не место
+async function onKey(ctx, next) {
+  const { user, t, message } = ctx;
+  const text = message.text ?? message.caption;
+  if (!school.hasKey(text)) return next();
   try {
     const { balance, currency } = await school.connect(user, text);
     await ctx.reply(t.school.connected(t.money(balance, currency)), keyboard(appButton(t.buttons.open)));
   } finally {
     await ctx.deleteMessage().catch(() => {});
   }
+  return undefined;
 }
 
 async function onText(ctx) {
   const text = ctx.message.text.trim();
-  if (school.hasKey(text)) return connectSchool(ctx, text);
   if (Object.hasOwn(OLD_MENU, text)) return onOldMenu(ctx, OLD_MENU[text]);
   if (text.startsWith('/')) return help(ctx);
   return assistant.canTalk() ? assistant.onText(ctx, text, onWords) : onWords(ctx, text);
@@ -550,6 +552,7 @@ module.exports = {
   today,
   week,
   startCheckin,
+  onKey,
   onText,
   onCallback,
   sendDueReminder,

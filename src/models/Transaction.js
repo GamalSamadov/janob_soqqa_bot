@@ -13,8 +13,8 @@ function findById(id) {
   return prisma.transaction.findUnique({ where: { id }, include: RELATIONS });
 }
 
-function listByUser(userId, { from, to }) {
-  return prisma.transaction.findMany({
+function listByUser(userId, { from, to }, db = prisma) {
+  return db.transaction.findMany({
     where: { userId, date: { gte: from, lte: to } },
     include: RELATIONS,
     orderBy: NEWEST_FIRST,
@@ -43,8 +43,8 @@ function listForDebts(userId) {
 }
 
 // С какого дня ведутся записи
-async function firstDay(userId) {
-  return (await prisma.transaction.findFirst({ where: { userId }, orderBy: { date: 'asc' }, select: { date: true } }))?.date;
+async function firstDay(userId, db = prisma) {
+  return (await db.transaction.findFirst({ where: { userId }, orderBy: { date: 'asc' }, select: { date: true } }))?.date;
 }
 
 // Месяцы, в которых есть записи или переводы

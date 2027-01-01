@@ -1,4 +1,5 @@
 // Что будет с деньгами: сколько из них свободно, сколько остаётся за день и когда хватит на каждую цель
+const { prisma } = require('../database/connection');
 const Transaction = require('../models/Transaction');
 const Payment = require('../models/Payment');
 const Goal = require('../models/Goal');
@@ -24,12 +25,12 @@ function timesUntil(payment, day) {
 // Суммы — в валюте итогов. free — сверх платежей, долгов и обычной жизни на месяц вперёд.
 // perDay — сколько в среднем остаётся за день, null — записей пока мало.
 // У целей: left — сколько ещё нужно, days — через сколько дней хватит, если копить по порядку; 0 — хватает уже сейчас, null — неизвестно
-async function outlookOf(user) {
+async function outlookOf(user, db = prisma) {
   const today = h.todayStr(user.timezone);
   const until = h.addDays(today, DAYS);
   const [accounts, rates, payments, debts, goals, records, first] = await Promise.all([
-    accountsOf(user), ratesOf(), Payment.listActive(user.id), Debt.listOpen(user.id), Goal.listByUser(user.id),
-    Transaction.listByUser(user.id, { from: h.addDays(today, 1 - DAYS), to: today }), Transaction.firstDay(user.id),
+    accountsOf(user, db), ratesOf(db), Payment.listActive(user.id, db), Debt.listOpen(user.id, db), Goal.listByUser(user.id, db),
+    Transaction.listByUser(user.id, { from: h.addDays(today, 1 - DAYS), to: today }, db), Transaction.firstDay(user.id, db),
   ]);
   const { currency } = user;
   const worth = (value, from) => convert(value, from, currency, rates);

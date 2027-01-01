@@ -226,8 +226,8 @@ const lineOf = ([name, row, old], { fresh, t, today }) => LINES[name](fresh[name
 const addedOf = (made) => Object.keys(LINES).flatMap((name) => (made[name] || []).map((row) => [name, row]));
 
 // Всё, что нужно строкам: счета и долги с остатками на сейчас, тексты и сегодняшний день
-async function contextOf({ user, t }) {
-  const [account, debt] = await Promise.all([accountsOf(user), Debt.listByUser(user.id)]);
+async function contextOf({ user, t }, db) {
+  const [account, debt] = await Promise.all([accountsOf(user, db), Debt.listByUser(user.id, db)]);
   return { fresh: { account, debt }, t, today: h.todayStr(user.timezone) };
 }
 

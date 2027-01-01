@@ -119,6 +119,7 @@ export default function App() {
     if (!hasSchool) return undefined;
     const timer = setInterval(async () => {
       if (document.visibilityState !== 'visible') return;
+      turn.current += 1;
       const mine = turn.current;
       const next = await request('GET', '/state', undefined, viewedKey && JSON.parse(viewedKey)).catch(() => null);
       if (next && mine === turn.current) accept(next);
