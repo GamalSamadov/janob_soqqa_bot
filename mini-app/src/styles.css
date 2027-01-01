@@ -138,6 +138,8 @@ input.chip { width: 160px; font-size: 16px; }
 .bank strong small { font-size: max(.65em, 11px); letter-spacing: 0; color: inherit; }
 .bank-sum { display: flex; flex-direction: column; }
 .bank-more { display: flex; justify-content: space-between; gap: 12px; white-space: nowrap; }
+/* на главном экране места мало: если счёт в другой валюте, важнее, сколько это в своей */
+.pile .bank-more span:not(:last-child), .cards .bank-more span:not(:last-child) { display: none; }
 .bank.lent { border: 1.5px dashed var(--line); background: var(--surface); color: var(--text); --sub: #a3a4a9; }
 .bank.photo { background: var(--surface-2); color: #fff; --sub: #e4e4e1; --danger: #ffb4ab; }
 .bank-back { position: absolute; z-index: -1; inset: 0; background: center / cover; }
@@ -147,17 +149,21 @@ input.chip { width: 160px; font-size: 16px; }
 .photo .bank-sum { align-self: flex-start; max-width: calc(100% + 16px); margin: 0 -8px -5px; padding: 3px 8px 5px; border-radius: 10px; background: rgb(24 25 28 / .76); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 .photo .bank-more { justify-content: flex-start; }
 
-/* стопка: первая карта видна целиком, от остальных выглядывает правый край */
-.pile { position: relative; isolation: isolate; width: 100%; height: 146px; border-radius: 20px; }
-.pile > span { position: absolute; top: 0; left: calc(var(--index) * min(40px, (100% - 232px) / var(--last))); z-index: calc(0 - var(--index)); width: 232px; transform: scale(calc(1 - .045 * var(--index))); transform-origin: right center; }
+/* стопка: верхняя карта видна целиком, от остальных выглядывает правый край.
+   --at — место карты: 0 наверху, 1 под ней и так далее, от 0 до -1 уходит влево */
+.pile { position: relative; isolation: isolate; width: 100%; height: 146px; border-radius: 20px; touch-action: pan-y; }
+.pile, .cards { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.pile > span { position: absolute; top: 0; left: calc(max(0, var(--at)) * min(40px, (100% - 232px) / (var(--count) - 1))); width: 232px; transform: translateX(calc(min(0, var(--at)) * 264px)) scale(calc(1 - .045 * max(0, var(--at)))); transform-origin: right center; opacity: min(3 + 3 * var(--at), var(--count) - var(--at)); transition: left .2s, transform .2s, opacity .2s; }
+.pile.held > span { transition: none; }
 .pile .bank { box-shadow: 4px 0 14px rgb(0 0 0 / .28); }
-.pile > span + span .bank > :not(.bank-back) { visibility: hidden; }
+/* слова видны только на верхней карте, на следующей проступают, пока её открывают */
+.pile .bank:not(.photo) .bank-title, .pile .bank-sum { opacity: calc(1 - var(--at)); }
 
 /* развёрнуты: видны все сразу */
 .wallet { display: flex; flex-direction: column; gap: 12px; }
 .wallet-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .wallet-top .chip { flex: none; gap: 6px; padding-right: 10px; }
-.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .cards > button { position: relative; min-width: 0; border-radius: 16px; }
 .cards .add { min-height: 56px; display: grid; place-items: center; background: var(--surface); color: var(--sub); }
 .cards .add:nth-child(odd) { grid-column: 1 / -1; } /* рядом нет карты */
@@ -167,8 +173,6 @@ input.chip { width: 160px; font-size: 16px; }
 .cards .bank strong { font-size: 19px; }
 .cards .photo strong { font-size: 17px; } /* справа внизу обычно знак Visa или Humo */
 .cards .bank-more { font-size: 12px; }
-/* места мало: если сумма в другой валюте, важнее, сколько это в своей */
-.cards .bank-more span:not(:last-child) { display: none; }
 
 .whole-card { position: relative; }
 .whole-card .bank { padding: 22px 24px; }
