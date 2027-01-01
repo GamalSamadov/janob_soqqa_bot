@@ -117,8 +117,10 @@ export function Card({ title, Icon, picture, photo, className, children }) {
     <span className={`bank ${back ? 'photo' : className}`}>
       {back && <span className="bank-back" style={back} />}
       <span className="bank-title"><span>{title}</span><Icon size={22} strokeWidth={1.75} /></span>
-      <strong>{children[0]}</strong>
-      <small className="bank-more">{children[1]}</small>
+      <span className="bank-sum">
+        <strong>{children[0]}</strong>
+        <small className="bank-more">{children[1]}</small>
+      </span>
     </span>
   );
 }

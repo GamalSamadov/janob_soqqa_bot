@@ -29,7 +29,7 @@ export default function AccountPage({ id }) {
 
   return (
     <>
-      <Header title={t.account} />
+      <Header title={account.title} />
       <div className="whole-card"><BankCard account={account} whole /></div>
       <div className="actions">
         {accounts.length > 1 && <button type="button" className="quiet" onClick={() => open('transfer', { fromId: id })}>{t.transfer}</button>}

@@ -136,12 +136,16 @@ input.chip { width: 160px; font-size: 16px; }
 .bank-title svg { flex: none; }
 .bank strong { font-size: 24px; line-height: 1.3; font-weight: 700; letter-spacing: -.02em; }
 .bank strong small { font-size: max(.65em, 11px); letter-spacing: 0; color: inherit; }
+.bank-sum { display: flex; flex-direction: column; }
 .bank-more { display: flex; justify-content: space-between; gap: 12px; white-space: nowrap; }
 .bank.lent { border: 1.5px dashed var(--line); background: var(--surface); color: var(--text); --sub: #a3a4a9; }
-.bank.photo { background: var(--surface-2); color: #fff; --sub: #f0f0ee; text-shadow: 0 1px 3px rgb(0 0 0 / .55); }
+.bank.photo { background: var(--surface-2); color: #fff; --sub: #e4e4e1; --danger: #ffb4ab; }
 .bank-back { position: absolute; z-index: -1; inset: 0; background: center / cover; }
-/* слова должны читаться на любой картинке */
-.bank-back::after { content: ''; position: absolute; inset: 0; background: linear-gradient(rgb(18 18 20 / .6), rgb(18 18 20 / .2) 42%, rgb(18 18 20 / .72) 78%); }
+/* карту и так узнают по картинке, а название легло бы на её надписи: его слышно только в озвучке экрана */
+.photo .bank-title { opacity: 0; }
+/* сумма на своей подложке: читается на любой картинке, а сама картинка остаётся яркой */
+.photo .bank-sum { align-self: flex-start; max-width: calc(100% + 16px); margin: 0 -8px -5px; padding: 3px 8px 5px; border-radius: 10px; background: rgb(24 25 28 / .76); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.photo .bank-more { justify-content: flex-start; }
 
 /* стопка: первая карта видна целиком, от остальных выглядывает правый край */
 .pile { position: relative; isolation: isolate; width: 100%; height: 146px; border-radius: 20px; }
@@ -161,6 +165,7 @@ input.chip { width: 160px; font-size: 16px; }
 .cards .bank-title { font-size: 14px; }
 .cards .bank-title svg { width: 18px; }
 .cards .bank strong { font-size: 19px; }
+.cards .photo strong { font-size: 17px; } /* справа внизу обычно знак Visa или Humo */
 .cards .bank-more { font-size: 12px; }
 /* места мало: если сумма в другой валюте, важнее, сколько это в своей */
 .cards .bank-more span:not(:last-child) { display: none; }
@@ -171,7 +176,7 @@ input.chip { width: 160px; font-size: 16px; }
 .whole-card .bank-more { font-size: 15px; }
 .whole-card.movable { touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
 .tones { display: flex; justify-content: space-between; gap: 8px; }
-.tones button { width: 44px; height: 44px; border-radius: 50%; }
+.tones button { flex: 0 1 44px; aspect-ratio: 1; border-radius: 50%; }
 .tones [aria-pressed='true'] { outline: 2px solid var(--text); outline-offset: 3px; }
 label.quiet { position: relative; cursor: pointer; }
 .quiet input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
@@ -184,7 +189,7 @@ label.quiet { position: relative; cursor: pointer; }
 .tone-4 { background: #efe2b8; }
 .tone-5 { background: #d9dadf; }
 .actions { display: flex; gap: 12px; }
-.actions .quiet { flex: 1 1 auto; width: auto; padding: 8px 14px; }
+.actions .quiet { flex: 1 1 auto; width: auto; padding: 8px 10px; }
 
 /* ── Деньги ── */
 .bar { flex: 0 0 100%; display: block; height: 6px; border-radius: 3px; background: var(--surface-2); }
