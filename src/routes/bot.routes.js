@@ -1,35 +1,25 @@
 const bot = require('../core/bot');
+const assistantController = require('../controllers/assistantController');
 const botController = require('../controllers/botController');
 
-const COMMANDS = [
-  { command: 'start', description: '🏠 Главное меню' },
-  { command: 'checkin', description: '📝 Подвести итог дня' },
-  { command: 'today', description: '📊 Что записано сегодня' },
-  { command: 'advice', description: '💡 Советы по моим цифрам' },
-  { command: 'week', description: '📅 Итоги 7 дней' },
-  { command: 'help', description: '❓ Как пользоваться' },
-];
-
+// Список команд с описаниями — в src/i18n, поле commands
 function registerBotRoutes() {
-  const { MENU } = botController;
-
   bot.use(botController.loadUser);
 
   bot.command('start', botController.start);
-  bot.command('help', botController.help);
   bot.command('checkin', botController.startCheckin);
+  bot.command('accounts', botController.showAccounts);
+  bot.command('debts', botController.showDebts);
   bot.command('today', botController.today);
-  bot.command('advice', botController.advice);
   bot.command('week', botController.week);
-
-  bot.hears(MENU.checkin, botController.startCheckin);
-  bot.hears(MENU.today, botController.today);
-  bot.hears(MENU.advice, botController.advice);
-  bot.hears(MENU.week, botController.week);
-  bot.hears(MENU.help, botController.help);
+  bot.command('language', botController.chooseLanguage);
+  bot.command('help', botController.help);
 
   bot.on('callback_query:data', botController.onCallback);
+  bot.on(['message:text', 'message:caption'], botController.onKey);
   bot.on('message:text', botController.onText);
+  bot.on(['message:voice', 'message:audio', 'message:video_note'], assistantController.onVoice);
+  bot.on('message:photo', assistantController.onPhoto);
 }
 
-module.exports = { registerBotRoutes, COMMANDS };
+module.exports = { registerBotRoutes };

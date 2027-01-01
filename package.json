@@ -14,24 +14,26 @@
     "db:studio": "prisma studio",
     "server": "nodemon --quiet --watch src --watch .env src/index.js",
     "start": "node src/index.js",
-    "build": "prisma generate && prisma migrate deploy",
     "app": "npm run dev --prefix mini-app",
     "admin": "npm run dev --prefix admin-panel",
     "dev": "concurrently -k -n SERVER,APP,ADMIN -c green,cyan,magenta \"npm:server\" \"npm:app\" \"npm:admin\"",
-    "tunnel": "ngrok http 5173"
+    "tunnel": "ngrok http 5173",
+    "test": "node --test --test-concurrency=1 test/*.test.js"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",
+    "compression": "^1.8.2",
     "dotenv": "^17.2.3",
     "express": "^5.2.1",
-    "grammy": "^1.46.0"
+    "grammy": "^1.46.0",
+    "htmlparser2": "^12.0.0",
+    "prisma": "6.19.3"
   },
   "devDependencies": {
     "concurrently": "^9.2.1",
-    "nodemon": "^3.1.14",
-    "prisma": "6.19.3"
+    "nodemon": "^3.1.14"
   }
 }

@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import Modal from '../components/Modal';
-import { KIND_LABEL, TYPE_CLASS, TYPE_LABEL, money, num, parseAmount } from '../format';
+import { KINDS, TYPE_CLASS, money, num, parseAmount } from '../format';
 
 const EMPTY = {
   emoji: '💸',
   name: '',
-  type: 'EXPENSE',
-  kind: 'want',
+  kind: 'extra',
   monthlyLimit: 0,
   color: '#f3f4f6',
   imageUrl: '',
@@ -18,7 +17,7 @@ const EMPTY = {
 };
 
 function CategoryForm({ initial, onClose, onSaved }) {
-  const [form, setForm] = useState(() => ({ ...EMPTY, ...(initial || {}), imageUrl: initial?.imageUrl || '', description: initial?.description || '', kind: initial?.kind || 'want', color: (initial?.color || '#f3f4f6').toLowerCase() }));
+  const [form, setForm] = useState(() => ({ ...EMPTY, ...(initial || {}), imageUrl: initial?.imageUrl || '', description: initial?.description || '', color: (initial?.color || '#f3f4f6').toLowerCase() }));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -28,7 +27,7 @@ function CategoryForm({ initial, onClose, onSaved }) {
     setSaving(true);
     setError('');
     try {
-      const payload = { ...form, sortOrder: Number(form.sortOrder) || 0 };
+      const payload = { ...form, type: KINDS[form.kind].type, sortOrder: Number(form.sortOrder) || 0 };
       if (initial) await api.updateCategory(initial.id, payload);
       else await api.createCategory(payload);
       onSaved(initial ? '✅ Категория сохранена' : '✅ Категория добавлена');
@@ -51,23 +50,12 @@ function CategoryForm({ initial, onClose, onSaved }) {
             <input className="input" value={form.name} maxLength={40} placeholder="Например, Кофе" onChange={set('name')} autoFocus />
           </label>
           <label className="form-field">
-            Тип
-            <select className="select" value={form.type} onChange={set('type')}>
-              <option value="EXPENSE">Расход</option>
-              <option value="INCOME">Доход</option>
-              <option value="SAVING">Копилка</option>
+            Группа
+            <select className="select" value={form.kind} onChange={set('kind')}>
+              {Object.entries(KINDS).map(([kind, { label }]) => <option key={kind} value={kind}>{label}</option>)}
             </select>
           </label>
-          {form.type === 'EXPENSE' ? (
-            <label className="form-field">
-              Вид расхода
-              <select className="select" value={form.kind} onChange={set('kind')}>
-                <option value="need">Нужды (обязательное)</option>
-                <option value="want">Желания (можно сократить)</option>
-              </select>
-            </label>
-          ) : <div />}
-          {form.type === 'EXPENSE' && (
+          {KINDS[form.kind].type === 'EXPENSE' ? (
             <label className="form-field">
               Лимит на месяц, сум
               <input
@@ -78,7 +66,7 @@ function CategoryForm({ initial, onClose, onSaved }) {
                 onChange={(e) => setForm((f) => ({ ...f, monthlyLimit: parseAmount(e.target.value) }))}
               />
             </label>
-          )}
+          ) : <div />}
           <label className="form-field">
             Цвет фона
             <input className="input" type="color" value={form.color} onChange={set('color')} style={{ padding: 4 }} />
@@ -138,7 +126,7 @@ export default function Categories({ onToast }) {
       <div className="page-head">
         <div>
           <h1 className="page-title">Категории</h1>
-          <p className="page-sub">То, что видно в Mini App: доходы, расходы, копилка и лимиты</p>
+          <p className="page-sub">То, что видно в Mini App, и лимиты на месяц</p>
         </div>
         <button className="btn btn-primary" onClick={() => setEditing('new')}>+ Новая категория</button>
       </div>
@@ -148,8 +136,7 @@ export default function Categories({ onToast }) {
           <thead>
             <tr>
               <th>Категория</th>
-              <th>Тип</th>
-              <th>Вид</th>
+              <th>Группа</th>
               <th style={{ textAlign: 'right' }}>Лимит / мес.</th>
               <th>Ключевые слова</th>
               <th style={{ textAlign: 'right' }}>Операций</th>
@@ -169,8 +156,7 @@ export default function Categories({ onToast }) {
                     </div>
                   </div>
                 </td>
-                <td><span className={`pill ${TYPE_CLASS[c.type]}`}>{TYPE_LABEL[c.type]}</span></td>
-                <td className="muted">{c.kind ? KIND_LABEL[c.kind] : '—'}</td>
+                <td><span className={`pill ${TYPE_CLASS[c.type]}`}>{KINDS[c.kind]?.label || '—'}</span></td>
                 <td className="num" style={{ textAlign: 'right' }}>{c.monthlyLimit > 0 ? money(c.monthlyLimit) : <span className="muted">—</span>}</td>
                 <td className="muted" style={{ maxWidth: 260, fontSize: 13 }}>{c.keywords || '—'}</td>
                 <td className="num" style={{ textAlign: 'right' }}>{c._count.transactions}</td>

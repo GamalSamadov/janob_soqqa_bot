@@ -45,7 +45,16 @@ export function parseAmount(text) {
   return digits ? Number(digits) : 0;
 }
 
-export const TYPE_LABEL = { INCOME: 'Доход', EXPENSE: 'Расход', SAVING: 'Копилка' };
-export const TYPE_CLASS = { INCOME: 'income', EXPENSE: 'expense', SAVING: 'saving' };
-export const KIND_LABEL = { need: 'Нужды', want: 'Желания' };
-export const SOURCE_LABEL = { app: 'Mini App', bot: 'Бот', checkin: 'Итог дня', admin: 'Админка' };
+export const TYPE_LABEL = { INCOME: 'Доход', EXPENSE: 'Расход', SAVING: 'Накопления' };
+export const TYPE_CLASS = { INCOME: 'income', EXPENSE: 'expense', SAVING: 'saving', LOAN: 'income', LENT: 'expense' };
+export const TYPE_SIGN = { INCOME: '+', EXPENSE: '−', SAVING: '→ ', LOAN: '+', LENT: '−' };
+// Те же группы, что в src/core/kinds.js
+export const KINDS = {
+  income: { label: 'Доход', type: 'INCOME' },
+  fixed: { label: 'Платежи', type: 'EXPENSE' },
+  vital: { label: 'Важное', type: 'EXPENSE' },
+  extra: { label: 'Необязательное', type: 'EXPENSE' },
+  goal: { label: 'Цели', type: 'SAVING' },
+  invest: { label: 'Инвестиции', type: 'SAVING' },
+};
+export const SOURCE_LABEL = { app: 'Mini App', bot: 'Бот', voice: 'Голос', checkin: 'Итог дня', auto: 'Автосписание', purchase: 'Покупка цели', school: 'Онлайн-школа', admin: 'Админка' };

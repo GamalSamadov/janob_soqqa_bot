@@ -9,7 +9,7 @@ export default defineConfig({
     host: true,
     allowedHosts: ['.ngrok-free.app', '.ngrok-free.dev', '.ngrok.app', '.ngrok.dev', '.ngrok.io'],
     proxy: {
-      '/api/client': 'http://localhost:4000',
+      '/api': 'http://localhost:4000',
     },
   },
 });

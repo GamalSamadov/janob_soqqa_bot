@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const config = require('../config/default');
 const User = require('../models/User');
+const { textsFor, languageOf } = require('../i18n');
 
 const INIT_DATA_MAX_AGE_SEC = 7 * 24 * 60 * 60;
 
@@ -10,19 +11,21 @@ function safeEqual(a, b) {
   return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
-function verifyInitData(initData) {
-  const params = new URLSearchParams(initData);
-  const hash = params.get('hash');
-  if (!hash) return null;
-  params.delete('hash');
-
-  const dataCheckString = [...params.entries()]
+// Данные пришли от Telegram и для нашего бота? Проверяем подпись самого Telegram, а не hash по токену:
+// вход работает и после смены токена, а с утёкшим токеном за другого не войти
+function isGenuine(params) {
+  const lines = [...params.entries()]
+    .filter(([key]) => key !== 'hash' && key !== 'signature')
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, value]) => `${key}=${value}`)
     .join('\n');
-  const secret = crypto.createHmac('sha256', 'WebAppData').update(config.botToken).digest();
-  const expected = crypto.createHmac('sha256', secret).update(dataCheckString).digest('hex');
-  if (!safeEqual(expected, hash)) return null;
+  const signature = Buffer.from(params.get('signature') || '', 'base64url');
+  return crypto.verify(null, Buffer.from(`${config.botId}:WebAppData\n${lines}`), config.telegramKey, signature);
+}
+
+function verifyInitData(initData) {
+  const params = new URLSearchParams(initData);
+  if (!isGenuine(params)) return null;
 
   const authDate = Number(params.get('auth_date'));
   if (!authDate || Date.now() / 1000 - authDate > INIT_DATA_MAX_AGE_SEC) return null;
@@ -41,25 +44,26 @@ async function telegramAuth(req, res, next) {
   if (!tgUser?.id) {
     return res.status(401).json({ error: 'Откройте приложение через Telegram-бота' });
   }
-  req.user = await User.findOrCreate(tgUser);
+  req.user = await User.signIn(tgUser, req.get('x-timezone'));
+  if (!req.user) return res.status(403).json({ error: textsFor(languageOf(tgUser.language_code)).closed(tgUser.id) });
   next();
 }
 
 function adminToken() {
-  return crypto.createHmac('sha256', config.botToken).update(`admin:${config.adminPassword}`).digest('hex');
+  return crypto.createHmac('sha256', config.adminPassword).update('admin').digest('hex');
 }
 
 function checkAdminPassword(password) {
-  return safeEqual(password || '', config.adminPassword) ? adminToken() : null;
+  return config.adminPassword && safeEqual(password || '', config.adminPassword) ? adminToken() : null;
 }
 
 function adminAuth(req, res, next) {
   const header = req.get('authorization') || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-  if (!token || !safeEqual(token, adminToken())) {
+  if (!config.adminPassword || !token || !safeEqual(token, adminToken())) {
     return res.status(401).json({ error: 'Нужно войти в админ-панель' });
   }
   next();
 }
 
-module.exports = { telegramAuth, adminAuth, checkAdminPassword, verifyInitData };
+module.exports = { telegramAuth, adminAuth, checkAdminPassword, isGenuine, verifyInitData };

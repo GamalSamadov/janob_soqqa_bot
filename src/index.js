@@ -1,40 +1,18 @@
-const crypto = require('crypto');
 const config = require('./config/default');
-const express = require('express');
-const { webhookCallback } = require('grammy');
 const bot = require('./core/bot');
+const { app, WEBHOOK_PATH, webhookSecret } = require('./app');
 const { connectDatabase, disconnectDatabase } = require('./database/connection');
-const { registerBotRoutes, COMMANDS } = require('./routes/bot.routes');
-const clientRoutes = require('./routes/client.routes');
-const adminRoutes = require('./routes/admin.routes');
+const { registerBotRoutes } = require('./routes/bot.routes');
+const { tidy } = require('./core/pictures');
+const { startRates } = require('./core/rates');
 const { startScheduler } = require('./core/scheduler');
-const { startWebAppWatcher } = require('./core/webapp');
-
-BigInt.prototype.toJSON = function toJSON() {
-  return this.toString();
-};
-
-const WEBHOOK_PATH = '/api/bot/webhook';
-const webhookSecret = crypto.createHash('sha256').update(`webhook:${config.botToken}`).digest('hex');
-
-const app = express();
-app.use(express.json({ limit: '1mb' }));
-
-app.get('/api/health', (req, res) => res.json({ ok: true }));
-if (config.serverUrl) {
-  app.post(WEBHOOK_PATH, webhookCallback(bot, 'express', { secretToken: webhookSecret, onTimeout: 'return' }));
-}
-app.use('/api/client', clientRoutes);
-app.use('/api/admin', adminRoutes);
-
-app.use((req, res) => res.status(404).json({ error: 'Не найдено' }));
-app.use((error, req, res, next) => {
-  console.error('❌ API:', error.message);
-  res.status(500).json({ error: 'Ошибка сервера, попробуйте ещё раз' });
-});
+const { startSchool } = require('./core/school');
+const { settled } = require('./core/talk');
+const { applyCommands, startWebAppWatcher } = require('./core/webapp');
 
 // На сервере Telegram сам присылает сообщения (webhook), на компьютере бот забирает их сам (polling)
 async function launchBot() {
+  await applyCommands();
   if (config.serverUrl) {
     await bot.api.setWebhook(`${config.serverUrl}${WEBHOOK_PATH}`, { secret_token: webhookSecret });
     await bot.init();
@@ -54,20 +32,33 @@ async function launchBot() {
 
 async function main() {
   await connectDatabase();
-
+  startRates();
+  tidy();
   registerBotRoutes();
-  await bot.api.setMyCommands(COMMANDS);
-
+  startSchool();
   app.listen(config.port, () => console.log(`🚀 API запущен: ${config.serverUrl || `http://localhost:${config.port}`}`));
+  console.log(`🔐 Бот открыт ${config.allowedIds.length ? `только ID из ALLOWED_TELEGRAM_IDS: ${config.allowedIds.length}` : 'только владельцу из базы: не указан ALLOWED_TELEGRAM_IDS'}`);
+  console.log(`🖼  Картинки карт: ${config.s3 ? 'в хранилище S3' : 'в базе, для хранилища S3 нужны S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY и S3_SECRET_KEY'}`);
+  if (!config.adminPassword) console.log('🔒 Админка закрыта: не указан ADMIN_PASSWORD');
 
-  if (await launchBot()) {
-    startWebAppWatcher();
-    startScheduler();
+  try {
+    if (config.botToken && (await launchBot())) {
+      startWebAppWatcher();
+      startScheduler();
+    }
+  } catch (error) {
+    // Токен не подошёл: это не повод останавливать приложение
+    if (config.botToken) throw error;
+  }
+  if (!config.botToken) {
+    console.log(`🔑 Бот пока молчит: ${config.tokenFile ? `вставь его токен на странице ${config.serverUrl}/token` : 'проверь BOT_TOKEN'}`);
   }
 }
 
 async function shutdown() {
   await bot.stop().catch(() => {});
+  // голосовое, которое уже разбираем, дослушиваем: через 10 секунд Docker остановит нас сам
+  await Promise.race([settled(), new Promise((resolve) => setTimeout(resolve, 8000))]);
   await disconnectDatabase().catch(() => {});
   process.exit(0);
 }

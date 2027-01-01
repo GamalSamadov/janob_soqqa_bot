@@ -11,7 +11,9 @@ datasource db {
 enum TxType {
   INCOME
   EXPENSE
-  SAVING
+  SAVING // отложено
+  LOAN // взято в долг или вернули данное: деньги пришли, но это не доход
+  LENT // дано в долг: деньги ушли, но это не расход
 }
 
 model User {
@@ -22,31 +24,142 @@ model User {
   username          String?
   phone             String?
   timezone          String        @default("Asia/Tashkent")
-  reminderTime      String        @default("21:00")
+  // Где он сейчас, если по телефону этого не видно (src/core/places.js). Верно, пока телефон показывает тот же пояс countryZone
+  country           String?
+  countryZone       String?
+  language          String        @default("ru") // ru | uz, см. src/i18n
+  currency          String        @default("UZS") // в ней показываем общие суммы: остаток, доход, расход
+  // Голосовые разбирает платный ИИ, поэтому они только для владельца
+  isOwner           Boolean       @default(false)
+  reminderTime      String        @default("20:00")
   remindersOn       Boolean       @default(true)
-  monthlyBudget     Float         @default(0)
-  savingsPercent    Int           @default(10)
-  goalTitle         String?
-  goalAmount        Float         @default(0)
   checkins          Json          @default("[]")
   botState          String?
   lastReminderDate  String?
   lastWeeklyReport  String?
   lastMonthlyReport String?
-  onboarded         Boolean       @default(false)
+  lastIdea          String? // когда помощник сам советовал, как заработать больше
+  // Помощник (src/core/assistant.js): как его зовут, каким голосом говорит и какую часть дохода сам замораживает под цели
+  assistantName     String? // null — как бота
+  assistantVoice    String        @default("male") // male | female
+  freezePercent     Int           @default(50) // 0 — сам не замораживает
+  chatFrom          DateTime? // с этого момента идёт новый разговор, прошлый в приложении свёрнут
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
+  accounts          Account[]
+  transfers         Transfer[]
   transactions      Transaction[]
+  categories        Category[]
+  payments          Payment[]
+  goals             Goal[]
+  debts             Debt[]
+  facts             Fact[]
+  messages          Message[]
+  school            School?
+
+  // Поля прежних версий: новый код их не читает. Удалить отдельной миграцией, когда откат уже не понадобится
+  balance        Float?
+  balanceAt      DateTime @default(now())
+  monthlyBudget  Float    @default(0)
+  savingsPercent Int      @default(10)
+  goalTitle      String?
+  goalAmount     Float    @default(0)
+  onboarded      Boolean  @default(false)
+}
+
+// Где лежат деньги: карта или наличные, у каждого счёта своя валюта (src/core/currency.js)
+model Account {
+  id           Int           @id @default(autoincrement())
+  userId       Int
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title        String
+  kind         String        @default("card") // card | cash
+  currency     String        @default("UZS")
+  digits       String? // последние 4 цифры карты. Номер целиком не храним
+  tone         Int           @default(0) // цвет карточки в приложении, его видно, пока нет картинки
+  position     Int? // место на главном экране; null — ещё не переставляли, такие идут в конце
+  isMain       Boolean       @default(false) // с него списываются расходы, если счёт не назвали
+  isActive     Boolean       @default(true)
+  // Сколько денег было на счёте в момент balanceAt. balanceDay — тот же момент по календарю пользователя
+  balance      Float         @default(0)
+  balanceAt    DateTime      @default(now())
+  balanceDay   String
+  batch        Int? // как в Transaction
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  transactions Transaction[]
+  payments     Payment[]
+  sent         Transfer[]    @relation("from")
+  received     Transfer[]    @relation("to")
+  picture      Picture?
+
+  @@index([userId, isActive])
+}
+
+// Онлайн-школа человека, app.janob.io (src/core/school.js): его чистая прибыль там — это его доход здесь. Ключ от неё лежит в файле, он один
+model School {
+  userId  Int      @id
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  owner   String // чья она: новый ключ должен быть от неё же
+  at      DateTime // когда школа ответила в последний раз, по её часам
+  profit  Float? // его прибыль, которая здесь уже записана. null — ещё ничего не записано
+  lastId  Int      @default(0) // последняя операция школы, которую здесь видели
+  // На какой счёт приходят деньги в каждой валюте школы: { "UZS": { "account": 5, "records": { "101": 5 } } }. account null — он ещё не сказал.
+  // records — последние записи об этом и счета, куда их положила программа: перенёс он запись на другой — и следующие придут туда
+  cards   Json     @default("{}")
+  refused Boolean  @default(false) // ключ больше не подходит, и об этом уже сказано
+  off     Boolean  @default(false) // отключил сам. Но сколько уже записано, помним: подключит снова — ничего не посчитается дважды
+
+  // Поля прежней версии, у неё был отдельный счёт: новый код их не читает
+  accountId  Int?
+  profitFrom Float?
+}
+
+// Что лежало на этом счёте: миграция 20270101220000_school_cards убрала его, а здесь всё осталось, как было. Код этого не читает
+model SchoolBefore {
+  name String // таблица
+  row  Json // строка из неё целиком
+
+  @@ignore
+}
+
+// Перевод между своими счетами или обмен валюты: это не доход и не расход
+model Transfer {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fromId    Int
+  from      Account  @relation("from", fields: [fromId], references: [id], onDelete: Cascade)
+  toId      Int
+  to        Account  @relation("to", fields: [toId], references: [id], onDelete: Cascade)
+  sent      Float // в валюте счёта from
+  received  Float // в валюте счёта to
+  date      String
+  batch     Int? // как в Transaction
+  createdAt DateTime @default(now())
+
+  @@index([userId, date])
+  @@index([fromId])
+  @@index([toId])
+}
+
+// Сколько сумов стоит единица валюты
+model Rate {
+  currency  String   @id
+  value     Float
+  updatedAt DateTime @updatedAt
 }
 
 model Category {
   id           Int           @id @default(autoincrement())
+  userId       Int? // null — общая категория, иначе своя у пользователя
+  user         User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
   name         String
   emoji        String        @default("💸")
   imageUrl     String?
   description  String?
   type         TxType        @default(EXPENSE)
-  kind         String?
+  kind         String? // группа, см. src/core/kinds.js
   monthlyLimit Float         @default(0)
   color        String        @default("#F3F4F6")
   keywords     String        @default("")
@@ -55,6 +168,87 @@ model Category {
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   transactions Transaction[]
+
+  @@index([userId])
+}
+
+// Платёж, который ещё предстоит: аренда, школа, подписки, а бывает и один раз — ремонт, штраф
+model Payment {
+  id           Int           @id @default(autoincrement())
+  userId       Int
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title        String
+  amount       Float
+  currency     String        @default("UZS")
+  accountId    Int? // с какого счёта платим; null — с основного
+  account      Account?      @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  period       String        @default("month") // once | week | month | quarter | year
+  dueDay       Int // число месяца: 31-е в феврале станет 28-м, а в марте снова 31-м
+  nextDue      String // YYYY-MM-DD
+  until        String? // последний срок: рассрочка, курс; null — платим, пока не уберём сами
+  auto         Boolean       @default(false) // списывается само: записываем расход без напоминаний
+  remindedOn   String? // день, когда бот напоминал в последний раз
+  isActive     Boolean       @default(true)
+  batch        Int? // как в Transaction
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  transactions Transaction[]
+
+  @@index([userId, isActive])
+}
+
+// Цель: то, на что пользователь копит
+model Goal {
+  id           Int           @id @default(autoincrement())
+  userId       Int
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title        String
+  amount       Float
+  currency     String        @default("UZS")
+  position     Int? // место по важности, 0 — самая важная; null — ещё не расставляли, такие идут в конце
+  doneAt       DateTime? // куплено
+  batch        Int? // как в Transaction
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  transactions Transaction[]
+
+  @@index([userId])
+}
+
+// Долг: с кем и сколько осталось отдать или, если lent, получить
+model Debt {
+  id           Int           @id @default(autoincrement())
+  userId       Int
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title        String // человек или банк
+  lent         Boolean       @default(false) // false — должен пользователь, true — должны ему
+  earned       Boolean       @default(false) // должны за работу или товар: когда заплатят, это доход, а не возврат своего
+  currency     String        @default("UZS")
+  // Сколько было до того, как долг завели здесь: счетов эти деньги не касались.
+  // Взятое или данное позже и отданное — записи, остаток долга складывается из них (src/models/Debt.js)
+  amount       Float         @default(0)
+  due          String? // YYYY-MM-DD, когда отдать или получить
+  remindedOn   String? // день, когда бот напоминал в последний раз
+  closedAt     DateTime? // отдан или возвращён
+  position     Int? // место среди карт на главном экране, как в Account
+  batch        Int? // как в Transaction
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  transactions Transaction[]
+  picture      Picture?
+
+  @@index([userId])
+}
+
+// Картинка на фоне карты: счёта или долга. Не нужна ни тому, ни другому — её удалят (src/core/pictures.js)
+model Picture {
+  id        String   @id // случайный: по нему картинку и показываем
+  accountId Int?     @unique
+  account   Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  debtId    Int?     @unique
+  debt      Debt?    @relation(fields: [debtId], references: [id], onDelete: SetNull)
+  data      Bytes? // null — лежит в хранилище S3
+  createdAt DateTime @default(now())
 }
 
 model Transaction {
@@ -64,12 +258,82 @@ model Transaction {
   categoryId Int?
   category   Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   type       TxType
-  amount     Float
+  kind       String? // группа, см. src/core/kinds.js
+  paymentId  Int?
+  payment    Payment?  @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  paymentDue String? // за какой срок заплатили
+  goalId     Int?
+  goal       Goal?     @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  debtId     Int?
+  debt       Debt?     @relation(fields: [debtId], references: [id], onDelete: Cascade)
+  debtValue  Float? // на сколько запись увеличила или уменьшила долг, в валюте долга
+  incomeId   Int? // заморожено программой из этого дохода: исправят или удалят доход — изменится и это
+  income     Transaction?  @relation("frozen", fields: [incomeId], references: [id], onDelete: SetNull)
+  frozen     Transaction[] @relation("frozen")
+  outside    Boolean   @default(false) // прошли мимо его счетов: платил кто-то другой, удержали из залога, наличные, о которых он не рассказывал
+  accountId  Int? // null — счетов ещё нет, бот ждёт ответа, куда пришли деньги, или они прошли мимо счетов (outside)
+  account    Account?  @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  value      Float? // сумма в валюте счёта
+  currency   String?
+  amount     Float // то же в сумах по курсу на день записи: из этого складываются все итоги
   note       String?
   source     String    @default("app")
+  batch      Int? // номер сообщения в чате: отсюда бот знает, что было записано вместе
   date       String
   createdAt  DateTime  @default(now())
 
   @@index([userId, date])
   @@index([categoryId])
+  @@index([paymentId])
+  @@index([goalId])
+  @@index([debtId])
+  @@index([accountId])
+  @@index([incomeId])
+}
+
+// Что помощник запомнил о человеке: чем зарабатывает, кто есть кто, о чём договорились
+model Fact {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  about     String // см. ABOUT в src/core/memory.js
+  text      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+// Разговор с помощником: в боте, в приложении и голосом. Он один на всех
+model Message {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      String // user | assistant
+  text      String
+  spoken    Boolean  @default(false) // сказано голосом
+  photos    Bytes[]  @default([]) // уменьшенные снимки, которые прислали: чеки, экран банка, сайт
+  seen      String? // что на них было: по маленьким снимкам этого уже не прочитать
+  receipt   Json? // что записано по этим словам: строки, как их видно в чате
+  steps     Json? // что помощник для этого сделал, по порядку, см. steps.js
+  batch     Int? // как в Transaction
+  undone    Boolean  @default(false) // записанное отменили
+  createdAt DateTime @default(now())
+
+  @@index([userId, id])
+}
+
+// Счёт OpenAI, в долларах. Строка одна: ключ тоже один. Остаток OpenAI не сообщает, его считает src/core/credit.js
+model Credit {
+  id      Int     @id @default(1)
+  had     Float? // сколько там было, когда остаток назвали; null — неизвестно
+  spent   Float   @default(0) // потрачено с тех пор
+  isEmpty Boolean @default(false) // OpenAI ответила, что денег нет
+  told    String? // о чём помощник уже сказал: день, когда предупреждал, что денег мало, или unknown — спросил, сколько их
+}
+
+// Сколько ИИ стоил за каждый час: в каком это было дне, зависит от того, где человек
+model Spending {
+  hour DateTime @id
+  usd  Float
 }

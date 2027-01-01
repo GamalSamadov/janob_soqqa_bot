@@ -1,21 +1,47 @@
 const config = require('../config/default');
+const { LANGUAGES, textsFor } = require('../i18n');
 const bot = require('./bot');
 
-let currentUrl = config.webAppUrl || '';
+let currentUrl = config.serverUrl;
 let lastAppliedUrl = null;
 
 function getWebAppUrl() {
   return currentUrl;
 }
 
-async function applyMenuButton(url) {
-  if (!url || url === lastAppliedUrl) return;
+function menuButton(t) {
+  return { type: 'web_app', text: t.buttons.open, web_app: { url: currentUrl } };
+}
+
+function commandsOf(t) {
+  return Object.entries(t.commands).map(([command, description]) => ({ command, description }));
+}
+
+// Команды для тех, кто ещё не выбрал язык: Telegram покажет их на языке телефона
+async function applyCommands() {
+  await bot.api.setMyCommands(commandsOf(LANGUAGES.ru));
+  await bot.api.setMyCommands(commandsOf(LANGUAGES.uz), { language_code: 'uz' });
+}
+
+// Кнопка и команды в чате на языке, который выбрал пользователь
+async function applyLanguage({ telegramId, language }) {
+  if (!config.botToken) return;
+  const t = textsFor(language);
+  const chat_id = Number(telegramId);
   try {
-    await bot.api.setChatMenuButton({
-      menu_button: { type: 'web_app', text: '💰 Открыть', web_app: { url } },
-    });
-    lastAppliedUrl = url;
-    console.log(`📱 Mini App подключена к боту: ${url}`);
+    await bot.api.setMyCommands(commandsOf(t), { scope: { type: 'chat', chat_id } });
+    if (currentUrl) await bot.api.setChatMenuButton({ chat_id, menu_button: menuButton(t) });
+  } catch (error) {
+    console.error('⚠️  Не удалось поменять язык кнопок:', error.message);
+  }
+}
+
+async function applyMenuButton() {
+  if (currentUrl === lastAppliedUrl) return;
+  try {
+    await bot.api.setChatMenuButton({ menu_button: menuButton(LANGUAGES.ru) });
+    lastAppliedUrl = currentUrl;
+    console.log(`📱 Mini App подключена к боту: ${currentUrl}`);
   } catch (error) {
     console.error('⚠️  Не удалось поставить кнопку Mini App:', error.message);
   }
@@ -34,22 +60,15 @@ async function detectNgrokUrl() {
   }
 }
 
+// Адрес Mini App на сервере известен заранее, при разработке его выдаёт ngrok
 function startWebAppWatcher() {
-  if (config.webAppUrl) {
-    applyMenuButton(config.webAppUrl);
-    return;
-  }
-  if (config.serverUrl) {
-    console.log('⚠️  Не указан WEBAPP_URL — кнопка Mini App не подключена к боту');
-    return;
-  }
   let warned = false;
   const check = async () => {
-    const url = await detectNgrokUrl();
-    if (url && url !== currentUrl) {
+    const url = config.serverUrl || (await detectNgrokUrl());
+    if (url) {
       currentUrl = url;
-      await applyMenuButton(url);
-    } else if (!url && !currentUrl && !warned) {
+      await applyMenuButton();
+    } else if (!currentUrl && !warned) {
       warned = true;
       console.log('⏳ Жду ngrok… Запусти в отдельном окне терминала: npm run tunnel');
     }
@@ -58,4 +77,4 @@ function startWebAppWatcher() {
   setInterval(check, 10000).unref();
 }
 
-module.exports = { getWebAppUrl, startWebAppWatcher };
+module.exports = { getWebAppUrl, applyCommands, applyLanguage, startWebAppWatcher };
