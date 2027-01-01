@@ -773,13 +773,16 @@ test('живой разговор: линии нет — слова озвучи
 
   await me.post('/live', { sdp: 'предложение' });
   assert.deepEqual(await health(), { ok: true, voice: true, live: 'opened' });
-  await me.post('/live/state', { state: 'failed late' });
+  await me.post('/live/state', { state: 'connected voice' });
+  await me.post('/live/state', { state: 'connected voice lost' });
   await me.post('/live/state', { state: '<b>чужое</b>' });
-  assert.equal((await health()).live, 'failed late');
+  assert.equal((await health()).live, 'opened: connected voice lost');
   refusal = { status: 429, code: 'insufficient_quota' };
   // не вышло — от разговора ничего не остаётся, повторят его целиком
   assert.equal((await me.post('/chat', { text: 'да', hello: 'Оплатил аренду?', live: true })).status, 502);
   assert.deepEqual((await me.get('/chat')).body.messages, []);
   assert.equal((await me.post('/live', { sdp: 'предложение' })).status, 502);
-  assert.match((await health()).live, /^refused \w+$/);
+  assert.equal((await health()).live, 'refused aiMoney');
+  await me.post('/live/state', { state: 'failed openai ear' });
+  assert.equal((await health()).live, 'refused aiMoney: failed openai ear');
 });

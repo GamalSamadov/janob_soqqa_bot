@@ -5,7 +5,7 @@ const User = require('../models/User');
 const { hear } = require('../core/assistant');
 const { greet } = require('../core/calls');
 const { InputError } = require('../core/input');
-const { openLine, setState } = require('../core/live');
+const { openLine, notePhone } = require('../core/live');
 const { speak } = require('../core/openai');
 const { MANNER, voiceOf } = require('../core/persona');
 const { readPicture } = require('../core/pictures');
@@ -72,9 +72,9 @@ async function sayHello({ user }, res) {
   res.json({ hello: await greet(user) });
 }
 
-// Телефон рассказывает, соединилось ли: без этого не понять, почему у человека тишина
+// Телефон рассказывает, соединилось ли и что слышно: без этого не понять, почему у человека тишина
 function noteLive({ body }, res) {
-  if (/^[a-z ]{1,40}$/.test(body.state)) setState(body.state);
+  if (/^[a-z ]{1,100}$/.test(body.state)) notePhone(body.state);
   res.json({});
 }
 

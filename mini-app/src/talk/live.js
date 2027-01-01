@@ -9,6 +9,7 @@ const PAUSE = { live: 1.2, turns: 0.9 }; // секунд тишины до ко�
 const HEARD_MS = 350; // столько после последнего звука помощник ещё «говорит»: между словами бывают паузы
 const TAIL_MS = 1500; // слова фразы доходят от OpenAI с опозданием
 const GREET_MS = 900; // столько ждём первых слов, когда линия уже открыта
+const LATE_MS = 10 * 1000; // поручение приходит и позже ответа на него, но не настолько
 const IDLE_MS = 60 * 1000; // минута на линии стоит денег, даже если молчать
 const LONGEST_MS = 15 * 60 * 1000;
 const MOST_LINES = 3; // линия пропадает раз за разом — говорим по очереди
@@ -19,7 +20,19 @@ const wordsOf = (text) => text.toLowerCase().match(/[\p{L}\d]+/gu) || [];
 // sound — звук, открытый нажатием. talk — действия чата. gender — каким голосом говорить. onDone(ответ) — фраза разобрана,
 // onEnd — разговор закончился сам: долго молчали. Вернёт { look, mute, show, end }: по look движется кольцо
 export async function startCall({ sound, talk, gender, onDone, onEnd }) {
-  const stream = await openMicrophone();
+  // Что было, по порядку, остаётся на сервере: иначе не понять, почему у человека тишина. voice — слышно помощника,
+  // ear — слова человека дошли до нашего сервера, words — их расслышала OpenAI
+  const history = [];
+  const note = (event) => {
+    history.push(event);
+    request('POST', '/live/state', { state: history.join(' ').toLowerCase().replace(/[^a-z]+/g, ' ').trim().slice(0, 100) }).catch(() => {});
+  };
+  const noteOnce = (event) => history.includes(event) || note(event);
+
+  const stream = await openMicrophone().catch((error) => {
+    note('no microphone');
+    throw error;
+  });
   const startedAt = performance.now();
   let voice = null; // нет, пока линия открывается
   let ready;
@@ -35,13 +48,17 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
   let delegations = []; // чего голос ждёт от нас
   let overheard = ''; // что OpenAI расслышала после последней отправленной фразы
   let said = ''; // последние слова помощника
+  let latest = ''; // последний ответ сервера
   let current = { said: '' }; // последняя фраза человека: said — что голос на неё ответил, before — фраза до неё
   let greeting = ''; // чем помощник начал разговор, пока ему не ответили
   let held = null; // ответ, который ждёт, пока человек договорит
 
   const hearVoice = () => {
     const own = levelOf(voice?.loudness() || 0);
-    if (own > 0.2) spokeAt = performance.now();
+    if (own > 0.2) {
+      spokeAt = performance.now();
+      noteOnce('voice');
+    }
     return own;
   };
   const isVoiceHeard = () => performance.now() - spokeAt < HEARD_MS;
@@ -86,6 +103,7 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
     // он уже говорит дальше, а записывать пока было нечего: ответим на всё сразу
     held = isBusy() && !message.receipt.length ? answer : null;
     if (held) return;
+    latest = message.text;
     const id = takeDelegation();
     if (!voice?.isLive || id || isNeeded) {
       say(message.text, id);
@@ -109,6 +127,7 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
     working += 1;
     const next = await talk.say({ ...words, spoken: !words.photo, aloud: true, live: true, hello, isEcho });
     if (next) {
+      if (words.wav) noteOnce('ear');
       onDone(next);
     } else {
       cancel(turn);
@@ -135,10 +154,19 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
     deliver({ turn, message, isNeeded: next.matters || Boolean(words.photo) });
   };
 
-  // OpenAI расслышала то, что наш микрофон пропустил, и ждёт ответа: отвечаем по её словам
-  const catchUp = () => setTimeout(() => {
-    if (!isOver && !isBusy() && delegations.length && overheard.trim()) answer({ text: overheard.trim() });
-  }, 400);
+  // OpenAI ждёт ответа, а мы ничего не разбираем. Она расслышала то, что наш микрофон пропустил, — отвечаем по её словам.
+  // Ничего нового не было — поручение опоздало: ответ на него уже есть
+  const catchUp = async () => {
+    for (const ms of [400, 1200]) {
+      await wait(ms);
+      if (isOver || isBusy() || !delegations.length) return;
+      if (overheard.trim()) {
+        answer({ text: overheard.trim() });
+        return;
+      }
+    }
+    say((performance.now() - sentAt < LATE_MS && latest) || t.liveAgain, takeDelegation());
+  };
 
   let started; // фраза, которую человек сейчас говорит
   const phrases = phrasesOf({
@@ -160,21 +188,19 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
     },
   });
 
-  // Чем кончилась попытка, остаётся на сервере: иначе не понять, почему у человека тишина
-  const note = (state) => request('POST', '/live/state', { state: state.toLowerCase().replace(/[^a-z]+/g, ' ').trim().slice(0, 40) }).catch(() => {});
-
   const onEvent = ({ type, delta, delegation, error }) => {
     if (type === 'session.output_transcript.delta') {
       current.said += delta;
       said = (said + delta).slice(-400);
     } else if (type === 'session.input_transcript.delta') {
+      noteOnce('words');
       if (performance.now() - sentAt > TAIL_MS) overheard += delta;
     } else if (type === 'session.delegation.created') {
       delegations.push(delegation.id);
       phrases.hurry();
       catchUp();
     } else if (type === 'error') {
-      note(`error ${error?.code || error?.type}`);
+      noteOnce(`error ${error?.code || error?.type}`);
     }
   };
 

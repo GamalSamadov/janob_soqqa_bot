@@ -73,10 +73,12 @@ function knownOf(data, texts) {
 
 const randomOf = (list) => list[Math.floor(Math.random() * list.length)];
 
-// Как прошла последняя попытка: это видно в /api/health, и по ней понятно, почему голос молчит
-let state = 'unused';
-const setState = (next) => { state = next; };
-const getState = () => state;
+// Как прошла последняя попытка: что ответила OpenAI и что потом было на телефоне. Это видно в /api/health,
+// и по нему понятно, почему голос молчит
+const state = { line: 'unused', phone: '' };
+const noteLine = (line) => Object.assign(state, { line, phone: '' });
+const notePhone = (phone) => Object.assign(state, { phone });
+const getState = () => [state.line, state.phone].filter(Boolean).join(': ');
 
 // sdp — предложение телефона. Вернёт ответ OpenAI и первые слова, которые голос скажет, когда линия откроется
 async function openLine(user, sdp) {
@@ -100,14 +102,14 @@ async function openLine(user, sdp) {
   };
   try {
     const answer = await openai.openLive(session, sdp);
-    setState('opened');
+    noteLine('opened');
     const last = messages.at(-1);
     const isHere = last && Date.now() - last.createdAt < STILL_HERE_MS;
     return { sdp: answer, hello: randomOf(isHere ? t.live.again : t.live.hello) };
   } catch (error) {
-    if (error instanceof AiError) setState(`refused ${error.message}`);
+    if (error instanceof AiError) noteLine(`refused ${error.message}`);
     throw error;
   }
 }
 
-module.exports = { openLine, getState, setState };
+module.exports = { openLine, getState, notePhone };
