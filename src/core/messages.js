@@ -71,7 +71,7 @@ function entryLine(tx, t, today, old) {
 }
 
 function transferLine({ from, to, sent, received, date }, t, today) {
-  const got = from.currency === to.currency ? '' : ` → ${t.money(received, to.currency)}`;
+  const got = from.currency === to.currency && sent === received ? '' : ` → ${t.money(received, to.currency)}`;
   return `${e(from.title)} → ${e(to.title)}${when({ date }, t, today)}: ${t.money(sent, from.currency)}${got}`;
 }
 

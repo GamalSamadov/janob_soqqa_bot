@@ -13,7 +13,7 @@ if (!process.env.TEST_DATABASE_URL) {
   return;
 }
 
-const { today, telegram, person, open, balances, say, press, buttons, button, edited } = require('./app');
+const { today, telegram, urlOf, person, open, balances, say, press, buttons, button, edited } = require('./app');
 const config = require('../src/config/default');
 const { prisma } = require('../src/database/connection');
 const { sync } = require('../src/core/school');
@@ -131,6 +131,8 @@ test('прибыль выросла — вырос доход, за день э�
   const [{ id, currency, accountId }] = state.month.items;
   assert.deepEqual(incomes(state), [[today, SCHOOL, 250.5]]);
   assert.deepEqual([currency, accountId, balances(state)], ['USD', me.ids[SCHOOL], { Visa: 100, [SCHOOL]: 650.5 }]);
+  // вручную такой доход не выбирают: он посчитался бы дважды
+  assert.equal(state.categories.some(({ name }) => name === SCHOOL), false);
 
   await become({ profit: 5300 });
   await become({});
@@ -180,6 +182,8 @@ test('забрал деньги: они пришли на основной сч�
   assert.deepEqual(moves(state)[0], [SCHOOL, 'Uzcard', 50, Math.round(50 * state.rates.USD)]);
   state = (await me.put(`/transfers/${state.month.transfers[0].id}`, { received: 600000 })).body;
   assert.deepEqual(moves(state)[0], [SCHOOL, 'Uzcard', 50, 600000]);
+  state = (await me.put(`/transfers/${state.month.transfers[0].id}`, { toId: me.ids.Visa, received: 48.5 })).body;
+  assert.deepEqual(moves(state)[0], [SCHOOL, 'Visa', 50, 48.5]);
 });
 
 test('в школе исправили, сколько забрали: в тот же день исправляется и перевод, позже — это возврат', async () => {
@@ -255,8 +259,10 @@ test('деньги на счёте школы руками не меняют, и
 
 test('ключ удалили: бот говорит об этом один раз, а с новым всё продолжается', async () => {
   const me = await student(VISA);
+  const health = async () => (await (await fetch(urlOf('/api/health'))).json()).school;
+  assert.equal(await health(), 'ok');
   const [told, ...rest] = await become({ status: 401 });
-  assert.deepEqual([told.text, rest, (await me.state()).school], [ru.school.refused, [], 'refused']);
+  assert.deepEqual([told.text, rest, (await me.state()).school, await health()], [ru.school.refused, [], 'refused', 'schoolKey']);
   const times = asked.length;
   assert.deepEqual([await become({}), asked.length], [[], times]);
 
@@ -284,6 +290,7 @@ test('школу отключили: записанное остаётся, и �
   const times = asked.length;
   await become({ profit: 9999 });
   assert.deepEqual([asked.length, incomes(await me.state())], [times, [[today, SCHOOL, 100]]]);
+  assert.ok(body.categories.some(({ name }) => name === SCHOOL));
   assert.equal((await me.del(`/records/${body.month.items[0].id}`)).status, 200);
   // заново — с чистого листа
   const again = (await me.post('/school', { key: KEY })).body;

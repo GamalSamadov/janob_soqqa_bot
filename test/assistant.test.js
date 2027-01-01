@@ -1524,7 +1524,7 @@ test('живой разговор: линии нет — слова озвучи
   await me.post('/live', { sdp: 'предложение' });
   const { since, ...state } = await health();
   assert.ok(Date.parse(since) <= Date.now());
-  assert.deepEqual(state, { ok: true, voice: true, live: 'opened' });
+  assert.deepEqual(state, { ok: true, voice: true, live: 'opened', school: null });
   await me.post('/live/state', { state: 'connected voice' });
   await me.post('/live/state', { state: 'connected voice lost' });
   await me.post('/live/state', { state: '<b>чужое</b>' });

@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import { Settings } from 'lucide-react';
-import { useApp } from '../context';
+import { useAccounts, useApp } from '../context';
 import { openDebts, owed, wordsFor } from '../debts';
 import { dueLabel, money, monthOf, num, percent, short, shown } from '../format';
 import { t } from '../i18n';
@@ -89,7 +89,8 @@ function NoAccounts() {
 
 // Доход записан, но не сказано, на какой счёт он пришёл
 function WhereTo({ item }) {
-  const { state: { accounts }, change } = useApp();
+  const { change } = useApp();
+  const accounts = useAccounts();
   return (
     <section className="card cream padded">
       <h2>{t.whereTo}</h2>

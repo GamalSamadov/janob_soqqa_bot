@@ -4,7 +4,7 @@ import { useApp } from '../context';
 import { money } from '../format';
 import { t } from '../i18n';
 import { openLink } from '../telegram';
-import { Choice, DeleteButton, Field, Header, Submit } from '../ui';
+import { Choice, DeleteButton, Field, Header, KeyForm, Submit } from '../ui';
 
 const STEPS = {
   topUp: 'https://platform.openai.com/settings/organization/billing/overview',
@@ -23,13 +23,6 @@ export default function Assistant() {
 }
 
 function Connect() {
-  const { change, busy } = useApp();
-  const [key, setKey] = useState('');
-  const submit = (event) => {
-    event.preventDefault();
-    change('POST', '/voice', { key });
-  };
-
   return (
     <>
       <p>{t.assistantAbout}</p>
@@ -41,12 +34,7 @@ function Connect() {
           </button>
         ))}
       </section>
-      <form className="stack" onSubmit={submit}>
-        <Field label={t.pasteKey}>
-          <input className="box" placeholder="sk-…" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck="false" value={key} onChange={(event) => setKey(event.target.value)} />
-        </Field>
-        <Submit disabled={!key.trim()}>{busy ? t.checkingKey : t.connect}</Submit>
-      </form>
+      <KeyForm label={t.pasteKey} placeholder="sk-…" path="/voice" />
       <p className="hint">{t.livePrice}</p>
       <p className="hint">{t.privacy}</p>
     </>

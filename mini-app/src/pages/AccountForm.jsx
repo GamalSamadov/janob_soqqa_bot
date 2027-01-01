@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
-import { useApp } from '../context';
+import { useAccounts, useApp } from '../context';
 import { BASE, digitsOf, money, shown, signOf } from '../format';
 import { t } from '../i18n';
 import { AmountField, Choice, Currency, DeleteButton, Field, Header, Submit, Toggle } from '../ui';
@@ -29,6 +29,7 @@ export default function AccountForm({ account, lent }) {
 
 function AccountFields({ account, kind }) {
   const { state, change, back } = useApp();
+  const accounts = useAccounts();
   // в банке видно и замороженное под цели, поэтому остаток здесь вместе с ним
   const inBank = account && Number((account.balance + account.frozen).toFixed(digitsOf(account.currency)));
   const [form, setForm] = useState(account ? { ...account, balance: inBank } : { title: '', currency: shown, digits: '', balance: 0, isMain: false });
@@ -68,7 +69,7 @@ function AccountFields({ account, kind }) {
       )}
       {/* здесь валюта — это валюта самого счёта: число не пересчитываем, а у старого счёта она уже не меняется */}
       <AmountField label={t.balanceNow} hint={account?.frozen > 0 && t.withFrozen(money(account.frozen, currency))} value={balance} currency={currency} onChange={(value) => set({ balance: value })} onCurrency={account ? undefined : pickCurrency} />
-      {state.accounts.length > 0 && !account?.isMain && <Toggle label={t.isMain} hint={t.isMainHint} value={isMain} onChange={(value) => set({ isMain: value })} />}
+      {accounts.length > 0 && !account?.isMain && <Toggle label={t.isMain} hint={t.isMainHint} value={isMain} onChange={(value) => set({ isMain: value })} />}
       <Submit disabled={!title}>{t.save}</Submit>
     </form>
   );

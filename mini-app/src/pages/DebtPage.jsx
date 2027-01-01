@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { CalendarDays, Image, Pencil } from 'lucide-react';
-import { useApp } from '../context';
+import { useAccounts, useApp } from '../context';
 import { dueText, wordsFor } from '../debts';
 import { short } from '../format';
 import { t } from '../i18n';
@@ -8,8 +8,8 @@ import { accountOptions, AmountField, Bar, Choice, Header, Money, Records, Round
 
 export default function DebtPage({ id }) {
   const { state, busy, change, back, open, notify } = useApp();
-  const { accounts, debts } = state;
-  const debt = debts.find((item) => item.id === id);
+  const accounts = useAccounts();
+  const debt = state.debts.find((item) => item.id === id);
   const [typed, setTyped] = useState(null); // { amount, currency }, пока сумму не исправили, возвращаем всё
   const [picked, setPicked] = useState(null);
   if (!debt) return null; // долг только что удалили

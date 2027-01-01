@@ -1,11 +1,17 @@
 import { useState } from 'react';
-import { useApp } from '../context';
+import { useApp, useSchool } from '../context';
+import { dayTitle } from '../format';
 import { t } from '../i18n';
 import { KINDS } from '../kinds';
 import RecordForm from '../RecordForm';
-import { DeleteButton, Field, Header } from '../ui';
+import { DeleteButton, Field, Header, Money } from '../ui';
 
 export default function RecordPage({ item }) {
+  const school = useSchool();
+  return school && school.id === item.accountId ? <Earned item={item} /> : <Record item={item} />;
+}
+
+function Record({ item }) {
   const { state, change, back } = useApp();
   const [date, setDate] = useState(item.date);
   const send = async (...args) => {
@@ -22,6 +28,21 @@ export default function RecordPage({ item }) {
         </Field>
       </RecordForm>
       <DeleteButton onDelete={() => send('DELETE', `/records/${item.id}`)} />
+    </>
+  );
+}
+
+// Доход школы меняется только вместе с ней
+function Earned({ item: { title, date, value, currency } }) {
+  const { state: { today } } = useApp();
+  return (
+    <>
+      <Header title={title} />
+      <section className="card hero">
+        <small>{dayTitle(date, today)}</small>
+        <strong><Money value={value} currency={currency} before={value > 0 ? '+' : ''} /></strong>
+      </section>
+      <p className="hint">{t.school.income}</p>
     </>
   );
 }

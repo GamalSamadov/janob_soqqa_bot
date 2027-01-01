@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { request } from '../api';
-import { useApp } from '../context';
+import { useApp, useSchool } from '../context';
 import { capital, money } from '../format';
 import { t } from '../i18n';
 import Composer from '../talk/Composer';
@@ -53,13 +53,15 @@ export default function Profile() {
         return (
           <section key={part} className="part">
             <h2>{t.about[part].title}</h2>
-            {facts.length > 0 ? (
+            {(facts.length > 0 || part === 'income') && (
               <div className="card">
+                {part === 'income' && <School />}
                 {facts.map((fact) => (fact.id === edited
                   ? <FactForm key={fact.id} fact={fact} onClose={() => setEdited(null)} />
                   : <Fact key={fact.id} text={fact.text} onClick={() => setEdited(fact.id)} />))}
               </div>
-            ) : <p className="hint">{t.about[part].hint}</p>}
+            )}
+            {facts.length === 0 && <p className="hint">{t.about[part].hint}</p>}
           </section>
         );
       })}
@@ -77,6 +79,18 @@ function Balance() {
         {credit.left !== null && <span className="number">{credit.status === 'empty' ? '' : '≈ '}{money(credit.left, 'USD')}</span>}
       </button>
     </section>
+  );
+}
+
+// Отсюда доход приходит сам, рассказывать о нём не нужно
+function School() {
+  const { state: { school: status }, open } = useApp();
+  const account = useSchool();
+  return (
+    <button type="button" className="row" onClick={() => open('school')}>
+      <span className="name">{t.school.title}<small>{status ? t.school.status[status] : t.school.offer}</small></span>
+      {status && <span className="number">{money(account.balance, account.currency)}</span>}
+    </button>
   );
 }
 

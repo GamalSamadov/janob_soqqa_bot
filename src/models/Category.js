@@ -1,11 +1,13 @@
 const { prisma } = require('../database/connection');
+const { SCHOOL } = require('./Account');
 
 const ORDER = [{ sortOrder: 'asc' }, { id: 'asc' }];
 
-// Свои категории идут первыми: их пользователь завёл сам, значит, они нужнее
+// Свои категории идут первыми: их пользователь завёл сам, значит, они нужнее.
+// Доход онлайн-школы записывает программа: выберут его вручную — он посчитается дважды, поэтому его категории здесь нет
 function listFor(userId) {
   return prisma.category.findMany({
-    where: { isActive: true, OR: [{ userId: null }, { userId }] },
+    where: { isActive: true, OR: [{ userId: null }, { userId }], transactions: { none: { account: { kind: SCHOOL } } } },
     orderBy: [{ userId: { sort: 'asc', nulls: 'last' } }, ...ORDER],
   });
 }

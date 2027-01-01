@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useApp } from '../context';
+import { useAccounts, useApp } from '../context';
 import { shown } from '../format';
 import { t } from '../i18n';
 import { accountOptions, AmountField, Chips, Choice, DeleteButton, Field, Header, Submit, Toggle } from '../ui';
@@ -9,7 +9,8 @@ const ideasFor = () => t.ideaNames.map((id) => ({ id, text: id, auto: id === t.i
 
 export default function PaymentPage({ payment }) {
   const { state, change, back } = useApp();
-  const { accounts, payments, today } = state;
+  const { payments, today } = state;
+  const accounts = useAccounts();
   const [form, setForm] = useState(payment || { title: '', amount: 0, currency: shown, nextDue: today, period: 'month', auto: false });
   const set = (fields) => setForm((old) => ({ ...old, ...fields }));
   const path = payment ? `/payments/${payment.id}` : '/payments';

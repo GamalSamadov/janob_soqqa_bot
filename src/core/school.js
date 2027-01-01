@@ -32,12 +32,21 @@ const KEY = /janob_[\w-]{20,}/;
 const hasKey = (text) => KEY.test(text);
 const hideKey = (text) => text.replace(KEY, 'janob_…');
 
+// Чем кончился последний вопрос: ok, schoolKey — ключ не подошёл, schoolDown — школа не ответила. Это видно в /api/health
+let outcome = null;
+const getOutcome = () => outcome;
+const refusal = (key, status) => {
+  outcome = key;
+  return new InputError(key, status);
+};
+
 // Сколько он заработал в школе за всё время (profit) и сколько из этого забрал (withdrawn). Бывает и меньше, чем было: отменили оплату, пересчитали бонус
 async function ask(key) {
   const response = await fetch(`${config.schoolUrl}/profit`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000) }).catch(() => null);
-  if (response?.status === 401) throw new InputError('schoolKey');
+  if (response?.status === 401) throw refusal('schoolKey');
   const { owner, currency, at, net_profit: profit, withdrawn } = (response?.ok && await response.json().catch(() => null)) || {};
-  if (currency !== CURRENCY || ![profit, withdrawn, Date.parse(at)].every(Number.isFinite)) throw new InputError('schoolDown', 502);
+  if (currency !== CURRENCY || ![profit, withdrawn, Date.parse(at)].every(Number.isFinite)) throw refusal('schoolDown', 502);
+  outcome = 'ok';
   return { owner: String(owner), at: new Date(at), profit, withdrawn };
 }
 
@@ -117,6 +126,7 @@ async function setIncome(db, user, { id: accountId, title }, { date, total }) {
   if (value === (now?.value ?? 0)) return;
   if (!value) {
     await db.transaction.delete({ where: { id: now.id } });
+    await ledger.dropUnused(db, { id: now.categoryId, userId: user.id });
     return;
   }
   const money = { value, amount: roundTo(value * (await ratesOf(db))[CURRENCY], BASE) };
@@ -239,4 +249,4 @@ function startSchool() {
   setInterval(refresh, EVERY_MS).unref();
 }
 
-module.exports = { hasKey, hideKey, connect, disconnect, statusOf, sync, refresh, startSchool };
+module.exports = { hasKey, hideKey, connect, disconnect, statusOf, getOutcome, sync, refresh, startSchool };

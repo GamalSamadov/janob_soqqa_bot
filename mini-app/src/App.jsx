@@ -24,6 +24,7 @@ import Settings from './pages/Settings';
 import Assistant from './pages/Assistant';
 import Credit from './pages/Credit';
 import Profile from './pages/Profile';
+import School from './pages/School';
 import Chat from './pages/Chat';
 
 const TABS = [
@@ -36,16 +37,18 @@ const SCREENS = {
   overview: Overview, day: Day, payments: Payments, goals: Goals,
   group: Group, record: RecordPage, payment: PaymentPage, goal: GoalPage, settings: Settings,
   account: AccountPage, accountForm: AccountForm, look: Look, transfer: TransferPage, debt: DebtPage, debtForm: DebtForm,
-  assistant: Assistant, profile: Profile, credit: Credit, chat: Chat,
+  assistant: Assistant, profile: Profile, school: School, credit: Credit, chat: Chat,
 };
 const REFRESH_MS = 60 * 1000;
 const CREDIT_MS = 15 * 1000;
 const REFUSED_MS = 5 * 1000;
+const SCHOOL_MS = 30 * 1000;
 
 // Кнопки бота открывают приложение сразу на нужной вкладке (?tab=day) или странице (?page=voice)
 const PAGES = {
   voice: [{ name: 'overview' }, { name: 'settings' }, { name: 'assistant' }],
   profile: [{ name: 'overview' }, { name: 'profile' }],
+  school: [{ name: 'overview' }, { name: 'profile' }, { name: 'school' }],
   credit: [{ name: 'overview' }, { name: 'profile' }, { name: 'credit' }],
   debt: [{ name: 'payments' }, { name: 'debtForm' }],
   lent: [{ name: 'overview' }, { name: 'accountForm', props: { lent: true } }],
@@ -70,19 +73,25 @@ export default function App() {
   const nested = top > 0;
 
   // ── Данные ──
+  const turn = useRef(0); // растёт, когда запрос начали и когда закончили: ответ, который спросили раньше, уже устарел
+  const accept = useCallback((next) => {
+    loadedAt.current = Date.now();
+    setLanguage(next.settings.language);
+    setShown(next.settings.currency);
+    setState(next);
+  }, []);
   const load = useCallback(async (...args) => {
     setBusy(true);
+    turn.current += 1;
     try {
       const next = await request(...args);
-      loadedAt.current = Date.now();
-      setLanguage(next.settings.language);
-      setShown(next.settings.currency);
-      setState(next);
+      accept(next);
       return next;
     } finally {
+      turn.current += 1;
       setBusy(false);
     }
-  }, []);
+  }, [accept]);
 
   const start = useCallback(() => {
     setProblem('');
@@ -103,6 +112,19 @@ export default function App() {
     const stale = loadedAt.current && Date.now() - loadedAt.current > REFRESH_MS;
     if (stale) load('GET', '/state', undefined, viewedKey && JSON.parse(viewedKey)).catch(() => {});
   }), [load, viewedKey]);
+
+  // Доход онлайн-школы растёт сам, поэтому растёт он и на открытом экране. Обновляем незаметно: что сейчас набирают, то и остаётся
+  const hasSchool = Boolean(state?.school);
+  useEffect(() => {
+    if (!hasSchool) return undefined;
+    const timer = setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
+      const mine = turn.current;
+      const next = await request('GET', '/state', undefined, viewedKey && JSON.parse(viewedKey)).catch(() => null);
+      if (next && mine === turn.current) accept(next);
+    }, SCHOOL_MS);
+    return () => clearInterval(timer);
+  }, [hasSchool, viewedKey, accept]);
 
   // Сказать внизу экрана. С url — на счёте OpenAI кончились деньги: это должен знать не только тот экран, где это выяснилось
   const refusedAt = useRef(0);
