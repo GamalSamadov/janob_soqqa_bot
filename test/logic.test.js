@@ -225,6 +225,10 @@ test('доход и расход: по знаку, по словам, по во�
   has(sort('250к', false), [{ kind: 'extra', categoryId: 6 }]);
   has(sort('бензин 120к, маме 500к', false), [{ kind: 'vital', categoryId: 2, note: '' }, { categoryId: 1, note: 'маме' }]);
   has(sort('акции 1 млн'), [{ kind: 'invest', categoryId: 10 }]);
+  for (const text of ['заработал 100 долларов', 'получила 300$ на фоп', 'сегодня поступило 2 млн', 'мне заплатили 500к', 'ishlab topdim 2 mln', 'kartaga 300 ming tushdi']) has(sort(text), [{ kind: 'income' }]);
+  for (const text of ['заплатил 500к', 'заплатила за обед 50к', 'kurs uchun 300 ming berdim']) assert.notEqual(sort(text)[0].kind, 'income', text);
+  // бот спросил, сколько потрачено
+  has(sort('получил штраф 500к', false), [{ kind: 'extra' }]);
 });
 
 // ── Когда бот пишет сам ──

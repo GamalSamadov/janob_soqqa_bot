@@ -98,6 +98,9 @@ function isLending(text) {
     || has(text, /(^|\s)(в долг|взаймы)/, /(^|\s)дал[аи]?(\s|$)/) || has(text, /(^|\s)(qarz|qarzga(\s.*)?)\s+ber/);
 }
 
+// «заработал 300$», «получил аванс», «kartaga 2 mln tushdi»: это доход и без плюса перед суммой
+const EARNED = /^(заработал[аи]?|получил[аи]?|поступил[аои]?|пришло|заплатили|topdi[mk]|tushdi)$/;
+
 // Слова, которых нет в названии: «бензин» для категории «Бензин» повторять незачем
 function extraWords(note, title, keywords = []) {
   const parts = h.wordsOf(title);
@@ -109,7 +112,8 @@ function extraWords(note, title, keywords = []) {
 function classify({ amount, currency, note: text, sign }, book, expected) {
   const account = pickAccount(book.accounts, text, currency);
   const note = account ? withoutAccount(text, account) : text;
-  const income = sign === '+' ? true : expected ?? (sign === '-' ? false : undefined);
+  const isEarned = h.wordsOf(note).some((word) => EARNED.test(word)) || undefined;
+  const income = sign === '+' ? true : expected ?? (sign === '-' ? false : isEarned);
   const saving = book.categories.filter((c) => c.kind === 'goal').flatMap(h.keywordsOf);
   const entry = (kind, title, fields) => ({
     kind,
