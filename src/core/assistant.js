@@ -23,6 +23,7 @@ const { outlookOf } = require('./outlook');
 const { VOICES, personaOf } = require('./persona');
 const { currenciesOf, placeOf } = require('./places');
 const openai = require('./openai');
+const school = require('./school');
 const h = require('./helpers');
 
 const RECENT_DAYS = 45;
@@ -427,6 +428,7 @@ async function begin(user, occasion, { facts = {}, hours = 72, ...options } = {}
 const CURRENCY_NAMES = ['ru', 'uz'].map((language) => new Intl.DisplayNames([language], { type: 'currency' }));
 
 async function hear(user, audio, options) {
+  school.refresh(); // пока распознаём сказанное, школа успевает ответить, и сама реплика её уже не ждёт: см. talk.js
   const [debts, facts, ...lists] = await Promise.all([Debt.listOpen(user.id), Fact.listByUser(user.id), accountsOf(user), Payment.listActive(user.id), Goal.listByUser(user.id)]);
   const payers = facts.filter(({ about }) => about === 'income').map(({ text }) => text.split(':')[0]).filter((name) => name.length <= 30);
   const names = [...new Set([...[...lists, debts.mine, debts.lent].flat().map(({ title }) => title), ...payers])].slice(0, 50);

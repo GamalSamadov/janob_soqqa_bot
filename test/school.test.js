@@ -349,6 +349,27 @@ test('помощник знает, что школу ведёт программ
   assert.doesNotMatch(shown[0], RULE);
 });
 
+test('сказанное голосом: школу спрашивают, пока распознаётся речь, и ответ её не ждёт', async (t) => {
+  const me = await student(VISA);
+  think(() => []);
+  const { fetch } = global;
+  const before = asked.length;
+  const times = () => asked.length - before;
+  global.fetch = async (url, options) => {
+    if (!String(url).endsWith('/audio/transcriptions')) return fetch(url, options);
+    for (let i = 0; i < 100 && !times(); i += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+    return Response.json({ text: 'привет' });
+  };
+  // в прошлый раз её спрашивали давно
+  const now = Date.now;
+  t.mock.method(Date, 'now', () => now() + 60000);
+  school.profit = 5040;
+  const { body: { text } } = await me.send('/chat/hear', Buffer.from('звук'), 'audio/wav');
+  assert.equal(times(), 1);
+  await me.post('/chat', { text, spoken: true });
+  assert.deepEqual([times(), incomes(await me.state())], [1, [[today, SCHOOL, 40]]]);
+});
+
 test('ключ прислали в чат: он не остаётся в переписке и не уходит к ИИ', async () => {
   think();
   const me = person();
