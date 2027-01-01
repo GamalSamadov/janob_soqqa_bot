@@ -29,7 +29,7 @@
     "dotenv": "^17.2.3",
     "express": "^5.2.1",
     "grammy": "^1.46.0",
-    "htmlparser2": "^10.1.0",
+    "htmlparser2": "^12.0.0",
     "prisma": "6.19.3"
   },
   "devDependencies": {

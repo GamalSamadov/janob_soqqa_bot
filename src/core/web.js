@@ -4,7 +4,6 @@ const dns = require('dns');
 const http = require('http');
 const https = require('https');
 const { BlockList } = require('net');
-const { Parser } = require('htmlparser2');
 
 const PATIENCE_MS = 6000;
 const MOST_BYTES = 4 * 1024 * 1024;
@@ -106,7 +105,8 @@ const TELLING = /title|description|price|currency|availability|author|published/
 const tidy = (text) => text.split('\n').map((line) => line.replace(/\s+/g, ' ').replace(/^( \|)+ ?| (\| )*$/g, '').trim()).filter((line, i, lines) => line && line !== lines[i - 1]).join('\n');
 
 // Вернёт { text, about, links, scripts }: about — как страница описывает себя, links — другие страницы этого сайта, scripts — её код
-function readHtml(html, url) {
+async function readHtml(html, url) {
+  const { Parser } = await import('htmlparser2'); // через require его берёт не всякий Node 22
   const text = [];
   const about = new Map();
   const links = new Map();
@@ -188,7 +188,7 @@ async function readPage(address) {
   const signal = AbortSignal.timeout(PATIENCE_MS);
   const { url, type, body } = await download(address, signal);
   if (!/html/i.test(type)) return { url: url.href, text: body.slice(0, MOST_TEXT) };
-  const { text, about, links, scripts } = readHtml(body, url);
+  const { text, about, links, scripts } = await readHtml(body, url);
   if (text.length >= LEAST_TEXT || !scripts.length) {
     return { url: url.href, text: [about, text.slice(0, MOST_TEXT), links.length && `Другие страницы этого сайта:\n${links.join('\n')}`].filter(Boolean).join('\n\n') };
   }
@@ -198,4 +198,4 @@ async function readPage(address) {
   return { url: url.href, text: [about, text, code].filter(Boolean).join('\n\n'), isCode: Boolean(code) };
 }
 
-module.exports = { isSite, isOutside, readHtml, readScript, readPage };
+module.exports = { isSite, isOutside, readPage };
