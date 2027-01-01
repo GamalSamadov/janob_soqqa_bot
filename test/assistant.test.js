@@ -739,14 +739,18 @@ test('живой разговор: открыть линию, сказать, ч
   assert.doesNotMatch(session.instructions, /1234567|500/);
   assert.deepEqual(session.input.map(({ role, content: [{ type, text }] }) => [role, type, text]), [['user', 'input_text', 'привет'], ['assistant', 'output_text', 'Слушаю']]);
 
+  // первые слова он придумывает сам. В разговоре они остаются, только если на них ответили: иначе непонятно, что значит «да»
+  let seen;
+  brain = (data) => { seen = data; return { matters: false, say: 'Здорово, брат' }; };
+  assert.deepEqual((await me.post('/live/hello')).body, { hello: 'Здорово, брат' });
+  assert.deepEqual([seen.how, seen.minutes_since_talk, (await me.get('/chat')).body.messages.length], ['live', 0, 2]);
+
   // просто болтовня: голос ответил сам, и в чате остаются его слова
   const words = { spoken: true, aloud: true, live: true };
-  let how;
-  brain = (data) => { how = data.how; return { matters: false, say: 'Нормально' }; };
-  const { matters, messages: [question, answer] } = (await me.post('/chat', { text: 'как дела', ...words })).body;
-  assert.deepEqual([how, matters], ['live', false]);
+  const { matters, messages: [hello, question, answer] } = (await me.post('/chat', { text: 'как дела', hello: 'Здорово, брат', ...words })).body;
+  assert.deepEqual([seen.how, seen.dialog.at(-1), matters, hello.text, hello.mine], ['live', { you: 'Здорово, брат' }, false, 'Здорово, брат', false]);
   assert.deepEqual(said((await me.put(`/chat/${answer.id}`, { text: 'Отлично, брат!' })).body), [['он', 'Отлично, брат!']]);
-  assert.deepEqual(said((await me.get('/chat')).body).slice(-2), [['я', 'как дела'], ['он', 'Отлично, брат!']]);
+  assert.deepEqual(said((await me.get('/chat')).body).slice(-3), [['он', 'Здорово, брат'], ['я', 'как дела'], ['он', 'Отлично, брат!']]);
   // переписать можно только то, что он сказал вслух
   for (const { id } of [question, typed[1]]) assert.equal((await me.put(`/chat/${id}`, { text: 'другое' })).status, 404);
   assert.equal((await person().put(`/chat/${answer.id}`, { text: 'другое' })).status, 404);
@@ -773,6 +777,9 @@ test('живой разговор: линии нет — слова озвучи
   await me.post('/live/state', { state: '<b>чужое</b>' });
   assert.equal((await health()).live, 'failed late');
   refusal = { status: 429, code: 'insufficient_quota' };
+  // не вышло — от разговора ничего не остаётся, повторят его целиком
+  assert.equal((await me.post('/chat', { text: 'да', hello: 'Оплатил аренду?', live: true })).status, 502);
+  assert.deepEqual((await me.get('/chat')).body.messages, []);
   assert.equal((await me.post('/live', { sdp: 'предложение' })).status, 502);
   assert.match((await health()).live, /^refused \w+$/);
 });

@@ -1,4 +1,4 @@
-// О чём помощник заговаривает сам: вечером — как прошёл день, раз в неделю — отчёт и советы
+// О чём помощник заговаривает сам: вечером — как прошёл день, раз в неделю — отчёт и советы, а когда его позвали поговорить — первые слова
 const Message = require('../models/Message');
 const { textsFor } = require('../i18n');
 const { begin } = require('./assistant');
@@ -28,4 +28,11 @@ async function callWeek(user, from, to) {
   return opening(user, 'week', { facts: { week, week_before: before }, ...MENTOR });
 }
 
-module.exports = { callEvening, callWeek };
+// Пока открывается линия, он придумывает, с чего начать. В разговор эти слова попадут, только если на них ответят
+async function greet(user) {
+  const [last] = await Message.listLast(user.id, { take: 1 });
+  const facts = { how: 'live', ...(last && { minutes_since_talk: Math.round((Date.now() - last.createdAt) / 60000) }) };
+  return begin(user, 'live', { facts, effort: 'low', isUrgent: true, timeout: 5000 });
+}
+
+module.exports = { callEvening, callWeek, greet };

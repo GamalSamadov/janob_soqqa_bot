@@ -59,6 +59,7 @@ router.post('/chat/:id/undo', reply(chat.undoMessage));
 router.put('/chat/:id', chat.rewrite);
 router.post('/chat/speak', chat.readAloud);
 router.post('/live', chat.startLive);
+router.post('/live/hello', chat.sayHello);
 router.post('/live/state', chat.noteLive);
 
 module.exports = router;

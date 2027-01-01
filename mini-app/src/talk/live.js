@@ -8,10 +8,12 @@ import { openLine, openReader } from './line';
 const PAUSE = { live: 1.2, turns: 0.9 }; // секунд тишины до конца фразы. На живой линии конец обычно замечает сама OpenAI
 const HEARD_MS = 350; // столько после последнего звука помощник ещё «говорит»: между словами бывают паузы
 const TAIL_MS = 1500; // слова фразы доходят от OpenAI с опозданием
+const GREET_MS = 900; // столько ждём первых слов, когда линия уже открыта
 const IDLE_MS = 60 * 1000; // минута на линии стоит денег, даже если молчать
 const LONGEST_MS = 15 * 60 * 1000;
 const MOST_LINES = 3; // линия пропадает раз за разом — говорим по очереди
 
+const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const wordsOf = (text) => text.toLowerCase().match(/[\p{L}\d]+/gu) || [];
 
 // sound — звук, открытый нажатием. talk — действия чата. gender — каким голосом говорить. onDone(ответ) — фраза разобрана,
@@ -33,7 +35,8 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
   let delegations = []; // чего голос ждёт от нас
   let overheard = ''; // что OpenAI расслышала после последней отправленной фразы
   let said = ''; // последние слова помощника
-  let current = { said: '' }; // последняя фраза человека и то, что голос на неё ответил
+  let current = { said: '' }; // последняя фраза человека: said — что голос на неё ответил, before — фраза до неё
+  let greeting = ''; // чем помощник начал разговор, пока ему не ответили
   let held = null; // ответ, который ждёт, пока человек договорит
 
   const hearVoice = () => {
@@ -47,13 +50,26 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
     voice?.say(text, id);
   };
 
-  // Голос ответил сам, не дожидаясь нас: в чате должны остаться его слова. Все они известны, когда начата следующая фраза
-  const settle = (turn) => turn.isOver && turn.id && turn.said.trim() && talk.rewrite(turn.id, turn.said.trim());
+  // Голос часто отвечает сам, не дожидаясь нас, и раньше, чем мы заметим конец фразы. Поэтому его слова относятся к фразе с самого её начала
   const begin = () => {
-    current.isOver = true;
-    settle(current);
-    current = { said: '' };
+    current = { said: '', before: current };
     return current;
+  };
+  // id есть — в чате должны остаться его слова. Все они известны, когда сказана следующая фраза
+  const settle = (turn) => turn.isOver && turn.id && turn.said.trim() && talk.rewrite(turn.id, turn.said.trim());
+  const finish = (turn) => {
+    turn.isOver = true;
+    settle(turn);
+  };
+  // Это был стук, кашель или эхо: голос всё ещё отвечает на прежнюю фразу
+  const cancel = (turn) => {
+    turn.before.said += turn.said;
+    if (current === turn) {
+      current = turn.before;
+      current.isOver = false;
+    } else {
+      settle(turn.before);
+    }
   };
 
   const isBusy = () => working > 0 || phrases.isSpeaking();
@@ -79,9 +95,11 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
     }
   };
 
-  const answer = async (words) => {
-    const turn = begin();
+  const answer = async (words, turn = begin()) => {
     const waiting = held;
+    const hello = greeting && (turn.before.said.trim() || greeting); // голос поздоровался по-своему
+    greeting = '';
+    finish(turn.before);
     // микрофон мог услышать динамик: тогда это слова самого помощника, и ровно в том же порядке
     const own = spokeAt > phraseAt ? wordsOf(said).join(' ') : '';
     const isEcho = (text) => wordsOf(text).length > 3 && own.includes(wordsOf(text).join(' '));
@@ -89,8 +107,13 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
     overheard = '';
     sentAt = performance.now();
     working += 1;
-    const next = await talk.say({ ...words, spoken: !words.photo, aloud: true, live: true, isEcho });
-    if (next) onDone(next);
+    const next = await talk.say({ ...words, spoken: !words.photo, aloud: true, live: true, hello, isEcho });
+    if (next) {
+      onDone(next);
+    } else {
+      cancel(turn);
+      greeting ||= hello;
+    }
     while (!voice && !isOver) await ready; // линию могли потерять и открывать заново
     working -= 1;
     if (isOver) return;
@@ -117,16 +140,22 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
     if (!isOver && !isBusy() && delegations.length && overheard.trim()) answer({ text: overheard.trim() });
   }, 400);
 
+  let started; // фраза, которую человек сейчас говорит
   const phrases = phrasesOf({
     pause: () => (voice?.isLive === false ? PAUSE.turns : PAUSE.live),
     isTalkedOver: isVoiceHeard,
     onStart() {
       phraseAt = performance.now();
+      started = begin();
       voice?.hush();
     },
     onPhrase(frames) {
-      if (frames) answer({ wav: wavOf(frames, ear.rate) });
-      else if (held && voice) deliver(held);
+      if (frames) {
+        answer({ wav: wavOf(frames, ear.rate) }, started);
+        return;
+      }
+      cancel(started);
+      if (held && voice) deliver(held);
       else catchUp();
     },
   });
@@ -147,6 +176,16 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
     } else if (type === 'error') {
       note(`error ${error?.code || error?.type}`);
     }
+  };
+
+  // Первые слова он придумывает, пока открывается линия: в них то, что важно сегодня. Не успел — скажет готовые
+  const thought = request('POST', '/live/hello').then(({ hello }) => hello).catch(() => null);
+  const greet = async () => {
+    const hello = (lines === 1 && await Promise.race([thought, wait(GREET_MS)])) || voice?.hello || t.liveHello;
+    // заговорил раньше: здороваться уже поздно
+    if (isOver || isBusy()) return;
+    greeting = hello;
+    say(hello);
   };
 
   const connect = async (hello) => {
@@ -171,8 +210,7 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
     if (isOver) voice.close(); // закрыли, пока линия открывалась
     else if (hello) say(hello);
     else if (held) deliver(held);
-    // заговорил раньше, чем открылась линия: здороваться уже поздно
-    else if (!isBusy()) say(voice.hello || t.liveHello);
+    else if (!isBusy()) await greet();
   };
 
   let ear;
@@ -191,7 +229,7 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
     if (isOver) return;
     phrases.finish(); // недоговорённое тоже запишется, ответ придёт в чат
     isOver = true;
-    begin();
+    finish(current);
     clearInterval(watch);
     window.removeEventListener('pagehide', end);
     voice?.close();

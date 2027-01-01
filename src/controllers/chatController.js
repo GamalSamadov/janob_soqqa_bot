@@ -3,6 +3,7 @@
 const Message = require('../models/Message');
 const User = require('../models/User');
 const { hear } = require('../core/assistant');
+const { greet } = require('../core/calls');
 const { InputError } = require('../core/input');
 const { openLine, setState } = require('../core/live');
 const { speak } = require('../core/openai');
@@ -33,17 +34,18 @@ async function hearWords({ user, body }, res) {
   res.json({ text: await hear(user, body, { name: 'voice.wav' }) });
 }
 
-// photo — снимок целиком, его увидит ИИ. preview — уменьшенный, он останется в ленте
+// photo — снимок целиком, его увидит ИИ. preview — уменьшенный, он останется в ленте. hello — чем помощник начал живой разговор
 async function send(req) {
   const { user, body } = req;
   const text = String(body.text || '').trim().slice(0, MAX_TEXT);
   const photo = body.photo ? { full: dataUrl(readPicture(body.photo)), small: readPicture(body.preview) } : undefined;
   if (!text && !photo) throw new InputError('notHeard');
   const [spoken, aloud, live] = [body.spoken, body.aloud, body.live].map(Boolean);
-  const turn = await inTurn(user, () => talk(user, { text, spoken, aloud, live, photo, source: spoken ? 'voice' : 'app' }));
+  const hello = live ? String(body.hello || '').trim().slice(0, MAX_TEXT) : '';
+  const turn = await inTurn(user, () => talk(user, { text, hello, spoken, aloud, live, photo, source: spoken ? 'voice' : 'app' }));
   // словами можно поменять имя, язык и валюту: экран должен прийти уже с ними
   req.user = turn.user;
-  return { messages: [turn.heard, turn.answer].map(shape), matters: turn.matters };
+  return { messages: [turn.opening, turn.heard, turn.answer].filter(Boolean).map(shape), matters: turn.matters };
 }
 
 // Прежний разговор остаётся в базе, до него можно долистать
@@ -63,6 +65,11 @@ async function undoMessage({ user, params }) {
 // Линия живого разговора: телефон присылает предложение WebRTC, в ответ — то, что ответила OpenAI, и первые слова
 async function startLive({ user, body }, res) {
   res.json(await openLine(user, String(body.sdp || '')));
+}
+
+// Первые слова по делу: что сегодня за день и что уже записано
+async function sayHello({ user }, res) {
+  res.json({ hello: await greet(user) });
 }
 
 // Телефон рассказывает, соединилось ли: без этого не понять, почему у человека тишина
@@ -86,4 +93,4 @@ async function readAloud({ user, body }, res) {
   res.type('audio/mpeg').send(await speak(text, { voice: voiceOf(user), manner: MANNER, format: 'mp3' }));
 }
 
-module.exports = { list, hearWords, send, startNew, undoMessage, startLive, noteLive, rewrite, readAloud };
+module.exports = { list, hearWords, send, startNew, undoMessage, startLive, sayHello, noteLive, rewrite, readAloud };
