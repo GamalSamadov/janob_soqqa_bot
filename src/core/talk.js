@@ -9,7 +9,7 @@ const { listBatch, removeBatch } = require('./batch');
 const { BASE } = require('./currency');
 const { contextOf, receiptOf, reportData, reportOf } = require('./messages');
 const { AiError } = require('./openai');
-const { lookedStep, stepsOf } = require('./steps');
+const { lookedSteps, stepsOf } = require('./steps');
 
 // Столько снимков разбираем за один раз
 const MOST_PHOTOS = 30;
@@ -47,12 +47,12 @@ function resultOf({ reports, converted, frozen, problems, short }, t) {
 }
 
 // text — что сказал или написал человек. topic — о чём он рассказывает, см. TOPICS в assistant.js. also — как ту же фразу расслышала живая линия. spoken — сказал голосом. aloud — ответ прозвучит вслух, live — прямо в живом разговоре.
-// hello — с чего помощник сам начал разговор, если это первый ответ ему. photos — [{ full, small }]: снимки для ИИ и уменьшенные для разговора. batch — номер сообщения в боте, без него он берётся из разговора.
+// hello — с чего помощник сам начал разговор, если это первый ответ ему. photos — [{ full, small }]: снимки для ИИ и уменьшенные для разговора. links — ссылки, спрятанные под словами. batch — номер сообщения в боте, без него он берётся из разговора.
 // tell(steps) — показать, что он уже сделал, пока ответа ещё нет: каждый раз все шаги с начала, см. steps.js
 // Возвращает ответ (say) и всё, что по этим словам записано. matters — ответ стоит сказать, даже если голос уже откликнулся сам.
 // unfinished — в живом разговоре человек ещё не договорил: вслух отвечать рано, а если и записывать нечего, ответа (answer) нет вовсе.
 // warned — помощник сказал и о счёте OpenAI: low — денег там мало, unknown — спросил, сколько их
-async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = spoken, live = false, photos = [], batch, source = 'app', tell = () => {} }) {
+async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = spoken, live = false, photos = [], links, batch, source = 'app', tell = () => {} }) {
   // пока ждали очереди, прошлые слова могли поменять и имя, и язык
   const user = await User.findById(id);
   const opening = hello && await Message.create({ userId: id, role: 'assistant', text: hello, spoken: true });
@@ -63,15 +63,17 @@ async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = 
   let data;
   const onRead = (read) => {
     data = read;
-    tell([lookedStep(user, data, textsFor(user.language), photos.length)]);
+    tell(lookedSteps(user, data, textsFor(user.language), photos.length));
   };
-  const { actions, say, seen, matters, unfinished, warned, next } = await assistant.understand(user, text, { how, also, topic, photos: photos.map(({ full }) => full), before: heard.id, onRead }).catch(async (error) => {
+  const { actions, say, seen, pages = [], matters, unfinished, warned, next } = await assistant.understand(user, text, { how, also, topic, links, photos: photos.map(({ full }) => full), before: heard.id, onRead }).catch(async (error) => {
     // ответа не будет: эти слова ещё повторят
     await Message.remove(heard.id);
     if (opening) await Message.remove(opening.id);
     throw error;
   });
-  if (seen) await Message.update(heard.id, { seen });
+  // снимков и страниц потом не будет: в разговоре остаётся то, что на них было
+  const shown = [seen, ...pages.map(({ link, opened, title, about }) => `${link}: ${opened ? [title, about].join('. ') : 'не открылась'}`)].filter(Boolean);
+  if (shown.length) await Message.update(heard.id, { seen: shown.join('\n\n') });
   const done = await perform(user, actions, { source, batch: number });
   // язык могли поменять этими же словами
   const t = textsFor(done.user.language);
@@ -84,7 +86,7 @@ async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = 
   const receipt = receiptOf(context, made, done);
   // просто поговорили — показывать нечего
   const did = stepsOf(done, reports, context);
-  const steps = did.length ? [lookedStep(done.user, data, t, photos.length), ...did] : undefined;
+  const steps = did.length || pages.length ? [...lookedSteps(done.user, data, t, photos.length), ...did] : undefined;
   if (steps) tell(steps);
 
   const short = isAsked ? [] : shortOf(data.accounts, context.fresh.account);
@@ -100,7 +102,7 @@ async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = 
     userId: id, role: 'assistant', text: words, spoken: aloud, receipt: receipt.length ? receipt : undefined, steps, batch: isMade ? number : null,
   });
   const isTouched = receipt.length > 0;
-  return { ...done, opening, heard, answer, say: words, unfinished, warned, made, reports, t, isTouched, matters: Boolean(matters || topic || warned) || isTouched || Object.keys(result).length > 0 };
+  return { ...done, opening, heard, answer, say: words, unfinished, warned, made, reports, t, isTouched, matters: Boolean(matters || topic || warned) || pages.length > 0 || isTouched || Object.keys(result).length > 0 };
 }
 
 // Под ответом нажали кнопку, и записанное изменилось: в разговоре оно тоже должно быть новым

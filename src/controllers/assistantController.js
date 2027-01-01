@@ -8,6 +8,7 @@ const { hear } = require('../core/assistant');
 const { callEvening, callIdea, callWeek } = require('../core/calls');
 const { creditOf } = require('../core/credit');
 const { InputError } = require('../core/input');
+const { linksIn } = require('../core/links');
 const { HTML, appButton, e, keyboard, plain, reportText, savedMessage } = require('../core/messages');
 const { AiError, BILLING, speak } = require('../core/openai');
 const { MANNER, emptyVoice, voiceOf } = require('../core/persona');
@@ -78,8 +79,8 @@ async function whileBusy(ctx, action, work) {
   }
 }
 
-async function converse(ctx, { text, spoken = false, photos }) {
-  const { user, t, say, made, changed, removed, reports, isTouched, warned } = await talk(ctx.user, { text, spoken, photos, batch: ctx.batch, source: spoken ? 'voice' : 'bot' });
+async function converse(ctx, { text, spoken = false, photos, links }) {
+  const { user, t, say, made, changed, removed, reports, isTouched, warned } = await talk(ctx.user, { text, spoken, photos, links, batch: ctx.batch, source: spoken ? 'voice' : 'bot' });
   const [saved, extra] = isTouched ? await savedMessage({ user, t }, made, { changed, removed, told: true }) : [];
   const rest = [...reports.map((report) => reportText(report, user, t)), saved].filter(Boolean).join('\n\n');
   await tell(user, say, { rest, extra: warned === 'low' ? withRow(extra, topUpRow(t)) : extra, aloud: spoken });
@@ -99,11 +100,14 @@ async function explain(ctx, error, advice, { aloud = false } = {}) {
   await ctx.replyWithVoice(new InputFile(emptyVoice(user)), { caption: text, ...extra }).catch(() => ctx.reply(text, extra));
 }
 
+// Ссылки, спрятанные под словами: сами они в тексте не видны
+const hiddenLinks = ({ entities, caption_entities: captioned }) => (entities || captioned || []).flatMap(({ url = '' }) => linksIn(url)).map(({ link }) => link);
+
 // ИИ не ответил — понимаем сообщение по словам и суммам (byWords), как до него
 function onText(ctx, text, byWords) {
   return answer(ctx, 'typing', async () => {
     try {
-      await converse(ctx, { text });
+      await converse(ctx, { text, links: hiddenLinks(ctx.message) });
     } catch (error) {
       await explain(ctx, error, ctx.t.ai.simple);
       await byWords(ctx, text);
@@ -158,7 +162,7 @@ async function lookAt(ctx, messages) {
   }
   try {
     const text = messages.map(({ caption }) => caption).filter(Boolean).join('\n');
-    await converse(ctx, { text, photos: await openPhotos(messages) });
+    await converse(ctx, { text, links: messages.flatMap(hiddenLinks), photos: await openPhotos(messages) });
   } catch (error) {
     await explain(ctx, error, ctx.t.ai.again);
   }

@@ -64,8 +64,9 @@ function talkOf(app) {
     // Свои слова видны сразу. Ответ приходит вместе со свежими деньгами, вернётся он же, а если не вышло — null.
     // wav — сказанное голосом: сначала станет словами. aloud — ответ прозвучит вслух, live — прямо в живом разговоре:
     // там тишина и эхо (isEcho) не ошибка, их просто пропускаем. hello — чем он начал этот разговор, topic — о чём рассказывают, also() — как ту же фразу расслышала живая линия.
-    // photos — снимки: [{ photo, preview }], см. picture.js. onLost({ text, photos } или { wav }) — не дошло: сказанное не должно пропасть
-    say: async ({ text = '', wav, photos = [], spoken = Boolean(wav), aloud = false, live = false, hello, topic, isEcho = () => false, also = () => '', onLost }) => {
+    // photos — снимки: [{ photo, preview }], см. picture.js. onReading — открывает страницу по ссылке, ответ будет не сразу.
+    // onLost({ text, photos } или { wav }) — не дошло: сказанное не должно пропасть
+    say: async ({ text = '', wav, photos = [], spoken = Boolean(wav), aloud = false, live = false, hello, topic, isEcho = () => false, also = () => '', onReading, onLost }) => {
       const draft = { id: `draft-${drafts += 1}`, mine: true, text, spoken, photos: photos.map(({ preview }) => preview), receipt: [], steps: [] };
       set({ messages: [...feed.messages, draft], waiting: feed.waiting + 1 });
       const before = turn;
@@ -82,7 +83,10 @@ function talkOf(app) {
         set({ doing: [] });
         const reply = await app.current.change('POST', '/chat', { text: words, also: also(), topic, spoken, aloud, live, hello, photos }, {
           isQuiet: true,
-          onPart: ({ steps }) => set({ doing: steps }),
+          onPart({ steps }) {
+            set({ doing: steps });
+            if (steps.some(({ isNow }) => isNow)) onReading?.();
+          },
         });
         if (!reply) return lose({ text: words, photos });
         if (reply.messages.at(-1).receipt.length) vibrate('success'); // толчок — деньги записаны, а не просто ответ

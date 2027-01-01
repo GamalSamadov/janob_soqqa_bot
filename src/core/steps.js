@@ -17,15 +17,24 @@ const SETTINGS = {
   assistantVoice: isFemale,
 };
 
-// С чего начинается любой ответ: с чем он сверил эти слова. data — то, что он прочитал, см. dataOf в assistant.js, photos — сколько снимков посмотрел
-function lookedStep(user, { accounts, payments, debts, lent, goals, records }, t, photos) {
-  const counts = { photos, accounts: accounts.length, payments: payments.length, debts: debts.length + lent.length, goals: goals.length, records: records.length };
-  return { did: t.steps.did(isFemale(user)).looked, what: t.steps.looked(counts) };
-}
-
 // Запомнил целый рассказ — здесь хватит его начала: весь он в профиле
 const LONGEST = 120;
 const startOf = (text) => (text.length > LONGEST ? `${text.slice(0, LONGEST).replace(/[\s,;:.]+\S*$/, '')}…` : text);
+
+function pageStep({ site, opened, title }, verbs, t) {
+  if (opened === undefined) return { did: verbs.reads, what: site, isNow: true };
+  return opened ? { did: verbs.opened, what: startOf([site, title].filter(Boolean).join(': ')) } : { did: verbs.failed, what: t.steps.closed(site) };
+}
+
+// С чего начинается любой ответ: с чем он сверил эти слова и какие страницы открыл, isNow — ещё открывает. data — то, что он прочитал, см. understand в assistant.js, photos — сколько снимков посмотрел
+function lookedSteps(user, { accounts, payments, debts, lent, goals, records, pages = [] }, t, photos) {
+  const verbs = t.steps.did(isFemale(user));
+  const counts = { photos, accounts: accounts.length, payments: payments.length, debts: debts.length + lent.length, goals: goals.length, records: records.length };
+  return [
+    { did: verbs.looked, what: t.steps.looked(counts) },
+    ...pages.map((page) => pageStep(page, verbs, t)),
+  ];
+}
 
 // done — что вернул perform, reports — посчитанное по его вопросам, третьим — contextOf из messages.js.
 // Возвращает [{ did: 'Снял', what: '400 ₺: Продукты' }, …]
@@ -142,4 +151,4 @@ function stepsOf({ user, log }, reports, context) {
   return steps;
 }
 
-module.exports = { lookedStep, stepsOf };
+module.exports = { lookedSteps, stepsOf };

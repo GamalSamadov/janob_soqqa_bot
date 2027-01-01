@@ -258,6 +258,7 @@ label.quiet { position: relative; cursor: pointer; }
 
 .said { width: calc(100% - 30px); padding: 13px; border-radius: 18px 18px 18px 5px; background: var(--surface); }
 .said > p { overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.42; }
+.said a { color: inherit; text-underline-offset: 3px; }
 .photos { display: grid; grid-template-columns: repeat(var(--columns), 1fr); gap: 3px; width: 270px; max-width: 100%; overflow: hidden; border-radius: 14px; }
 .photos img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; object-position: top; }
 .photos:has(> :only-child) { width: auto; }

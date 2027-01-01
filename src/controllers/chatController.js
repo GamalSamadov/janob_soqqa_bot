@@ -17,9 +17,9 @@ const MAX_TEXT = 4000;
 
 const dataUrl = (image) => `data:image/jpeg;base64,${Buffer.from(image).toString('base64')}`;
 
-// Сообщение, каким его видит приложение. photo — для страницы, которую открыли ещё до выкладки: она знает только один снимок
+// Сообщение, каким его видит приложение
 const shape = ({ id, role, text, spoken, photos, receipt, steps, batch, undone }) => ({
-  id, mine: role === 'user', text, spoken, undone, photos: (photos || []).map(dataUrl), receipt: receipt || [], steps: steps || [], photo: photos?.[0] ? dataUrl(photos[0]) : null, canUndo: batch !== null && !undone,
+  id, mine: role === 'user', text, spoken, undone, photos: (photos || []).map(dataUrl), receipt: receipt || [], steps: steps || [], canUndo: batch !== null && !undone,
 });
 
 // С начала нынешнего разговора, а с until — прежние, до этого сообщения включительно. older — с какого продолжить дальше
@@ -49,7 +49,7 @@ const photosOf = (photos = []) => {
 async function send(req, tell) {
   const { user, body } = req;
   const text = textOf(body.text);
-  const photos = photosOf(body.photos || (body.photo ? [body] : [])); // так один снимок присылает прежняя страница
+  const photos = photosOf(body.photos);
   if (!text && !photos.length) throw new InputError('notHeard');
   const [spoken, aloud, live] = [body.spoken, body.aloud, body.live].map(Boolean);
   const [hello, also] = aloud ? [body.hello, body.also].map(textOf) : [];

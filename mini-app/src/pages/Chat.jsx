@@ -123,6 +123,22 @@ function Doing({ steps, isOpen, onToggle }) {
   );
 }
 
+// Ссылка нажимается, а длинная не растягивает сообщение
+const LINK = /(https?:\/\/[^\s<>"«»]*[^\s<>"«».,;:!?…)])/;
+const LONGEST_LINK = 42;
+const shortLink = (link) => {
+  const short = link.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
+  return short.length > LONGEST_LINK ? `${short.slice(0, LONGEST_LINK)}…` : short;
+};
+
+function Words({ text }) {
+  const open = (event) => {
+    event.preventDefault();
+    openLink(event.currentTarget.href);
+  };
+  return text.split(LINK).map((part, i) => (i % 2 ? <a key={i} href={part} onClick={open}>{shortLink(part)}</a> : part));
+}
+
 const MOST_COLUMNS = 5;
 
 function Said({ name, message: { id, mine, text, spoken, photos, receipt, steps, undone, canUndo }, isOpen, onUndo }) {
@@ -138,7 +154,7 @@ function Said({ name, message: { id, mine, text, spoken, photos, receipt, steps,
         </details>
       )}
       {photos.length > 0 && <div className="photos" style={{ '--columns': Math.min(MOST_COLUMNS, Math.ceil(Math.sqrt(photos.length))) }}>{photos.map((photo, i) => <img key={i} src={photo} alt={t.photo} />)}</div>}
-      {text ? <p>{text}</p> : photos.length === 0 && <p className="hearing" role="status" aria-label={t.thinking}><i /><i /><i /></p>}
+      {text ? <p><Words text={text} /></p> : photos.length === 0 && <p className="hearing" role="status" aria-label={t.thinking}><i /><i /><i /></p>}
       {receipt.length > 0 && (
         <div className={`receipt ${undone ? 'undone' : ''}`}>
           {receipt.map(({ what, lines }) => lines.map((line) => <small key={`${what}-${line}`}>{glued(what === 'saved' ? line : `${t.receipt[what]}: ${line}`)}</small>))}

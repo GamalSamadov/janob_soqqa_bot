@@ -10,6 +10,7 @@ const WORDS = {
 };
 const FAST = 2; // ответить быстрее стоит вдвое дороже
 const MINUTE = { heard: 0.0045, spoken: 0.0184, live: 0.05 };
+const SEARCH = 0.01; // поиск в интернете. Страницу по готовому адресу OpenAI открывает бесплатно
 // За линию OpenAI сразу берёт столько секунд, даже если её тут же закрыли
 const LINE_SECONDS = 15;
 
@@ -34,6 +35,8 @@ function spendWords(model, usage, isFast) {
   const usd = (read - cached - stored) * price.fresh + cached * price.cached + stored * price.stored + written * price.written;
   return spend((usd / 1e6) * (isFast ? FAST : 1));
 }
+
+const spendSearch = (times = 0) => spend(times * SEARCH);
 
 // what — heard, spoken или live
 const spendSound = (what, seconds = 0) => spend((seconds / 60) * MINUTE[what]);
@@ -88,4 +91,4 @@ async function creditOf({ timezone }) {
 // Сказал — теперь не скоро
 const told = ({ timezone }, about) => safely(Credit.save({ told: TELL[about](h.todayStr(timezone)) }));
 
-module.exports = { LINE_SECONDS, spendWords, spendSound, runOut, reset, topUp, creditOf, told };
+module.exports = { LINE_SECONDS, spendWords, spendSearch, spendSound, runOut, reset, topUp, creditOf, told };

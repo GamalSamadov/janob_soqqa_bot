@@ -70,20 +70,23 @@ async function transcribe(audio, { name = 'voice.ogg', prompt, ...options } = {}
   return text.trim();
 }
 
-// Ответ строго по схеме. photos — снимки, о которых речь. isUrgent — человек ждёт: отвечает быстрее, но вдвое дороже. У модели бывает несколько сообщений подряд, последнее слово — final_answer
-async function ask(system, user, schema, { model = TEXT_MODEL, effort = 'medium', isUrgent = false, photos = [], ...options } = {}) {
+// Ответ строго по схеме. photos — снимки, о которых речь. site — этот сайт модель может открыть сама. isUrgent — человек ждёт: отвечает быстрее, но вдвое дороже.
+// У модели бывает несколько сообщений подряд, последнее слово — final_answer
+async function ask(system, user, schema, { model = TEXT_MODEL, effort = 'medium', isUrgent = false, photos = [], site, ...options } = {}) {
   const images = photos.map((photo) => ({ type: 'input_image', image_url: photo, detail: 'high' }));
   const content = images.length ? [{ type: 'input_text', text: user }, ...images] : user;
-  const { status, output, usage, service_tier: tier } = await call('/responses', {
+  const { status, output, usage, service_tier: tier, tool_usage: tools } = await call('/responses', {
     model,
     input: [{ role: 'system', content: system }, { role: 'user', content }],
     reasoning: { effort },
     ...(isUrgent && { service_tier: 'fast' }),
+    ...(site && { tools: [{ type: 'web_search', search_context_size: 'low', filters: { allowed_domains: [site] } }], max_tool_calls: 3 }),
     text: { format: { type: 'json_schema', name: 'reply', strict: true, schema } },
     max_output_tokens: 16000,
     store: false,
   }, { timeout: 25000, ...options });
   await credit.spendWords(model, usage, tier === 'fast');
+  await credit.spendSearch(tools?.web_search?.num_requests);
   const messages = output.filter((item) => item.type === 'message');
   const final = messages.find((item) => item.phase === 'final_answer') || messages.at(-1);
   const text = final?.content.map((part) => part.text || '').join('');

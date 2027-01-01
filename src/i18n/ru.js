@@ -202,7 +202,7 @@ module.exports = {
         added: 'Добавил', changed: 'Исправил', removed: 'Удалил', marked: 'Отметил', shared: 'Отделил', counted: 'Посчитал', ordered: 'Расставил',
         remembered: 'Запомнил', forgot: 'Забыл', set: 'Поменял',
       };
-      return { ...Object.fromEntries(Object.entries(verbs).map(([key, verb]) => [key, isFemale ? `${verb}а` : verb])), now: 'Теперь', failed: 'Не вышло' };
+      return { ...Object.fromEntries(Object.entries(verbs).map(([key, verb]) => [key, isFemale ? `${verb}а` : verb])), now: 'Теперь', failed: 'Не вышло', reads: 'Читаю' };
     },
     looked({ photos, accounts, payments, debts, goals, records }) {
       const counts = [
@@ -211,6 +211,7 @@ module.exports = {
       ].filter(([count]) => count).map(([count, forms]) => `${count} ${plural(count, forms)}`);
       return counts.join(', ') || 'пока пусто';
     },
+    closed: (site) => `открыть ${site}`,
     outside: (line) => `мимо счетов: ${line}`,
     nowhere: 'мимо счетов',
     share: (who, money) => `чужую долю: ${who}, ${money}`,

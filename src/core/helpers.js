@@ -166,8 +166,9 @@ function extractAmount(chunk) {
   return { ...entry, note: text.replace(raw, ' ').replace(/[\s,.;:—-]+/g, ' ').trim() };
 }
 
+// Цифры в ссылке — не деньги
 function splitEntries(text) {
-  return normalizeText(text)
+  return normalizeText(text.replace(/https?:\/\/\S+/gi, ' '))
     .split(/\n|;|,(?!\d)/)
     .map((part) => part.trim())
     .filter(Boolean);

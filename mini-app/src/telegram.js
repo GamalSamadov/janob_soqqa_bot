@@ -64,8 +64,10 @@ export function onReturn(handler) {
 }
 
 // В обычном браузере, а не внутри Telegram: там человек обычно уже вошёл на сайт
+// Ссылки самого Telegram открываются в нём же, остальные — в браузере
 export function openLink(url) {
-  tg.openLink(url);
+  if (new URL(url).host === 't.me') tg.openTelegramLink(url);
+  else tg.openLink(url);
 }
 
 export function vibrate(type) {

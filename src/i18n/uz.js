@@ -211,12 +211,13 @@ module.exports = {
     did: () => ({
       looked: 'Ko‘rib chiqdim', opened: 'Ochdim', took: 'Yechdim', put: 'Qo‘ydim', wrote: 'Yozib qo‘ydim', froze: 'Ajratib qo‘ydim', unfroze: 'Muzdan chiqardim', moved: 'O‘tkazdim',
       added: 'Qo‘shdim', changed: 'Tuzatdim', removed: 'O‘chirdim', marked: 'Belgiladim', shared: 'Ajratdim', counted: 'Hisobladim', ordered: 'Tartibladim',
-      remembered: 'Eslab qoldim', forgot: 'Unutdim', set: 'O‘zgartirdim', now: 'Endi', failed: 'Bo‘lmadi',
+      remembered: 'Eslab qoldim', forgot: 'Unutdim', set: 'O‘zgartirdim', now: 'Endi', failed: 'Bo‘lmadi', reads: 'O‘qiyapman',
     }),
     looked({ photos, accounts, payments, debts, goals, records }) {
       const counts = [[photos, 'surat'], [accounts, 'hisob'], [payments, 'to‘lov'], [debts, 'qarz'], [goals, 'maqsad'], [records, 'yozuv']].filter(([count]) => count).map(([count, name]) => `${count} ta ${name}`);
       return counts.join(', ') || 'hozircha bo‘sh';
     },
+    closed: (site) => `${site} saytini ochish`,
     outside: (line) => `hisoblarga tegmasdan: ${line}`,
     nowhere: 'hisobsiz',
     share: (who, money) => `boshqaning ulushi: ${who}, ${money}`,

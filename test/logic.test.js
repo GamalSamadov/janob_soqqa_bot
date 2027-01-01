@@ -3,13 +3,17 @@ require('./env');
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const dns = require('node:dns');
 const h = require('../src/core/helpers');
 const { classifyAll, isBorrowing, isLending } = require('../src/core/classify');
 const { dueTasks } = require('../src/core/scheduler');
 const { CODES, CURRENCIES, convert, currencyOf } = require('../src/core/currency');
+const { linksIn, withoutLinks, readable } = require('../src/core/links');
 const { inWords } = require('../src/core/numerals');
 const { isCountry, placeOf, profileOf, countriesFor, currenciesFor } = require('../src/core/places');
 const { sign } = require('../src/core/s3');
+const { isSite, isOutside, readPage } = require('../src/core/web');
+const { serve } = require('./web');
 
 // Сравниваем только перечисленные поля
 function has(actual, expected) {
@@ -295,4 +299,86 @@ test('узбекские числа для голоса — словами', () 
   for (const [text, spoken] of Object.entries(words)) assert.equal(inWords(text), spoken);
   // остальные языки голос читает верно. Русская фраза с узбекским названием — русская
   for (const text of ['Записал 12 000 сум с карты «Yo‘l xarajati»', 'Got it, £200 for Mike', '400 lira yazdım, kartta 12 000 lira kaldı', 'Xo‘p, yozdim']) assert.equal(inWords(text), text);
+});
+
+// ── Ссылки ─────────────────────────────────────────────────────
+test('ссылки: находим в словах и отличаем от названий', () => {
+  const found = (text) => linksIn(text).map(({ link, isSure }) => `${isSure ? 'открыть' : 'может быть'} ${link}`);
+  assert.deepEqual(found('глянь (https://site.uz/a?b=1&c=2), и www.test.uz.'), ['открыть https://site.uz/a?b=1&c=2', 'открыть https://www.test.uz/']);
+  assert.deepEqual(found('https://ru.wikipedia.org/wiki/Sum_(valyuta).'), ['открыть https://ru.wikipedia.org/wiki/Sum_(valyuta)']);
+  assert.deepEqual(found('пост t.me/kanal/15'), ['открыть https://t.me/kanal/15']);
+  assert.deepEqual(found('мой сайт школа.рф/цены'), ['открыть https://xn--80atdl2c.xn--p1ai/%D1%86%D0%B5%D0%BD%D1%8B']);
+  // просто назвал: открывать ли, решит помощник
+  assert.deepEqual(found('заплатил на Booking.com 120 долларов'), ['может быть https://booking.com/']);
+  assert.deepEqual(found('saytim tikuv.uz’ni ko‘r'), ['может быть https://tikuv.uz/']);
+  for (const text of ['почта temur@gmail.com', 'купил колу.потом чай', 'обед 12.500 сум', 'домой.Завтра']) assert.deepEqual(found(text), [], text);
+  assert.deepEqual([withoutLinks('https://site.uz/a'), withoutLinks('смотри https://site.uz')], ['', 'смотри']);
+  // без ИИ цифры в ссылке — не деньги
+  has(h.parseEntries('наушники 1200 https://site.uz/p-98765?id=61'), [{ amount: 1200, note: 'наушники' }]);
+  assert.deepEqual(h.parseEntries('https://site.uz/item/12345'), []);
+});
+
+test('ссылки: посты Telegram и файлы Google читаем там, где они открыты', () => {
+  const table = 'https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWx';
+  assert.equal(readable('https://t.me/kanal/15?single'), 'https://t.me/kanal/15?embed=1&mode=tme');
+  assert.equal(readable('https://t.me/kanal'), 'https://t.me/s/kanal');
+  assert.equal(readable(`${table}/edit?gid=5#gid=5`), `${table}/export?format=csv&gid=5`);
+  assert.equal(readable(`${table}/edit?usp=sharing`), `${table}/export?format=csv`);
+  assert.equal(readable('https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWx/edit'), 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWx/export?format=txt');
+  for (const link of ['https://t.me/+AbCdEf', 'https://t.me/c/123/45', 'https://site.uz/']) assert.equal(readable(link), link);
+});
+
+test('страница: текст без разметки, а если её рисует браузер — слова из кода', async (t) => {
+  serve(t, {
+    'https://site.uz/kurs': `<!doctype html><title>Курсы шитья</title><meta name="description" content="Школа &amp; ателье"><meta name="viewport" content="width=device-width">
+      <script>var hidden = "не видно";</script><style>.a{}</style><noscript>включите JavaScript</noscript><script type="application/ld+json">{"price": "900000"}</script>
+      <div class="[&>li]:mt-2"><a href="/narx?x=1">Цены</a><a href="https://other.uz/">Чужое</a></div><p>Учим <b>шить</b> с нуля: группы по восемь человек, машины и ткань наши, а занятия три раза в неделю.
+      <table><tr><th>Курс</th><th>Цена</th></tr><tr><td>Полный</td><td>2&nbsp;400 000 сум</td></tr></table><p>${'Отзывы учеников. '.repeat(8)}`,
+    'https://app.uz/': '<title>Курсы</title><div id="root"></div><script type="module" src="/a.js"></script><script src="https://ads.example.com/b.js"></script>',
+    'https://app.uz/a.js': { type: 'text/javascript', body: 'var a="flex items-center gap-2",b=\'x\';j("h1",{children:"Gul bezash san\'ati"}),j(P,{price:"350 000 so‘m",d:"M12 2L2 7l10 5"})' },
+    'https://old.uz/': { type: 'text/html; charset=windows-1251', body: Buffer.from([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2]) },
+    'https://short.uz/x': { status: 302, location: 'https://site.uz/table.csv' },
+    'https://site.uz/table.csv': { type: 'text/csv', body: 'Имя,Оплата\nНаргиза,900000' },
+  });
+  const { text } = await readPage('https://site.uz/kurs');
+  assert.match(text, /^description: Школа & ателье\n\{"price": "900000"\}\n\nКурсы шитья\nЦены Чужое\nУчим шить с нуля: .*\nКурс \| Цена\nПолный \| 2 400 000 сум\nОтзывы/);
+  assert.match(text, /Другие страницы этого сайта:\nЦены: \/narx$/);
+  assert.doesNotMatch(text, /не видно|включите|viewport|mt-2/);
+  assert.deepEqual(await readPage('https://app.uz/'), { url: 'https://app.uz/', text: "Курсы\n\nGul bezash san'ati\n350 000 so‘m", isCode: true });
+  assert.equal((await readPage('https://old.uz/')).text, 'Привет');
+  assert.deepEqual(await readPage('https://short.uz/x'), { url: 'https://site.uz/table.csv', text: 'Имя,Оплата\nНаргиза,900000' });
+});
+
+test('страница: огромная и нарочно запутанная сервер не вешает', async (t) => {
+  serve(t, {
+    'https://long.uz/': `${' '.repeat(64 * 1024 - 3)}граница частей`,
+    'https://deep.uz/': `Начало${'<b>'.repeat(1024 * 1024)}`,
+    'https://meta.uz/': `${Array.from({ length: 40000 }, (_, i) => `<meta name="title${i}" content="${i} ${'а'.repeat(900)}">`).join('')}Слова`,
+  });
+  const startedAt = performance.now();
+  assert.equal((await readPage('https://long.uz/')).text, 'граница частей');
+  assert.match((await readPage('https://deep.uz/')).text, /^Начало<?$/); // остановились посреди тега
+  assert.ok((await readPage('https://meta.uz/')).text.length < 10000);
+  assert.ok(performance.now() - startedAt < 5000);
+});
+
+test('страница: внутрь сервера по ссылке не попасть', async (t) => {
+  const inside = ['127.0.0.1', '10.0.1.5', '172.17.0.2', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '255.255.255.255', '::1', '::ffff:10.0.0.1', 'fe80::1', 'fd00::2', '64:ff9b::a00:1', '2002:a00:1::', '2001:db8::1'];
+  const outside = ['104.21.5.5', '8.8.8.8', '172.32.0.1', '2606:4700::6810:84e5'];
+  const check = (address) => isOutside({ address, family: address.includes(':') ? 6 : 4 });
+  assert.deepEqual([...inside, ...outside].filter(check), outside);
+  const sites = (...links) => links.map((link) => isSite(new URL(link)));
+  assert.deepEqual(sites('https://site.uz/', 'http://site.uz:80/'), [true, true]);
+  assert.ok(!sites('http://localhost/', 'http://db/', 'http://2130706433/', 'http://0x7f.1/', 'http://127.0.0.1./', 'http://[::1]/', 'http://site.uz:5432/', 'https://a:b@site.uz/', 'ftp://site.uz/', 'file:///etc/passwd').some(Boolean));
+
+  // честный адрес переадресует внутрь: дальше не идём
+  const asked = serve(t, { 'https://trap.uz/': { status: 302, location: 'http://169.254.169.254/latest' }, 'https://loop.uz/': { status: 302, location: 'https://loop.uz/' } });
+  await assert.rejects(readPage('https://trap.uz/'), /не сайт/);
+  await assert.rejects(readPage('https://loop.uz/'), /переходов/);
+  assert.deepEqual([asked[0], asked.length], ['https://trap.uz/', 7]);
+});
+
+test('страница: имя сайта указывает внутрь сервера — не соединяемся', async (t) => {
+  t.mock.method(dns, 'lookup', (host, options, done) => done(null, [{ address: '8.8.8.8', family: 4 }, { address: '10.0.0.7', family: 4 }]));
+  await assert.rejects(readPage('https://inside.example.com/'), /не из интернета/);
 });
