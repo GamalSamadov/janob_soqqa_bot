@@ -27,6 +27,9 @@ const REMOVERS = {
 const isIncome = (tx) => tx.kind === 'income' && isIncoming(tx) && Boolean(tx.accountId);
 
 const isNamed = (value) => value !== null && value !== undefined;
+// «Расход», «xarajat» — не название: своей категории из такого слова не заводим, для этого есть общая
+const NAMELESS = /^(расход|трат[аыу]|затрат|платеж|оплат|друго|проч|разн|доход|приход|поступлени|деньг|xarajat|chiqim|sarf|to['‘ʻ’]?lov|harcama|boshqa|daromad|kirim|pul)[a-zа-яё'‘ʻ’]*$/i;
+const OTHERS = { income: 'Другие доходы', vital: 'Другое', extra: 'Другое' };
 const named = (fields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => isNamed(value)));
 
 // Взятое или данное сейчас модель бывает записывает дважды: новым долгом и ещё записью о нём. Оставляем долг, деньги по нему запишутся сами
@@ -65,7 +68,13 @@ async function perform(user, actions, options) {
 
   // К чему относится запись. Модель могла назвать не ту группу: категория знает свою точнее
   const targetOf = async ({ kind, target, title }) => {
-    if (!isNamed(target)) return { kind, title };
+    if (!isNamed(target)) {
+      const name = title?.trim().toLowerCase() || 'расход';
+      // «Xaridlar» — это общая «Покупки»: в базе она названа по-русски
+      const shared = OTHERS[kind] && (NAMELESS.test(name) ? OTHERS[kind] : Object.keys(t.names).find((key) => t.names[key].toLowerCase() === name));
+      const category = shared && await Category.findShared(shared);
+      return category ? { kind: category.kind, categoryId: category.id } : { kind, title };
+    }
     const { letter, id } = parse(target);
     if (!FIELDS[letter]) throw new InputError('category', 404);
     if (letter === 'c') {

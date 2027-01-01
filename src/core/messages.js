@@ -217,7 +217,10 @@ async function savedMessage({ user, t }, made, { changed = [], removed = [], tol
   const isTouched = ({ id }) => all.some(([name, row]) => (name === 'account' ? row.id === id : [row.accountId, row.fromId, row.toId].includes(id)));
   const touched = accounts.filter(isTouched);
 
-  const paid = (made.record || []).filter((tx) => tx.payment).map(({ payment, paymentDue }) => t.next(e(payment.title), h.nextDue(paymentDue, payment.period, payment.dueDay)));
+  const paid = (made.record || []).filter((tx) => tx.payment).flatMap(({ payment, paymentDue }) => {
+    const next = h.nextDue(paymentDue, payment.period, payment.dueDay);
+    return next ? [t.next(e(payment.title), next)] : [];
+  });
   const owed = debtsLeft(debts.filter(({ id }) => !(made.debt || []).some((debt) => debt.id === id)), records, t);
   const only = accounts.length === 1 && records.length && accounts[0];
   const left = only ? [`${t.left}: <b>${t.money(only.balance, only.currency)}</b>`] : touched.map((account) => accountLine(account, t));

@@ -330,6 +330,48 @@ test('одно не получилось — остальное записано
   assert.deepEqual(textsOf(await say(me.id, 'удали кофе')), ['Удалил. Запись не найдена']);
 });
 
+test('валюта вокруг него, второе распознавание и траты без названия', async () => {
+  const me = await owner({ title: 'Visa', currency: 'USD', balance: 1000 });
+  let seen;
+  brain = (data, text) => { seen = { data, text }; return {}; };
+  const around = async (timezone, body = {}) => {
+    await me.get('/state', { 'X-Timezone': timezone });
+    await prisma.user.update({ where: { telegramId: BigInt(me.id) }, data: { timezone } });
+    await say(me.id, 'такси 400');
+    return [seen.data.country, seen.data.prices_in];
+  };
+  assert.deepEqual(await around('Europe/Istanbul'), ['TR', 'TRY']);
+  assert.deepEqual(await around(TZ), ['UZ', 'UZS']);
+  // в этой стране свои деньги: судим по тому, чем он платил в последние дни
+  await me.post('/records', { kind: 'extra', title: 'Кофе', amount: 4, currency: 'USD' });
+  assert.deepEqual(await around('Asia/Dubai'), ['AE', 'USD']);
+
+  // живая линия расслышала ту же фразу по-своему: видны обе
+  const live = { spoken: true, aloud: true, live: true };
+  await me.post('/chat', { text: 'супермаркет 400', also: 'супермаркет 400 лир', ...live });
+  assert.equal(seen.text, 'супермаркет 400\n\nВторой вариант той же фразы:\nсупермаркет 400 лир');
+  await me.post('/chat', { text: 'супермаркет 400 лир', also: 'супермаркет 400 лир', ...live });
+  assert.equal(seen.text, 'супермаркет 400 лир');
+
+  // «Расход» и «xarajat» — не название: такой категории не заводим
+  brain = () => ({
+    actions: [
+      act('record', { kind: 'extra', title: 'Xarajat', amount: 2, currency: 'USD', date: today }),
+      act('record', { kind: 'vital', title: 'расходы', amount: 3, currency: 'USD', date: today }),
+      act('record', { kind: 'vital', amount: 4, currency: 'USD', date: today }),
+      act('record', { kind: 'income', title: 'Доход', amount: 5, currency: 'USD', date: today }),
+      act('record', { kind: 'extra', title: 'Траттория', amount: 6, currency: 'USD', date: today }),
+    ],
+    say: 'Записал. А на что?',
+  });
+  await say(me.id, 'потратил');
+  const titles = async () => (await me.state()).month.items.slice(0, 5).map(({ title, value }) => [value, title]).sort(([a], [b]) => a - b);
+  assert.deepEqual(await titles(), [[2, 'Другое'], [3, 'Другое'], [4, 'Другое'], [5, 'Другие доходы'], [6, 'Траттория']]);
+  brain = ({ records }) => ({ actions: [act('change_record', { id: records.find(({ amount }) => amount === 3).id, title: 'Мойка' })], say: 'Понял' });
+  await say(me.id, 'три на мойку');
+  assert.deepEqual((await titles())[1], [3, 'Мойка']);
+});
+
 test('цели: сам замораживает часть дохода, важность меняет словами, разморозка и покупка', async () => {
   const me = await owner({ title: 'Visa', currency: 'USD', balance: 1000 }, { title: 'Наличные', currency: 'USD' });
   await me.post('/goals', { title: 'MacBook', amount: 1500, currency: 'USD' });

@@ -140,7 +140,7 @@ model Category {
   @@index([userId])
 }
 
-// Регулярный платёж: аренда, школа, подписки
+// Платёж, который ещё предстоит: аренда, школа, подписки, а бывает и один раз — ремонт, штраф
 model Payment {
   id           Int           @id @default(autoincrement())
   userId       Int
@@ -150,7 +150,7 @@ model Payment {
   currency     String        @default("UZS")
   accountId    Int? // с какого счёта платим; null — с основного
   account      Account?      @relation(fields: [accountId], references: [id], onDelete: SetNull)
-  period       String        @default("month") // week | month | quarter | year
+  period       String        @default("month") // once | week | month | quarter | year
   dueDay       Int // число месяца: 31-е в феврале станет 28-м, а в марте снова 31-м
   nextDue      String // YYYY-MM-DD
   auto         Boolean       @default(false) // списывается само: записываем расход без напоминаний

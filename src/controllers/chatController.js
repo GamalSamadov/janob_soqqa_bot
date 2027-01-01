@@ -34,15 +34,18 @@ async function hearWords({ user, body }, res) {
   res.json({ text: await hear(user, body, { name: 'voice.wav' }) });
 }
 
-// photo — снимок целиком, его увидит ИИ. preview — уменьшенный, он останется в ленте. hello — чем помощник начал живой разговор
+const textOf = (value) => String(value || '').trim().slice(0, MAX_TEXT);
+
+// photo — снимок целиком, его увидит ИИ. preview — уменьшенный, он останется в ленте. hello — чем помощник начал живой разговор,
+// also — как эти же слова расслышала OpenAI на живой линии
 async function send(req) {
   const { user, body } = req;
-  const text = String(body.text || '').trim().slice(0, MAX_TEXT);
+  const text = textOf(body.text);
   const photo = body.photo ? { full: dataUrl(readPicture(body.photo)), small: readPicture(body.preview) } : undefined;
   if (!text && !photo) throw new InputError('notHeard');
   const [spoken, aloud, live] = [body.spoken, body.aloud, body.live].map(Boolean);
-  const hello = live ? String(body.hello || '').trim().slice(0, MAX_TEXT) : '';
-  const turn = await inTurn(user, () => talk(user, { text, hello, spoken, aloud, live, photo, source: spoken ? 'voice' : 'app' }));
+  const [hello, also] = live ? [body.hello, body.also].map(textOf) : [];
+  const turn = await inTurn(user, () => talk(user, { text, also, hello, spoken, aloud, live, photo, source: spoken ? 'voice' : 'app' }));
   // словами можно поменять имя, язык и валюту: экран должен прийти уже с ними
   req.user = turn.user;
   return { messages: [turn.opening, turn.heard, turn.answer].filter(Boolean).map(shape), matters: turn.matters };
@@ -80,7 +83,7 @@ function noteLive({ body }, res) {
 
 // Голос ответил сам, не дожидаясь разбора: в разговоре должно остаться то, что он сказал
 async function rewrite({ user, params, body }, res) {
-  const text = String(body.text || '').trim().slice(0, MAX_TEXT);
+  const text = textOf(body.text);
   const message = await Message.find(user.id, Number(params.id) || 0);
   if (!message?.spoken || message.role !== 'assistant' || !text) throw new InputError('record', 404);
   res.json({ messages: [shape(await Message.update(message.id, { text }))] });
@@ -88,7 +91,7 @@ async function rewrite({ user, params, body }, res) {
 
 // Тем же голосом, но без живой линии: когда она не открылась
 async function readAloud({ user, body }, res) {
-  const text = String(body.text || '').trim().slice(0, MAX_TEXT);
+  const text = textOf(body.text);
   if (!text) throw new InputError('notHeard');
   res.type('audio/mpeg').send(await speak(text, { voice: voiceOf(user), manner: MANNER, format: 'mp3' }));
 }

@@ -132,7 +132,7 @@ export default {
   howMuch: 'Сколько',
   nextPayment: 'Следующий платёж',
   howOften: 'Как часто',
-  periods: { week: 'Неделя', month: 'Месяц', quarter: 'Квартал', year: 'Год' },
+  periods: { once: 'Один раз', week: 'Неделя', month: 'Месяц', quarter: 'Квартал', year: 'Год' },
   ideas: 'Подсказки',
   rent: 'Аренда дома',
   carRent: 'Аренда машины',

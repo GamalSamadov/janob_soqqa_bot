@@ -1,4 +1,4 @@
-// Всё, что меняет деньги: записи, оплата регулярных платежей, цели, долги.
+// Всё, что меняет деньги: записи, оплата платежей, цели, долги.
 // Счета и переводы — в accounts.js, сами долги — в debts.js
 const { prisma } = require('../database/connection');
 const Account = require('../models/Account');
@@ -18,11 +18,13 @@ function atomic(db, work) {
 }
 
 // ── Сроки платежей ─────────────────────────────────────────────
-// Срок закрываем, только если он ещё открыт: двойное нажатие или параллельный запуск не запишут оплату дважды
+// Срок закрываем, только если он ещё открыт: двойное нажатие или параллельный запуск не запишут оплату дважды.
+// Платёж на один раз после этого больше не ждёт
 async function closeDue(db, payment, due) {
+  const next = h.nextDue(due, payment.period, payment.dueDay);
   const { count } = await db.payment.updateMany({
     where: { id: payment.id, isActive: true, nextDue: due },
-    data: { nextDue: h.nextDue(due, payment.period, payment.dueDay) },
+    data: next ? { nextDue: next } : { isActive: false },
   });
   return count > 0;
 }
@@ -30,9 +32,10 @@ async function closeDue(db, payment, due) {
 async function reopenDue(db, { payment, paymentDue }) {
   // Автосписание заново не открываем: оно тут же записалось бы ещё раз
   if (!payment || payment.auto || !paymentDue) return;
+  const next = h.nextDue(paymentDue, payment.period, payment.dueDay);
   await db.payment.updateMany({
-    where: { id: payment.id, nextDue: h.nextDue(paymentDue, payment.period, payment.dueDay) },
-    data: { nextDue: paymentDue },
+    where: { id: payment.id, nextDue: next || paymentDue },
+    data: next ? { nextDue: paymentDue } : { isActive: true },
   });
 }
 
@@ -247,7 +250,7 @@ function moveTo(user, ids, accountId, options = {}) {
   });
 }
 
-// ── Регулярные платежи ─────────────────────────────────────────
+// ── Платежи ────────────────────────────────────────────────────
 function pay(user, payment, { due, accountId }, options) {
   const { id, amount, currency } = payment;
   return record(user, { kind: 'fixed', paymentId: id, due, accountId, amount, currency }, options);
@@ -269,7 +272,7 @@ async function settleAuto(user) {
   });
   for (const payment of payments) {
     const { id, amount, currency, accountId } = payment;
-    for (let due = payment.nextDue; due <= today; due = h.nextDue(due, payment.period, payment.dueDay)) {
+    for (let due = payment.nextDue; due && due <= today; due = h.nextDue(due, payment.period, payment.dueDay)) {
       await prisma.$transaction(async (db) => {
         if (!(await closeDue(db, payment, due))) return;
         await recordOwn(db, user, { kind: 'fixed', amount, currency, accountId }, { paymentId: id, paymentDue: due, date: due, source: 'auto' });

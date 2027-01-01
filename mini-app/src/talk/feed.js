@@ -58,8 +58,8 @@ function talkOf(app) {
 
     // Свои слова видны сразу. Ответ приходит вместе со свежими деньгами, вернётся он же, а если не вышло — null.
     // wav — сказанное голосом: сначала станет словами. aloud — ответ прозвучит вслух, live — прямо в живом разговоре:
-    // там тишина и эхо (isEcho) не ошибка, их просто пропускаем. hello — чем он начал живой разговор
-    say: async ({ text = '', wav, photo, preview, spoken = Boolean(wav), aloud = false, live = false, hello, isEcho = () => false }) => {
+    // там тишина и эхо (isEcho) не ошибка, их просто пропускаем. hello — чем он начал живой разговор, also() — как ту же фразу расслышала живая линия
+    say: async ({ text = '', wav, photo, preview, spoken = Boolean(wav), aloud = false, live = false, hello, isEcho = () => false, also = () => '' }) => {
       const draft = { id: `draft-${drafts += 1}`, mine: true, text, spoken, photo: preview, receipt: [] };
       set({ messages: [...feed.messages, draft], waiting: feed.waiting + 1 });
       const before = turn;
@@ -68,7 +68,7 @@ function talkOf(app) {
         await before;
         if (words === null || (wav && isEcho(words))) return null;
         if (wav) swap(draft.id, [{ ...draft, text: words }]);
-        const reply = await app.current.change('POST', '/chat', { text: words, spoken, aloud, live, hello, photo, preview }, true);
+        const reply = await app.current.change('POST', '/chat', { text: words, also: also(), spoken, aloud, live, hello, photo, preview }, true);
         if (reply?.messages.at(-1).receipt.length) vibrate('success'); // толчок — деньги записаны, а не просто ответ
         return reply;
       })();

@@ -21,6 +21,11 @@ function findById(id) {
   return prisma.category.findUnique({ where: { id } });
 }
 
+// Общая для всех: её имя в базе всегда по-русски
+function findShared(name) {
+  return prisma.category.findFirst({ where: { userId: null, name, isActive: true } });
+}
+
 function create(data) {
   return prisma.category.create({ data });
 }
@@ -29,4 +34,4 @@ function remove(id) {
   return prisma.category.delete({ where: { id } });
 }
 
-module.exports = { listFor, listAll, findById, create, remove };
+module.exports = { listFor, listAll, findById, findShared, create, remove };

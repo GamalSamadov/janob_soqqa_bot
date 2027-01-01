@@ -5,7 +5,7 @@ import { t } from '../i18n';
 import { levelOf, listen, openMicrophone, phrasesOf, wavOf } from './ear';
 import { openLine, openReader } from './line';
 
-const PAUSE = { live: 1.2, turns: 0.9 }; // секунд тишины до конца фразы. На живой линии конец обычно замечает сама OpenAI
+const PAUSE = { live: 1.8, turns: 0.9 }; // секунд тишины до конца фразы: он бывает задумается. На живой линии конец обычно замечает сама OpenAI
 const HEARD_MS = 350; // столько после последнего звука помощник ещё «говорит»: между словами бывают паузы
 const TAIL_MS = 1500; // слова фразы доходят от OpenAI с опозданием
 const GREET_MS = 900; // столько ждём первых слов, когда линия уже открыта
@@ -49,7 +49,7 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
   let overheard = ''; // что OpenAI расслышала после последней отправленной фразы
   let said = ''; // последние слова помощника
   let latest = ''; // последний ответ сервера
-  let current = { said: '' }; // последняя фраза человека: said — что голос на неё ответил, before — фраза до неё
+  let current = { said: '', heard: '' }; // последняя фраза человека: heard — как её расслышала OpenAI, said — что голос на неё ответил, before — фраза до неё
   let greeting = ''; // чем помощник начал разговор, пока ему не ответили
   let held = null; // ответ, который ждёт, пока человек договорит
 
@@ -69,7 +69,7 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
 
   // Голос часто отвечает сам, не дожидаясь нас, и раньше, чем мы заметим конец фразы. Поэтому его слова относятся к фразе с самого её начала
   const begin = () => {
-    current = { said: '', before: current };
+    current = { said: '', heard: '', before: current };
     return current;
   };
   // id есть — в чате должны остаться его слова. Все они известны, когда сказана следующая фраза
@@ -81,6 +81,7 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
   // Это был стук, кашель или эхо: голос всё ещё отвечает на прежнюю фразу
   const cancel = (turn) => {
     turn.before.said += turn.said;
+    turn.before.heard += turn.heard;
     if (current === turn) {
       current = turn.before;
       current.isOver = false;
@@ -125,7 +126,7 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
     overheard = '';
     sentAt = performance.now();
     working += 1;
-    const next = await talk.say({ ...words, spoken: !words.photo, aloud: true, live: true, hello, isEcho });
+    const next = await talk.say({ ...words, spoken: !words.photo, aloud: true, live: true, hello, isEcho, also: () => (words.wav ? turn.heard.trim() : '') });
     if (next) {
       if (words.wav) noteOnce('ear');
       onDone(next);
@@ -194,6 +195,7 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
       said = (said + delta).slice(-400);
     } else if (type === 'session.input_transcript.delta') {
       noteOnce('words');
+      current.heard += delta;
       if (performance.now() - sentAt > TAIL_MS) overheard += delta;
     } else if (type === 'session.delegation.created') {
       delegations.push(delegation.id);

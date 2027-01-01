@@ -124,7 +124,7 @@ export default {
   howMuch: 'Qancha',
   nextPayment: 'Keyingi to‘lov',
   howOften: 'Qancha vaqtda bir',
-  periods: { week: 'Hafta', month: 'Oy', quarter: 'Chorak', year: 'Yil' },
+  periods: { once: 'Bir marta', week: 'Hafta', month: 'Oy', quarter: 'Chorak', year: 'Yil' },
   ideas: 'Maslahatlar',
   rent: 'Uy ijarasi',
   carRent: 'Mashina ijarasi',

@@ -335,6 +335,33 @@ test('платёж: оплата, повтор, отмена, правка', asy
   assert.equal((await me.put(`/records/${state.month.items[0].id}`, { kind: 'fixed', paymentId: payment.id, amount: 5 })).status, 200);
 });
 
+test('платёж на один раз: оплатили — больше не ждёт, удалили оплату — ждёт снова', async () => {
+  const me = person();
+  await open(me, { title: 'Uzcard', balance: 9000000 });
+  const [{ id, period }] = (await me.post('/payments', { title: 'Ремонт', amount: 900000, period: 'once', nextDue: today })).body.payments;
+  assert.equal(period, 'once');
+  const answers = await Promise.all([1, 2].map(() => me.post(`/payments/${id}/pay`, { due: today })));
+  assert.deepEqual(answers.map(({ status }) => status).sort(), [200, 409]);
+  let state = await me.state();
+  assert.deepEqual([state.payments.length, state.month.sums.fixed, state.month.items[0].title], [0, 900000, 'Ремонт']);
+  await me.del(`/records/${state.month.items[0].id}`);
+  state = await me.state();
+  assert.deepEqual([state.payments[0].nextDue, balances(state).Uzcard], [today, 9000000]);
+
+  // о следующем разе бот не говорит: его не будет
+  const [reply] = await say(me.id, 'Ремонт 900 000');
+  assert.match(reply.text, /Ремонт: −900 000 сум/);
+  assert.doesNotMatch(reply.text, /следующий платёж/);
+  assert.equal((await me.state()).payments.length, 0);
+
+  // само спишется тоже только один раз
+  const [{ id: auto }] = (await me.post('/payments', { title: 'Домен', amount: 12000, period: 'once', nextDue: h.addDays(today, 1), auto: true })).body.payments;
+  await prisma.payment.update({ where: { id: auto }, data: { nextDue: h.addDays(today, -14) } });
+  await Promise.all([me.state(), me.state()]);
+  assert.equal(await prisma.transaction.count({ where: { paymentId: auto } }), 1);
+  assert.equal((await me.state()).payments.length, 0);
+});
+
 test('правка платежа не сдвигает 31-е число', async () => {
   const me = person();
   await me.post('/payments', { ...pay, nextDue: '2027-01-31' });

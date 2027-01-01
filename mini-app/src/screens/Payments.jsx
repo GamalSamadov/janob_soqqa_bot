@@ -7,7 +7,7 @@ import { t } from '../i18n';
 import { Amount, Empty, Header, RoundButton, Total } from '../ui';
 import { PaidFrom, usePay } from '../usePay';
 
-const TIMES_A_MONTH = { week: 52 / 12, month: 1, quarter: 1 / 3, year: 1 / 12 };
+const TIMES_A_MONTH = { once: 0, week: 52 / 12, month: 1, quarter: 1 / 3, year: 1 / 12 };
 
 export default function Payments() {
   const { state, busy, open } = useApp();
@@ -25,7 +25,7 @@ export default function Payments() {
         <Empty text={t.paymentsEmpty} action={t.addPayment} onAction={() => open('payment')} />
       ) : (
         <>
-          <p className="total"><Total value={monthly} before={foreign ? '≈ ' : ''} /> <small>{t.perMonth}</small></p>
+          {monthly > 0 && <p className="total"><Total value={monthly} before={foreign ? '≈ ' : ''} /> <small>{t.perMonth}</small></p>}
           <section className="card">
             {payments.map((payment) => (
               <Fragment key={payment.id}>

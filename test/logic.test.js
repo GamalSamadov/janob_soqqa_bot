@@ -7,6 +7,7 @@ const h = require('../src/core/helpers');
 const { classifyAll, isBorrowing, isLending } = require('../src/core/classify');
 const { dueTasks } = require('../src/core/scheduler');
 const { convert } = require('../src/core/currency');
+const { placeOf } = require('../src/core/places');
 const { sign } = require('../src/core/s3');
 
 // Сравниваем только перечисленные поля
@@ -23,6 +24,14 @@ test('срок платежа: 31-е число переживает корот�
   assert.equal(h.nextDue('2026-11-30', 'quarter', 30), '2027-02-28');
   assert.equal(h.nextDue('2028-02-29', 'year', 29), '2029-02-28');
   assert.equal(h.nextDue('2026-12-28', 'week', 28), '2027-01-04');
+  assert.equal(h.nextDue('2026-12-28', 'once', 28), null);
+});
+
+test('где человек: страна и её деньги по часовому поясу телефона', () => {
+  const places = ['Europe/Istanbul', 'Asia/Samarkand', 'Europe/Kyiv', 'Europe/Kiev', 'Europe/Berlin', 'America/Chicago', 'Asia/Dubai', 'UTC'].map((timezone) => placeOf({ timezone }));
+  assert.deepEqual(places.map(({ country, currency }) => [country, currency]), [
+    ['TR', 'TRY'], ['UZ', 'UZS'], ['UA', 'UAH'], ['UA', 'UAH'], ['DE', 'EUR'], ['US', 'USD'], ['AE', null], [null, null],
+  ]);
 });
 
 test('деньги: у каждой валюты свои копейки', () => {

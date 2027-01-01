@@ -75,12 +75,14 @@ function weekday(day) {
   return parseDay(day).getUTCDay();
 }
 
-// ── Сроки регулярных платежей ──
+// ── Сроки платежей ──
 const PERIOD_MONTHS = { month: 1, quarter: 3, year: 12 };
-const PERIODS = ['week', ...Object.keys(PERIOD_MONTHS)];
+const PERIODS = ['once', 'week', ...Object.keys(PERIOD_MONTHS)];
 
-// dueDay — число, на которое назначен платёж: после короткого месяца срок возвращается на него
+// dueDay — число, на которое назначен платёж: после короткого месяца срок возвращается на него.
+// null — платили один раз, следующего срока нет
 function nextDue(day, period, dueDay) {
+  if (period === 'once') return null;
   if (period === 'week') return addDays(day, 7);
   const date = parseDay(monthStart(day));
   date.setUTCMonth(date.getUTCMonth() + PERIOD_MONTHS[period]);

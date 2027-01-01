@@ -168,7 +168,7 @@ module.exports = {
     goal: (title, money) => `«${title}» maqsadi: ${money}`,
     bought: (title) => `Sotib olindi: ${title}`,
   },
-  periods: { week: 'har hafta', month: 'har oy', quarter: 'har chorakda', year: 'har yili' },
+  periods: { once: 'bir marta', week: 'har hafta', month: 'har oy', quarter: 'har chorakda', year: 'har yili' },
   gone: 'Bu yozuvlar allaqachon o‘chirilgan.',
   next: (title, date) => `${title}, keyingi to‘lov: ${day(date)}`,
   whatIsIt: (money) => `${money}. Bu nima?`,

@@ -155,7 +155,7 @@ module.exports = {
     goal: (title, money) => `Цель «${title}»: ${money}`,
     bought: (title) => `Куплено: ${title}`,
   },
-  periods: { week: 'каждую неделю', month: 'каждый месяц', quarter: 'каждый квартал', year: 'каждый год' },
+  periods: { once: 'один раз', week: 'каждую неделю', month: 'каждый месяц', quarter: 'каждый квартал', year: 'каждый год' },
   gone: 'Эти записи уже удалены.',
   next: (title, date) => `${title}, следующий платёж: ${day(date)}`,
   whatIsIt: (money) => `${money}. Что это?`,

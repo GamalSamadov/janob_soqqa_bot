@@ -17,7 +17,7 @@ const sumOf = (list, value) => list.reduce((sum, item) => sum + value(item), 0);
 // Сколько раз платёж подойдёт до этого дня. Просроченный тоже ждёт денег
 function timesUntil({ nextDue, period, dueDay }, until) {
   let times = 0;
-  for (let due = nextDue; due <= until; due = h.nextDue(due, period, dueDay)) times += 1;
+  for (let due = nextDue; due && due <= until; due = h.nextDue(due, period, dueDay)) times += 1;
   return times;
 }
 
