@@ -107,7 +107,8 @@ test('голосовое: понять, записать, ответить го�
   assert.deepEqual([seen.text, seen.data.how], [heard, 'voice']);
   assert.deepEqual(seen.data.accounts.map(({ title, balance }) => [title, balance]), [['Uzcard', 1000000], ['Humo', 0]]);
   assert.deepEqual([seen.data.debts[0].title, seen.data.debts[0].left], ['Акмаль', 500]);
-  assert.equal(JSON.parse(understanding.body).store, false);
+  const { store, service_tier: tier } = JSON.parse(understanding.body);
+  assert.deepEqual([store, tier], [false, 'fast']);
   // ответ: его же словами, мужским голосом
   const { voice: who, input, response_format: format } = JSON.parse(speaking.body);
   assert.deepEqual([who, input, format, reply.aloud], ['cedar', 'Записал <оба>. На какую карту?', 'opus', true]);
@@ -583,7 +584,9 @@ test('раз в неделю: отчёт голосом, советы модел
   assert.deepEqual([method, rest.length], ['sendVoice', 0]);
   assert.match(text, /^Ты в минусе на тридцать долларов\n\n<b>Неделя: .*<\/b>\n\nДоход: <b>100 \$<\/b>\nРасходы: <b>130 \$<\/b>/);
   assert.deepEqual([seen.week.income, seen.week.spent, seen.week.left, seen.week_before.spent], [100, 130, -30, 40]);
-  assert.match(JSON.parse(asked[0].body).model, /terra/);
+  const { model, service_tier: tier } = JSON.parse(asked[0].body);
+  assert.match(model, /terra/);
+  assert.equal(tier, undefined); // этого никто не ждёт
 
   // длинное под голосовым не помещается: голосовое отдельно, текст отдельно
   brain = () => ({ say: 'очень '.repeat(200) });

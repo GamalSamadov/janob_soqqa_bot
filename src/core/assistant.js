@@ -231,11 +231,11 @@ async function understand(user, text, { how = 'text', photo, before, ...options 
   const rules = rulesOf(user);
   const message = messageOf(data, text || SILENT);
   const schema = (photo && SHOWN) || (how === 'live' && LIVE) || SCHEMA;
-  const { actions, say, seen, matters } = await openai.ask(rules, message, schema, { photo, timeout: photo ? PHOTO_MS : PATIENCE_MS, ...options });
+  const { actions, say, seen, matters } = await openai.ask(rules, message, schema, { isUrgent: true, photo, timeout: photo ? PHOTO_MS : PATIENCE_MS, ...options });
   // Сколько потрачено, чего не вышло, сколько заморожено — это знает только программа, поэтому об этом говорим вторым разом
   const next = async (result) => {
     const done = `Ты хотел сказать: «${say}»\nПрограмма всё выполнила, вот что получилось:\n${JSON.stringify(result)}\n\nСкажи ему это коротко, своими словами и на том же языке, числа возьми отсюда и не меняй. reports — то, о чём он спросил. problems — чего не вышло. frozen_now — столько из этих денег ты сразу заморозил под цель.`;
-    return (await openai.ask(rules, `${message}\n\n${done}`, SAY, { timeout: PATIENCE_MS, ...options })).say;
+    return (await openai.ask(rules, `${message}\n\n${done}`, SAY, { isUrgent: true, timeout: PATIENCE_MS, ...options })).say;
   };
   return { actions, say, seen, matters, next };
 }
