@@ -12,9 +12,16 @@ export default function Group({ kind, allTime }) {
   const debts = kind === 'debt' ? openDebts(state) : [];
   const period = allTime ? total : month;
   const sum = sumOf(period.sums, kind);
-  const items = period.items.filter((item) => item.kind === kind);
-  const byTitle = items.reduce((sums, { title, amount }) => sums.set(title, (sums.get(title) || 0) + amount), new Map());
-  const parts = [...byTitle].sort(([, a], [, b]) => b - a);
+  // вернули за покупку — в её же группе потрачено меньше
+  const placeOf = (item) => item.refundOf || item;
+  const items = period.items.filter((item) => placeOf(item).kind === kind);
+  const byTitle = new Map();
+  for (const item of items) {
+    const { title } = placeOf(item);
+    byTitle.set(title, (byTitle.get(title) || 0) + (item.refundOf ? -item.amount : item.amount));
+  }
+  const parts = [...byTitle].filter(([, amount]) => amount).sort(([, a], [, b]) => b - a);
+  const share = (amount) => (sum > 0 ? Math.max(0, amount) / sum : 0);
 
   return (
     <>
@@ -27,9 +34,9 @@ export default function Group({ kind, allTime }) {
           {parts.map(([title, amount]) => (
             <div key={title} className="row flow">
               <span className="name">{title}</span>
-              <small>{percent(amount / sum)}</small>
+              {share(amount) > 0 && <small>{percent(share(amount))}</small>}
               <span className="number">{num(amount, shown)}</span>
-              <Bar share={amount / sum} />
+              <Bar share={share(amount)} />
             </div>
           ))}
         </section>

@@ -7,8 +7,8 @@ import { Amount, Bar, Card, Money } from './ui';
 // lent — деньги, которые должны нам
 export const openDebts = ({ debts }, lent = false) => debts.filter((debt) => debt.lent === lent && !debt.done);
 
-// Слова о долге: свой он или чужой
-export const wordsFor = ({ lent }) => t.debts[lent ? 'lent' : 'mine'];
+// Слова о долге: свой он или чужой, а если за работу (earned), то его не возвращают, а платят
+export const wordsFor = ({ lent, earned }) => (lent ? { ...t.debts.lent, ...(earned && t.debts.earned) } : t.debts.mine);
 
 // Сколько всего осталось вернуть. Другие валюты посчитаны по курсу, поэтому сумма приблизительная
 export function owed({ debts, rates }, lent) {

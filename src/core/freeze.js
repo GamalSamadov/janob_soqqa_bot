@@ -29,7 +29,7 @@ async function freezeIncome(user, incomes, options) {
   if (!(most > 0) || most < inOwn(goal.amount, goal.currency) * SMALLEST) return null;
   // всё, чего не хватает цели, — без округления: иначе останутся копейки
   const sum = most >= left ? { amount: goal.left, currency: goal.currency } : { amount: neat(most, account.currency), currency: account.currency };
-  return ledger.record(user, { kind: 'goal', goalId: goal.id, accountId: account.id, ...sum }, options);
+  return ledger.record(user, { kind: 'goal', goalId: goal.id, accountId: account.id, ...sum }, { ...options, incomeId: incomes.at(-1).id });
 }
 
 module.exports = { freezeIncome };

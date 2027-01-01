@@ -2,7 +2,7 @@
 const Debt = require('../models/Debt');
 const { accountsOf } = require('./accounts');
 const { BASE, roundTo } = require('./currency');
-const { SPENDING, isFrozen, isIncoming, kindOf, titleOf, spentOf } = require('./kinds');
+const { SPENDING, isFrozen, isIncoming, aboutOf, groupOf, signed, titleOf, spentOf } = require('./kinds');
 const { periodOf, totalOf } = require('./overview');
 const { getWebAppUrl } = require('./webapp');
 const h = require('./helpers');
@@ -49,9 +49,16 @@ function when({ date }, t, today) {
   return today && date !== today ? `, ${t.day(date)}` : '';
 }
 
-function entryLine(tx, t, today) {
+// old — как было до правки: что изменилось, видно вместе с прежним
+function wasLine(now, old, t, parts) {
+  const before = old ? parts.filter((part) => part(old) !== part(now)).map((part) => part(old)).filter(Boolean) : [];
+  return before.length ? ` (${t.was(before.join(', '))})` : '';
+}
+
+function entryLine(tx, t, today, old) {
   const note = tx.note ? `, ${e(tx.note)}` : '';
-  return `${e(titleOf(tx, t))}${note}${when(tx, t, today)}: ${isIncoming(tx) ? '+' : '−'}${t.money(tx.value ?? tx.amount, tx.currency || BASE)}`;
+  const sum = (row) => t.money(row.value ?? row.amount, row.currency || BASE);
+  return `${e(titleOf(tx, t))}${note}${when(tx, t, today)}: ${isIncoming(tx) ? '+' : '−'}${sum(tx)}${wasLine(tx, old, t, [sum])}`;
 }
 
 function transferLine({ from, to, sent, received, date }, t, today) {
@@ -59,12 +66,12 @@ function transferLine({ from, to, sent, received, date }, t, today) {
   return `${e(from.title)} → ${e(to.title)}${when({ date }, t, today)}: ${t.money(sent, from.currency)}${got}`;
 }
 
-// Слова зависят от того, чей это долг
-const aboutDebt = ({ lent }, t) => t.debts[lent ? 'lent' : 'mine'];
+// Слова зависят от того, чей это долг и за что он: за работу платят, а не возвращают
+const aboutDebt = ({ lent, earned }, t) => (lent ? { ...t.debts.lent, ...(earned && t.debts.earned) } : t.debts.mine);
 
-function debtLine({ title, lent, amount, left, currency, due }, today, t) {
+function debtLine({ title, lent, earned, amount, left, currency, due }, today, t) {
   const part = left < amount ? ` (${t.debtWas(t.money(amount, currency))})` : '';
-  const when = due && (due < today ? t.due(due, today) : aboutDebt({ lent }, t).due(t.due(due, today)));
+  const when = due && (due < today ? t.due(due, today) : aboutDebt({ lent, earned }, t).due(t.due(due, today)));
   return `${e(title)}: <b>${t.money(left, currency)}</b>${part}${when ? `, ${when}` : ''}`;
 }
 
@@ -79,11 +86,21 @@ function accountLine(account, t) {
 // Строка о том, что завели или исправили. Остаток счёта в сообщении есть и так
 const LINES = {
   account: (account, t) => t.lines.account(e(accountName(account))),
-  payment: ({ title, amount, currency, period, nextDue }, t, today) => t.lines.payment(e(title), t.money(amount, currency), t.periods[period], t.due(nextDue, today)),
-  goal: ({ title, amount, currency, doneAt }, t) => (doneAt ? t.lines.bought(e(title)) : t.lines.goal(e(title), t.money(amount, currency))),
-  debt: (debt, t, today) => {
+  payment: (payment, t, today, old) => {
+    const sum = ({ amount, currency }) => t.money(amount, currency);
+    const due = ({ nextDue }) => t.due(nextDue, today);
+    const times = h.timesLeft(payment);
+    const period = [t.periods[payment.period], times && t.times(times)].filter(Boolean).join(', ');
+    return t.lines.payment(e(payment.title), sum(payment), period, due(payment)) + wasLine(payment, old, t, [sum, due]);
+  },
+  goal: (goal, t, today, old) => {
+    const sum = ({ amount, currency }) => t.money(amount, currency);
+    return goal.doneAt ? t.lines.bought(e(goal.title)) : t.lines.goal(e(goal.title), sum(goal)) + wasLine(goal, old, t, [sum]);
+  },
+  debt: (debt, t, today, old) => {
     const words = aboutDebt(debt, t);
-    return debt.closedAt ? words.closed(e(debt.title)) : debtLine({ ...debt, title: words.name(debt.title) }, today, t);
+    const due = ({ due: day }) => day && t.due(day, today);
+    return debt.closedAt ? words.closed(e(debt.title)) : debtLine({ ...debt, title: words.name(debt.title) }, today, t) + wasLine(debt, old, t, [due]);
   },
   record: entryLine,
   transfer: transferLine,
@@ -134,7 +151,10 @@ function periodName(from, to, today, t) {
 
 function sumByTitle(rows, t, currency) {
   const sums = new Map();
-  for (const tx of rows) sums.set(titleOf(tx, t), (sums.get(titleOf(tx, t)) || 0) + tx.worth);
+  for (const tx of rows) {
+    const title = (!tx.debt && aboutOf(tx, t)) || titleOf(tx, t);
+    sums.set(title, (sums.get(title) || 0) + signed(tx));
+  }
   return [...sums].map(([title, sum]) => ({ title, sum: roundTo(sum, currency) })).sort((a, b) => b.sum - a.sum);
 }
 
@@ -144,8 +164,8 @@ async function reportOf(user, { from, to, match, currency: asked }, t) {
   const currency = asked || user.currency;
   const { rows: all } = await periodOf({ ...user, currency }, from, to);
   const rows = match ? all.filter(match) : all;
-  const total = (list) => roundTo(list.reduce((sum, { worth }) => sum + worth, 0), currency);
-  const spent = rows.filter((tx) => SPENDING.includes(kindOf(tx)) && !isFrozen(tx));
+  const total = (list) => roundTo(list.reduce((sum, tx) => sum + signed(tx), 0), currency);
+  const spent = rows.filter((tx) => SPENDING.includes(groupOf(tx)) && !isFrozen(tx));
   const income = rows.filter(({ type }) => type === 'INCOME');
   // «за всё время» начинается с первой записи
   const first = all.at(-1)?.date;
@@ -175,7 +195,7 @@ function reportText({ from, to, currency, rows, part, income, spent, titles }, u
 
 // ── Что записано и сколько теперь на счетах ────────────────────
 // Деньги пришли, но пользователь не сказал, на какой счёт
-const isWaiting = (tx) => isIncoming(tx) && !tx.accountId;
+const isWaiting = (tx) => isIncoming(tx) && !tx.accountId && !tx.outside;
 
 // Сколько ещё осталось по долгам, которые изменила запись
 function debtsLeft(debts, records, t) {
@@ -186,8 +206,8 @@ function debtsLeft(debts, records, t) {
   });
 }
 
-// Строка о том, что завели, исправили или удалили. fresh — счета и долги с остатками на сейчас
-const lineOf = ([name, row], { fresh, t, today }) => LINES[name](fresh[name]?.find(({ id }) => id === row.id) || row, t, today);
+// Строка о том, что завели, исправили или удалили: [что, как теперь, как было]. fresh — счета и долги с остатками на сейчас
+const lineOf = ([name, row, old], { fresh, t, today }) => LINES[name](fresh[name]?.find(({ id }) => id === row.id) || row, t, today, old);
 const addedOf = (made) => Object.keys(LINES).flatMap((name) => (made[name] || []).map((row) => [name, row]));
 
 // То же для чата в приложении: [{ what: saved, lines: ['Кола: −12 000 сум, Visa'] }, …]
@@ -218,7 +238,7 @@ async function savedMessage({ user, t }, made, { changed = [], removed = [], tol
   const touched = accounts.filter(isTouched);
 
   const paid = (made.record || []).filter((tx) => tx.payment).flatMap(({ payment, paymentDue }) => {
-    const next = h.nextDue(paymentDue, payment.period, payment.dueDay);
+    const next = paymentDue ? h.nextDue(paymentDue, payment) : payment.nextDue;
     return next ? [t.next(e(payment.title), next)] : [];
   });
   const owed = debtsLeft(debts.filter(({ id }) => !(made.debt || []).some((debt) => debt.id === id)), records, t);

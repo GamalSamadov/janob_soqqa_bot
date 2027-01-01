@@ -1,8 +1,10 @@
 const accounts = require('../core/accounts');
 const debts = require('../core/debts');
+const { freezeIncome } = require('../core/freeze');
 const ledger = require('../core/ledger');
 const { correct, forget } = require('../core/memory');
 const openai = require('../core/openai');
+const { countriesFor } = require('../core/places');
 const plans = require('../core/plans');
 const { saveSettings } = require('../core/settings');
 const { refreshSchedule } = require('../core/scheduler');
@@ -40,7 +42,8 @@ async function removeRecord({ user, params }) {
 
 // Сказали, на какой счёт пришли деньги
 async function moveRecord({ user, params, body }) {
-  await ledger.moveTo(user, [params.id], (await accounts.findAccount(user, body.accountId)).id);
+  const [tx] = await ledger.moveTo(user, [params.id], (await accounts.findAccount(user, body.accountId)).id);
+  if (tx.type === 'INCOME') await freezeIncome(user, [tx], { source: tx.source, batch: tx.batch });
 }
 
 // ── Счета и переводы ───────────────────────────────────────────
@@ -159,6 +162,11 @@ async function reopenDebt({ user, params }) {
 }
 
 // ── Настройки ──────────────────────────────────────────────────
+// Список длинный и нужен только в профиле, поэтому в общем ответе его нет
+function listCountries({ user }, res) {
+  res.json(countriesFor(user));
+}
+
 async function updateSettings(req) {
   req.user = await saveSettings(req.user, req.body);
   refreshSchedule();
@@ -212,6 +220,7 @@ module.exports = {
   removeDebt,
   closeDebt,
   reopenDebt,
+  listCountries,
   updateSettings,
   correctFact,
   forgetFact,

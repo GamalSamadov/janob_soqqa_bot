@@ -25,7 +25,7 @@ async function listWithoutAccount(userId) {
   const first = await prisma.account.findFirst({ where: { userId, isActive: true }, orderBy: { id: 'asc' } });
   if (!first) return [];
   return prisma.transaction.findMany({
-    where: { userId, accountId: null, type: { in: ['INCOME', 'LOAN'] }, createdAt: { gt: first.createdAt } },
+    where: { userId, accountId: null, outside: false, type: { in: ['INCOME', 'LOAN'] }, createdAt: { gt: first.createdAt } },
     include: RELATIONS,
     orderBy: NEWEST_FIRST,
   });
@@ -58,7 +58,7 @@ async function listMonths(userId) {
 // Суммы за всё время по названиям. Сами записи не читаем: за годы их наберутся тысячи
 async function totalsByTitle(userId) {
   const rows = await prisma.$queryRaw`
-    SELECT t."type", COALESCE(t."kind", c."kind") AS "kind", p."title" AS "payment", g."title" AS "goal", g."doneAt", d."title" AS "debt", c."name" AS "category", t."currency",
+    SELECT t."type", COALESCE(t."kind", c."kind") AS "kind", p."title" AS "payment", g."title" AS "goal", g."doneAt", d."title" AS "debt", c."name" AS "category", c."kind" AS "group", t."currency",
       SUM(t."amount") AS "amount", SUM(t."value") AS "value"
     FROM "Transaction" t
     LEFT JOIN "Category" c ON c."id" = t."categoryId"
@@ -66,14 +66,14 @@ async function totalsByTitle(userId) {
     LEFT JOIN "Goal" g ON g."id" = t."goalId"
     LEFT JOIN "Debt" d ON d."id" = t."debtId"
     WHERE t."userId" = ${userId}
-    GROUP BY 1, 2, 3, 4, 5, 6, 7, 8`;
+    GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9`;
   // такой же вид, как у самих записей: дальше с ними работают одни и те же функции
-  return rows.map(({ payment, goal, doneAt, debt, category, ...row }) => ({
+  return rows.map(({ payment, goal, doneAt, debt, category, group, ...row }) => ({
     ...row,
     payment: payment && { title: payment },
     goal: goal && { title: goal, doneAt },
     debt: debt && { title: debt },
-    category: category && { name: category },
+    category: category && { name: category, kind: group },
   }));
 }
 

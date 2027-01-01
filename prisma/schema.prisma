@@ -157,6 +157,7 @@ model Payment {
   period       String        @default("month") // once | week | month | quarter | year
   dueDay       Int // число месяца: 31-е в феврале станет 28-м, а в марте снова 31-м
   nextDue      String // YYYY-MM-DD
+  until        String? // последний срок: рассрочка, курс; null — платим, пока не уберём сами
   auto         Boolean       @default(false) // списывается само: записываем расход без напоминаний
   remindedOn   String? // день, когда бот напоминал в последний раз
   isActive     Boolean       @default(true)
@@ -193,6 +194,7 @@ model Debt {
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   title        String // человек или банк
   lent         Boolean       @default(false) // false — должен пользователь, true — должны ему
+  earned       Boolean       @default(false) // должны за работу или товар: когда заплатят, это доход, а не возврат своего
   currency     String        @default("UZS")
   // Сколько было до того, как долг завели здесь: счетов эти деньги не касались.
   // Взятое или данное позже и отданное — записи, остаток долга складывается из них (src/models/Debt.js)
@@ -237,7 +239,11 @@ model Transaction {
   debtId     Int?
   debt       Debt?     @relation(fields: [debtId], references: [id], onDelete: Cascade)
   debtValue  Float? // на сколько запись увеличила или уменьшила долг, в валюте долга
-  accountId  Int? // null — счетов ещё нет или бот ждёт ответа, куда пришли деньги
+  incomeId   Int? // заморожено программой из этого дохода: исправят или удалят доход — изменится и это
+  income     Transaction?  @relation("frozen", fields: [incomeId], references: [id], onDelete: SetNull)
+  frozen     Transaction[] @relation("frozen")
+  outside    Boolean   @default(false) // прошли мимо его счетов: платил кто-то другой, удержали из залога, наличные, о которых он не рассказывал
+  accountId  Int? // null — счетов ещё нет, бот ждёт ответа, куда пришли деньги, или они прошли мимо счетов (outside)
   account    Account?  @relation(fields: [accountId], references: [id], onDelete: SetNull)
   value      Float? // сумма в валюте счёта
   currency   String?
@@ -254,6 +260,7 @@ model Transaction {
   @@index([goalId])
   @@index([debtId])
   @@index([accountId])
+  @@index([incomeId])
 }
 
 // Что помощник запомнил о человеке: чем зарабатывает, кто есть кто, о чём договорились

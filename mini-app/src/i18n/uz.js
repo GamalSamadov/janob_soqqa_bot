@@ -3,7 +3,7 @@ const MONTHS = ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun', 'Iyul', 'Avg
 export default {
   language: 'O‘zbekcha',
   sum: 'so‘m',
-  currencies: { UZS: 'So‘m', USD: 'Dollar', EUR: 'Yevro', UAH: 'Grivna', RUB: 'Rubl', TRY: 'Lira' },
+  otherCurrencies: 'Boshqa valyutalar',
 
   // ── Дни ──
   months: MONTHS,
@@ -23,6 +23,8 @@ export default {
   saved: 'Saqlandi',
   edit: 'O‘zgartirish',
   undo: 'Bekor qilish',
+  topUp: 'To‘ldirish',
+  billing: 'OpenAI hisobi',
   remove: 'O‘chirish',
   removeSure: 'O‘chirish uchun yana bir marta bosing',
   amount: 'Summa',
@@ -108,12 +110,13 @@ export default {
   closesDue: (day) => `Shu muddat yopiladi: ${day}`,
   paidFrom: 'Qaysi hisobdan',
   cameTo: 'Pul qayerga tushdi',
+  notMine: 'Mening hisobimdan emas',
 
   // ── Платежи ──
   payment: 'To‘lov',
   newPayment: 'Yangi to‘lov',
   addPayment: 'To‘lov qo‘shish',
-  paymentsEmpty: 'Ijara, maktab, obunalar: muntazam to‘lanadigan hamma narsa. Bot bir kun oldin, o‘z kunida va to‘landi deb belgilamaguningizcha har kuni eslatadi.',
+  paymentsEmpty: 'Ijara, kredit, o‘qish, obunalar: muntazam to‘lanadigan hamma narsa. Bot bir kun oldin, o‘z kunida va to‘landi deb belgilamaguningizcha har kuni eslatadi.',
   perMonth: 'oyiga',
   paid: 'To‘landi',
   paidWhat: (title) => `${title}: to‘landi`,
@@ -126,9 +129,10 @@ export default {
   howOften: 'Qancha vaqtda bir',
   periods: { once: 'Bir marta', week: 'Hafta', month: 'Oy', quarter: 'Chorak', year: 'Yil' },
   ideas: 'Maslahatlar',
-  rent: 'Uy ijarasi',
-  carRent: 'Mashina ijarasi',
-  school: 'Maktab',
+  ideaNames: ['Ijara', 'Kommunal', 'Aloqa va internet', 'Kredit', 'O‘qish', 'Sug‘urta', 'Obuna'],
+  timesToPay: 'Yana necha marta to‘lanadi',
+  endless: 'Cheksiz',
+  timesLeft: (count) => (count === 1 ? 'oxirgi marta' : `yana ${count} marta`),
 
   // ── Долги ──
   debt: 'Qarz',
@@ -142,6 +146,8 @@ export default {
   debtTotal: 'Jami qancha',
   setDue: 'Muddat belgilash',
   debtRecordsToo: 'U haqidagi yozuvlar ham o‘chadi, hisoblardagi qoldiq o‘zgaradi',
+  earned: 'Ish yoki mol uchun',
+  earnedHint: 'To‘lashganda daromadga yoziladi',
   debts: {
     mine: {
       title: 'Qarzlar',
@@ -183,14 +189,25 @@ export default {
       mark: 'Qaytgan deb belgilash',
       markHint: 'Hisoblarga pul tushmaydi',
     },
+    earned: {
+      what: (who) => `To‘lovni olish (${who})`,
+      due: (when) => `to‘laydi: ${when}`,
+      part: (paid, amount) => `${amount} dan ${paid} to‘landi`,
+      howMuch: 'Qancha to‘ladi',
+      back: 'To‘ladi',
+      dueDate: 'Qachon to‘laydi, muddati bo‘lsa',
+      closed: 'hammasi to‘landi',
+      more: 'Ish uchun',
+      less: 'To‘langan',
+      mark: 'To‘langan deb belgilash',
+    },
   },
-  returnedBy: (who) => `Qaytardi: ${who}`,
 
   // ── Цели ──
   goal: 'Maqsad',
   newGoal: 'Yangi maqsad',
   addGoal: 'Maqsad qo‘shish',
-  goalsEmpty: 'MacBook, mashina: nima uchun pul yig‘ayotganingiz. Qancha yig‘ilgani shu yerda ko‘rinadi.',
+  goalsEmpty: 'Texnika, sayohat, mashina: nima uchun pul yig‘ayotganingiz. Qancha yig‘ilgani shu yerda ko‘rinadi.',
   savedOf: (saved, amount) => `${amount} dan ${saved}`,
   putAside: (title) => `Pul qo‘shish: ${title}`,
   invest: 'Investitsiya qilish',
@@ -230,10 +247,7 @@ export default {
   noPlace: 'Ko‘rinmayapti',
   byPhone: (name) => `Telefon bo‘yicha: ${name}`,
   // где он сейчас, такими деньгами и платит
-  pricesIn: {
-    UZS: 'Valyutasi aytilmagan xaridni so‘mda hisoblaydi', USD: 'Valyutasi aytilmagan xaridni dollarda hisoblaydi', EUR: 'Valyutasi aytilmagan xaridni yevroda hisoblaydi',
-    UAH: 'Valyutasi aytilmagan xaridni grivnada hisoblaydi', RUB: 'Valyutasi aytilmagan xaridni rublda hisoblaydi', TRY: 'Valyutasi aytilmagan xaridni lirada hisoblaydi',
-  },
+  pricesIn: (money) => `Valyutasi aytilmasa: ${money}`,
   about: {
     income: { title: 'Pul qayerdan keladi', hint: 'Kim to‘laydi, nima uchun, qancha, qachon va qaysi kartaga' },
     business: { title: 'Ishim', hint: 'Nima bilan shug‘ullanasiz, kimga va qanchadan sotasiz, ishga qancha ketadi, nima xalaqit beradi' },

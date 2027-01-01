@@ -6,7 +6,7 @@ const { roundTo } = require('../core/currency');
 // Всё в валюте долга
 async function list(where, db) {
   const rows = await db.$queryRaw`
-    SELECT d."id", d."title", d."lent", d."currency", d."due", d."remindedOn", d."closedAt", d."position", d."amount" AS "before",
+    SELECT d."id", d."title", d."lent", d."earned", d."currency", d."due", d."remindedOn", d."closedAt", d."position", d."amount" AS "before",
       (SELECT p."id" FROM "Picture" p WHERE p."debtId" = d."id") AS "picture",
       COALESCE(SUM(t."debtValue") FILTER (WHERE t."kind" IN ('loan', 'lent')), 0) AS "more",
       COALESCE(SUM(t."debtValue") FILTER (WHERE t."kind" NOT IN ('loan', 'lent')), 0) AS "less",

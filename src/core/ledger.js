@@ -6,9 +6,9 @@ const Debt = require('../models/Debt');
 const Goal = require('../models/Goal');
 const { RELATIONS } = require('../models/Transaction');
 const { textsFor } = require('../i18n');
-const { BASE, isCurrency, roundTo, convert } = require('./currency');
+const { BASE, CODES, SIGNS, currencyOf, isCurrency, roundTo, convert } = require('./currency');
 const { ratesOf } = require('./rates');
-const { KINDS, isIncoming, isAboutDebt, debtKinds, kindOf } = require('./kinds');
+const { KINDS, SPENDING, isIncoming, isAboutDebt, debtKinds, kindOf } = require('./kinds');
 const { InputError, readAmount, readText, readDay } = require('./input');
 const h = require('./helpers');
 
@@ -19,9 +19,9 @@ function atomic(db, work) {
 
 // ── Сроки платежей ─────────────────────────────────────────────
 // Срок закрываем, только если он ещё открыт: двойное нажатие или параллельный запуск не запишут оплату дважды.
-// Платёж на один раз после этого больше не ждёт
+// Если срок был последний, платёж больше не ждёт
 async function closeDue(db, payment, due) {
-  const next = h.nextDue(due, payment.period, payment.dueDay);
+  const next = h.nextDue(due, payment);
   const { count } = await db.payment.updateMany({
     where: { id: payment.id, isActive: true, nextDue: due },
     data: next ? { nextDue: next } : { isActive: false },
@@ -32,7 +32,7 @@ async function closeDue(db, payment, due) {
 async function reopenDue(db, { payment, paymentDue }) {
   // Автосписание заново не открываем: оно тут же записалось бы ещё раз
   if (!payment || payment.auto || !paymentDue) return;
-  const next = h.nextDue(paymentDue, payment.period, payment.dueDay);
+  const next = h.nextDue(paymentDue, payment);
   await db.payment.updateMany({
     where: { id: payment.id, nextDue: next || paymentDue },
     data: next ? { nextDue: paymentDue } : { isActive: true },
@@ -90,11 +90,23 @@ async function targetOf(db, user, input, old) {
     if (!payment || !(payment.isActive || payment.id === old.paymentId)) throw new InputError('payment', 404);
     return { target: { ...target, paymentId: payment.id }, payment };
   }
-  if (isAboutDebt(kind)) {
+  // отдано чужое, а долга об этом нет: рассчитались по старому, о котором не говорили
+  if (kind === 'debt' && !input.debtId) return { target };
+  // вернули за покупку: помним, за какую, чтобы трат там стало меньше. Срок платежа от этого не меняется
+  if (kind === 'returned' && !input.debtId) {
+    const own = { userId: user.id };
+    const payment = input.paymentId && (await db.payment.findFirst({ where: { id: Number(input.paymentId) || 0, ...own } }));
+    const category = input.categoryId && (await db.category.findFirst({ where: { id: Number(input.categoryId) || 0, kind: { in: SPENDING }, OR: [{ userId: null }, own] } }));
+    return { target: { ...target, paymentId: payment?.id ?? null, categoryId: category?.id ?? null } };
+  }
+  if (isAboutDebt(kind) || (kind === 'income' && input.debtId)) {
     const debt = await Debt.lock(user.id, Number(input.debtId) || 0, db);
-    if (!debt || !Object.values(debtKinds(debt)).includes(kind)) throw new InputError('debt', 404);
+    const { more, less } = debtKinds(debt || {});
+    // пришло от того, кто должен нам: возврат это или заработок, знает сам долг
+    const own = debt?.lent && ['returned', 'income'].includes(kind) ? less : kind;
+    if (!debt || ![more, less].includes(own)) throw new InputError('debt', 404);
     if (debt.closedAt && debt.id !== old.debtId) throw new InputError('repaid', 409);
-    return { target: { ...target, debtId: debt.id }, debt };
+    return { kind: own, target: { ...target, debtId: debt.id }, debt };
   }
   if (kind === 'goal' && input.goalId) {
     const goal = await db.goal.findFirst({ where: { id: Number(input.goalId) || 0, userId: user.id } });
@@ -113,9 +125,13 @@ async function targetOf(db, user, input, old) {
 }
 
 // ── Счёт и сумма ───────────────────────────────────────────────
+// NOWHERE вместо номера — деньги прошли мимо его счетов: остатки не меняются, но сама запись есть
+const NOWHERE = 0;
+
 // null — счетов ещё нет или не сказали, куда пришли деньги: об этом спросит бот.
 // asking — о счёте уже спрашивает помощник, поэтому единственный в этой валюте сами не выбираем
 async function accountOf(db, user, { kind, accountId, currency, asking }, old) {
+  if (accountId === NOWHERE) return null;
   if (accountId) {
     const account = await db.account.findFirst({ where: { id: Number(accountId) || 0, userId: user.id } });
     if (!account || !(account.isActive || account.id === old.accountId)) throw new InputError('account', 404);
@@ -131,14 +147,16 @@ async function accountOf(db, user, { kind, accountId, currency, asking }, old) {
 // Валюту не назвали: «зарплата 3 млн» — это сумы, а «зарплата 500» — валюта счёта, на который она пришла
 const SURELY_BASE = 1e6;
 
-// value — сумма в валюте счёта, amount — то же в сумах: из них складываются общие итоги
+// value — сумма в валюте счёта, amount — то же в сумах: из них складываются общие итоги.
+// charged — сколько на самом деле прошло по счёту: у банка свой курс и своя комиссия
 async function moneyOf(db, user, input, old = {}) {
-  const named = isCurrency(input.currency) ? input.currency : null;
+  if (input.currency && !isCurrency(input.currency)) throw new InputError('currency');
+  const named = input.currency || null;
   const [account, rates] = await Promise.all([accountOf(db, user, { ...input, currency: named }, old), ratesOf(db)]);
   const own = account?.currency || named || BASE;
   const spoken = named || (input.amount >= SURELY_BASE ? BASE : own);
   const said = readAmount(input.amount, spoken);
-  const value = readAmount(convert(said, spoken, own, rates), own);
+  const value = readAmount(input.charged || convert(said, spoken, own, rates), own);
   // правка записи не пересчитывает её по сегодняшнему курсу
   const rate = old.value && old.currency === own ? old.amount / old.value : rates[own];
   return {
@@ -150,7 +168,14 @@ async function moneyOf(db, user, input, old = {}) {
 }
 
 // «300 $» в конце комментария: сколько заплатили в другой валюте
-const PAID = /(^|, )[\d\s,]+ ([$€₴₽₺]|сум|so‘m)$/;
+const PAID = new RegExp(`(^|, )([\\d\\s,]+) (${[...Object.values(SIGNS).map((sign) => sign.replace('$', '\\$')), ...CODES, 'сум', 'so‘m'].join('|')})$`);
+
+// Какую сумму назвал человек и что он о ней сказал: со счёта она могла уйти и в другой валюте
+function saidOf({ value, amount, currency, note }) {
+  const [paid, , number, sign] = PAID.exec(note || '') || [];
+  if (!paid) return { amount: value ?? amount, currency: currency || BASE, note };
+  return { amount: Number(number.replace(/\s/g, '').replace(',', '.')), currency: currencyOf(sign), note: note.replace(PAID, '') || null };
+}
 
 // ── Записи ─────────────────────────────────────────────────────
 async function findOwn(db, user, id) {
@@ -160,33 +185,35 @@ async function findOwn(db, user, id) {
 }
 
 // Сумму долга можно не называть: тогда вернули всё, что оставалось. Без валюты это валюта долга
-function debtInput({ lent, left, currency }, { kind, amount, ...input }) {
-  if (kind === debtKinds({ lent }).less && !amount) return { ...input, kind, amount: left, currency };
+function debtInput({ left, currency, ...debt }, { kind, amount, ...input }) {
+  if (kind === debtKinds(debt).less && !amount) return { ...input, kind, amount: left, currency };
   return { ...input, kind, amount, currency: input.currency || (amount >= SURELY_BASE ? BASE : currency) };
 }
 
 async function resolve(db, user, input, old = {}) {
   if (!Object.hasOwn(KINDS, String(input.kind))) throw new InputError('kind');
   const date = readDay(user, input.date);
-  const { target, payment, debt } = await targetOf(db, user, input, old);
-  const named = debt ? debtInput(debt, input) : input;
-  const { paid, ...sums } = await moneyOf(db, user, { ...named, accountId: input.accountId || payment?.accountId }, old);
+  const { kind = input.kind, target, payment, debt } = await targetOf(db, user, input, old);
+  const named = debt ? debtInput(debt, { ...input, kind }) : input;
+  const { paid, ...sums } = await moneyOf(db, user, { ...named, accountId: input.accountId ?? payment?.accountId }, old);
   const debtValue = debt ? debtValueOf(debt, sums, old) : null;
   // сумму исправили — прежнее «300 $» в комментарии уже неправда
-  const comment = old.value && old.value !== sums.money.value ? input.note?.replace(PAID, '') : input.note;
+  const comment = paid || (old.value && old.value !== sums.money.value) ? input.note?.replace(PAID, '') : input.note;
   const note = [readText(comment, 120), paid].filter(Boolean).join(', ') || null;
-  return { data: { kind: input.kind, type: KINDS[input.kind].type, date, note, debtValue, ...target, ...sums.money }, payment };
+  return { data: { kind, type: KINDS[kind].type, date, note, debtValue, outside: input.accountId === NOWHERE, ...target, ...sums.money }, payment };
 }
 
-async function create(db, user, input, { source = 'app', batch = null }) {
+async function create(db, user, input, { source = 'app', batch = null, incomeId = null, createdAt }) {
   const { data, payment } = await resolve(db, user, input);
-  if (payment) data.paymentDue = await closePayment(db, payment, input.due);
-  const tx = await db.transaction.create({ data: { ...data, userId: user.id, source, batch }, include: RELATIONS });
+  // без срока — взнос, который был до того, как платёж завели: его ближайший срок ещё впереди
+  if (payment && input.due !== null) data.paymentDue = await closePayment(db, payment, input.due);
+  const tx = await db.transaction.create({ data: { ...data, userId: user.id, source, batch, incomeId, createdAt }, include: RELATIONS });
   await settleDebt(db, user, tx.debtId);
   return tx;
 }
 
-// options: source — откуда запись, batch — номер сообщения боту: по нему отменяют всё, что записано вместе (batch.js)
+// options: source — откуда запись, batch — номер сообщения боту: по нему отменяют всё, что записано вместе (batch.js),
+// incomeId — из какого дохода программа сама это заморозила
 function record(user, input, options = {}) {
   return atomic(options.db, (db) => create(db, user, input, options));
 }
@@ -197,6 +224,20 @@ function recordAll(user, inputs, options = {}) {
     for (const input of inputs) created.push(await create(db, user, input, options));
     return created;
   });
+}
+
+// Из дохода программа заморозила часть под цель. Доход исправили — от него остаётся та же доля, а не стало его — возвращаем всё.
+// Купленное уже потрачено, его не трогаем
+async function settleFrozen(db, old, tx) {
+  const share = tx?.type === 'INCOME' && tx.accountId ? tx.amount / old.amount : 0;
+  if (share === 1 && tx.accountId === old.accountId) return;
+  const where = { incomeId: old.id, goal: { doneAt: null } };
+  if (!share) await db.transaction.deleteMany({ where });
+  for (const row of share ? await db.transaction.findMany({ where }) : []) {
+    const part = row.amount / old.amount;
+    const data = { accountId: tx.accountId, currency: tx.currency, value: roundTo(tx.value * part, tx.currency), amount: roundTo(tx.amount * part, BASE) };
+    await db.transaction.update({ where: { id: row.id }, data });
+  }
 }
 
 function replace(user, id, input, options = {}) {
@@ -211,6 +252,7 @@ function replace(user, id, input, options = {}) {
     }
     const tx = await db.transaction.update({ where: { id: old.id }, data, include: RELATIONS });
     if (old.categoryId !== tx.categoryId) await dropUnused(db, old.category);
+    await settleFrozen(db, old, tx);
     // правка комментария не открывает долг, который закрыли вручную
     if (old.debtId !== tx.debtId || old.debtValue !== tx.debtValue) {
       await settleDebt(db, user, tx.debtId);
@@ -223,6 +265,7 @@ function replace(user, id, input, options = {}) {
 function remove(user, id, options = {}) {
   return atomic(options.db, async (db) => {
     const tx = await findOwn(db, user, id);
+    await settleFrozen(db, tx);
     const { count } = await db.transaction.deleteMany({ where: { id: tx.id } });
     if (!count) throw new InputError('record', 404);
     await reopenDue(db, tx);
@@ -243,7 +286,7 @@ function moveTo(user, ids, accountId, options = {}) {
       // в комментарии остаётся то, что назвали сначала, если это не та же самая сумма
       const said = note?.match(PAID)?.[0].replace(/^, /, '') || paid;
       const comment = note?.replace(PAID, '');
-      const data = { ...money, note: [comment, said !== textsFor(user.language).money(money.value, money.currency) && said].filter(Boolean).join(', ') || null };
+      const data = { ...money, outside: false, note: [comment, said !== textsFor(user.language).money(money.value, money.currency) && said].filter(Boolean).join(', ') || null };
       moved.push(await db.transaction.update({ where: { id: tx.id }, data, include: RELATIONS }));
     }
     return moved;
@@ -272,7 +315,7 @@ async function settleAuto(user) {
   });
   for (const payment of payments) {
     const { id, amount, currency, accountId } = payment;
-    for (let due = payment.nextDue; due && due <= today; due = h.nextDue(due, payment.period, payment.dueDay)) {
+    for (let due = payment.nextDue; due && due <= today; due = h.nextDue(due, payment)) {
       await prisma.$transaction(async (db) => {
         if (!(await closeDue(db, payment, due))) return;
         await recordOwn(db, user, { kind: 'fixed', amount, currency, accountId }, { paymentId: id, paymentDue: due, date: due, source: 'auto' });
@@ -339,4 +382,4 @@ function reopenGoal(user, id) {
   });
 }
 
-module.exports = { PAID, record, recordAll, replace, remove, moveTo, settleDebt, pay, settleAuto, release, completeGoal, reopenGoal };
+module.exports = { PAID, NOWHERE, saidOf, findOwn, record, recordAll, replace, remove, moveTo, settleDebt, pay, settleAuto, release, completeGoal, reopenGoal };

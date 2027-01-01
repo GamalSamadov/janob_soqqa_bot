@@ -19,7 +19,6 @@ const MAX_CAPTION = 1024;
 const TYPING_MS = 4500;
 // Снимок для чата в приложении: с такой стороной он и виден, и почти ничего не весит
 const PREVIEW = 320;
-const BILLING = 'https://platform.openai.com/settings/organization/billing/overview';
 
 const canTalk = () => Boolean(config.openaiKey);
 
@@ -80,7 +79,7 @@ async function explain(ctx, error, advice) {
   const { t } = ctx;
   const buttons = {
     aiKey: appButton(t.buttons.voice, '/?page=voice'),
-    aiMoney: [{ text: t.buttons.topUp, url: BILLING }],
+    aiMoney: [{ text: t.buttons.topUp, url: error.url }],
   };
   await ctx.reply(`${t.errors[error.message]}. ${advice}`, keyboard(buttons[error.message]));
 }

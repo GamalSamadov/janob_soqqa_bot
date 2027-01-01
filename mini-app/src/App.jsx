@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarCheck, PenLine, Target, Wallet } from 'lucide-react';
-import { request } from './api';
+import { problemOf, request } from './api';
 import { AppContext } from './context';
 import { monthOf, setShown } from './format';
 import { setLanguage, t } from './i18n';
-import { insideTelegram, onBackButton, vibrate } from './telegram';
+import { insideTelegram, onBackButton, openLink, vibrate } from './telegram';
 import { openSound } from './talk/ear';
 import ring from './talk/ring.webp';
 import Overview from './screens/Overview';
@@ -110,7 +110,7 @@ export default function App() {
     try {
       return await load('GET', '/state', undefined, { month, until });
     } catch (error) {
-      setNotice({ text: error.message });
+      setNotice(problemOf(error));
       return null;
     }
   };
@@ -124,7 +124,7 @@ export default function App() {
       return next;
     } catch (error) {
       vibrate('error');
-      setNotice({ text: error.message });
+      setNotice(problemOf(error));
       return null;
     }
   };
@@ -132,7 +132,7 @@ export default function App() {
   useEffect(() => {
     if (!notice) return undefined;
     // длинный текст нужно успеть прочитать
-    const timer = setTimeout(() => setNotice(null), notice.undo ? 6000 : Math.max(3000, notice.text.length * 90));
+    const timer = setTimeout(() => setNotice(null), notice.undo || notice.url ? 6000 : Math.max(3000, notice.text.length * 90));
     return () => clearTimeout(timer);
   }, [notice]);
 
@@ -192,6 +192,7 @@ export default function App() {
           <div className="notice" role="status">
             <span>{notice.text}</span>
             {notice.undo && <button type="button" onClick={() => { setNotice(null); notice.undo(); }}>{t.undo}</button>}
+            {notice.url && <button type="button" onClick={() => { setNotice(null); openLink(notice.url); }}>{t.topUp}</button>}
           </div>
         )}
 

@@ -65,7 +65,7 @@ app.use(website('mini-app'));
 app.use((req, res) => res.status(404).json({ error: 'Не найдено' }));
 app.use((error, req, res, next) => {
   const { errors } = textsFor(req.user?.language);
-  if (error instanceof InputError) return res.status(error.status).json({ error: errors[error.message] });
+  if (error instanceof InputError) return res.status(error.status).json({ error: errors[error.message], url: error.url });
   console.error('❌ API:', error.message);
   res.status(error.status || 500).json({ error: errors.failed });
 });

@@ -1,6 +1,6 @@
 // Разговор с помощником. Лента одна на чат и на живой разговор, поэтому всё сказанное вслух остаётся в чате текстом
 import { useMemo, useRef, useSyncExternalStore } from 'react';
-import { request } from '../api';
+import { problemOf, request } from '../api';
 import { useApp } from '../context';
 import { t } from '../i18n';
 import { vibrate } from '../telegram';
@@ -32,7 +32,7 @@ function talkOf(app) {
     try {
       return await work();
     } catch (error) {
-      app.current.notify({ text: error.message });
+      app.current.notify(problemOf(error));
       return null;
     }
   };

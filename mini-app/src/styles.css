@@ -226,6 +226,9 @@ label.quiet { position: relative; cursor: pointer; }
 .currency { position: relative; display: inline-flex; align-items: center; gap: 2px; border-radius: 6px; }
 .currency select { position: absolute; inset: -14px -12px; width: calc(100% + 24px); font-size: 16px; opacity: 0; cursor: pointer; }
 .currency:has(:focus-visible) { outline: 2px solid var(--lime); outline-offset: 4px; }
+/* плюс среди валют: рядом другие кнопки, заходить на них списку нельзя */
+.chip.currency { border-radius: 19px; }
+.chip.currency select { inset: 0; width: 100%; }
 .total { font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -.02em; }
 .total small { font-size: 15px; letter-spacing: 0; }
 .debt { display: flex; flex-direction: column; gap: 8px; }
@@ -335,6 +338,7 @@ label.quiet { position: relative; cursor: pointer; }
 
 .toggle { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 16px; font-weight: 600; }
 .toggle small { display: block; }
+.toggle svg { flex: none; }
 .toggle i { flex: none; position: relative; width: 52px; height: 32px; border-radius: 16px; background: var(--surface-2); transition: background-color .15s; }
 .toggle i::after { content: ''; position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 50%; background: var(--text); }
 .toggle[aria-checked='true'] i { background: var(--lime); }

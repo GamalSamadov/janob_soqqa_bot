@@ -23,8 +23,11 @@ async function send(method, path, body, period) {
   }
   if (response.ok) return response;
   const data = await response.json().catch(() => null);
-  throw new Error(data?.error || t.noAnswer);
+  throw Object.assign(new Error(data?.error || t.noAnswer), { url: data?.url });
 }
+
+// Что сказать о том, что не вышло. url — где это исправить
+export const problemOf = ({ message, url }) => ({ text: message, url });
 
 // Сервер на любой запрос отвечает всем, что нужно экрану. period — за какие месяцы: { month, until }, оба YYYY-MM
 export async function request(...args) {

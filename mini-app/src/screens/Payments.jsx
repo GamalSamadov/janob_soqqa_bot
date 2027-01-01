@@ -36,7 +36,9 @@ export default function Payments() {
                   <button type="button" className="row" onClick={() => open('payment', { payment })}>
                     <span className="name">
                       {payment.title}
-                      <small className={payment.nextDue < today ? 'danger' : ''}>{payment.auto ? t.willCharge(dayLabel(payment.nextDue, today)) : dueLabel(payment.nextDue, today)}</small>
+                      <small className={payment.nextDue < today ? 'danger' : ''}>
+                        {payment.auto ? t.willCharge(dayLabel(payment.nextDue, today)) : dueLabel(payment.nextDue, today)}{payment.times ? `, ${t.timesLeft(payment.times)}` : ''}
+                      </small>
                     </span>
                     <Amount value={payment.amount} currency={payment.currency} />
                   </button>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, Mic, MicOff, X } from 'lucide-react';
+import { problemOf } from '../api';
 import { useApp } from '../context';
 import { t } from '../i18n';
 import { openPhoto } from '../picture';
@@ -47,7 +48,7 @@ export default function Live({ sound, topic }) {
     } catch (error) {
       opened.close();
       if (isLeft.current) return;
-      notify({ text: error.message });
+      notify(problemOf(error));
       back();
     }
   };

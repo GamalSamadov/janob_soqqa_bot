@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useApp } from './context';
+import { wordsFor } from './debts';
 import { BASE, convert, dayLabel, shown } from './format';
 import { t } from './i18n';
 import { isIncoming, KINDS } from './kinds';
@@ -23,11 +24,11 @@ function optionsOf({ payments, debts, goals, categories, accounts }, kind, initi
     });
   }
   if (kind === 'debt') {
-    options = debts.filter((debt) => !debt.done || debt.id === initial.debtId).map(({ id, title, lent, left, currency }) => {
+    options = debts.filter((debt) => !debt.done || debt.id === initial.debtId).map(({ id, title, lent, earned, left, currency }) => {
       const same = accounts.filter((account) => account.currency === currency);
       const plan = { amount: left, currency, accountId: lent && same.length > 1 ? undefined : same[0]?.id };
       if (!lent) return { ...toOption({ debtId: id, title }), ...plan };
-      return { ...toOption({ debtId: id, title: t.returnedBy(title) }), ...plan, fields: { debtId: id, kind: 'returned' } };
+      return { ...toOption({ debtId: id, title: `${wordsFor({ lent, earned }).back}: ${title}` }), ...plan, fields: { debtId: id, kind: 'returned' } };
     });
   }
   if (kind === 'goal') options = goals.filter((goal) => !goal.done).map(({ id, title }) => toOption({ goalId: id, title }));
@@ -43,13 +44,15 @@ function optionsOf({ payments, debts, goals, categories, accounts }, kind, initi
 // Без валюты — это сумма из чата, где её не назвали: сервер считает миллионы сумами, остальное — валютой счёта
 const currencyKnown = ({ currency, value }) => Boolean(currency) || value >= 1e6;
 
+const NOWHERE = 0; // деньги прошли мимо его счетов: заплатил кто-то другой
+
 export default function RecordForm({ initial = {}, submitLabel, onSubmit, children }) {
   const { state, open } = useApp();
   const { accounts, rates } = state;
   const [kind, setKind] = useState(initial.kind);
   const [amount, setAmount] = useState(initial.value || 0);
   const [choice, setChoice] = useState(toOption(initial)?.id);
-  const [picked, setPicked] = useState(initial.accountId || null);
+  const [picked, setPicked] = useState(initial.outside ? NOWHERE : initial.accountId || null);
   const [own, setOwn] = useState(null); // валюта, которую выбрали нажатием на неё: дальше от счёта она не зависит
   const [ownName, setOwnName] = useState(null);
   const [note, setNote] = useState(initial.note || '');
@@ -62,13 +65,14 @@ export default function RecordForm({ initial = {}, submitLabel, onSubmit, childr
   // ── Счёт: расход по умолчанию с основного. Куда пришли деньги и с какого счёта платёж, спрашиваем ──
   const incoming = isIncoming(chosen?.fields.kind || kind);
   const asks = (incoming || Boolean(planned?.due)) && accounts.length > 1;
-  const accountId = picked || planned?.accountId || (asks ? null : accounts[0]?.id) || null;
+  const accountId = picked ?? planned?.accountId ?? (asks ? null : accounts[0]?.id) ?? null;
   const currencyOf = (id) => accounts.find((account) => account.id === id)?.currency;
   const currencyWith = (id) => own || planned?.currency || currencyOf(id) || initial.currency || (initial.id ? BASE : shown);
   const currency = currencyWith(accountId);
-  // записи закрытого счёта остаются на нём
+  // записи закрытого счёта остаются на нём, а прошедшие мимо счетов — мимо них
   const closed = initial.accountId && !accounts.some(({ id }) => id === initial.accountId) ? [{ id: initial.accountId, text: t.closedAccount }] : [];
-  const accountChoice = [...closed, ...accountOptions(accounts)];
+  const outside = initial.outside ? [{ id: NOWHERE, text: t.notMine }] : [];
+  const accountChoice = [...closed, ...outside, ...accountOptions(accounts)];
 
   // Сумму платежа или долга подставили сами: без него она ни к чему. Набранную не трогаем
   const filled = Boolean(planned?.amount) && amount === convert(planned.amount, planned.currency, currency, rates);
@@ -140,7 +144,8 @@ export default function RecordForm({ initial = {}, submitLabel, onSubmit, childr
         <input className="line" aria-label={t.note} placeholder={t.note} maxLength={120} value={note} onChange={(event) => setNote(event.target.value)} />
       )}
       {children}
-      <Submit disabled={!amount || !kind || (kind === 'debt' && !chosen) || (asks && !accountId)}>{submitLabel}</Submit>
+      {/* чей это долг, старая запись может и не знать */}
+      <Submit disabled={!amount || !kind || (kind === 'debt' && !chosen && initial.kind !== 'debt') || (asks && accountId === null)}>{submitLabel}</Submit>
     </form>
   );
 }

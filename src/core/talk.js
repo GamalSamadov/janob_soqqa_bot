@@ -26,9 +26,10 @@ const settled = () => Promise.all(queues.values());
 
 // ── Реплика ────────────────────────────────────────────────────
 // То, что знает только программа, а сказать об этом нужно: посчитанное, замороженное и то, чего не вышло
-function resultOf({ reports, frozen, problems }, t) {
+function resultOf({ reports, converted, frozen, problems }, t) {
   return {
     ...(reports.length && { reports: reports.map(reportData) }),
+    ...(converted.length && { converted }),
     ...(frozen && { frozen_now: `${frozen.value} ${frozen.currency || BASE}, ${frozen.goal.title}` }),
     ...(problems.length && { problems: problems.map((key) => t.errors[key]) }),
   };
@@ -60,7 +61,7 @@ async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = 
   // сумму, которую не назвали, помощник уже спросил сам
   const problems = done.failed.filter((key) => key !== 'amount');
 
-  const result = resultOf({ reports, frozen: done.frozen, problems }, t);
+  const result = resultOf({ ...done, reports, problems }, t);
   const words = (Object.keys(result).length ? await next(result).catch((error) => {
     // записано всё равно: пусть скажет хотя бы то, что собирался
     if (!(error instanceof AiError)) throw error;

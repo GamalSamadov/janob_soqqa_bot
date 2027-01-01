@@ -20,7 +20,6 @@ function day(date, today = date) {
 module.exports = {
   language: 'Русский',
   sum: 'сум',
-  currencies: { UZS: 'в сумах', USD: 'в долларах', EUR: 'в евро', UAH: 'в гривнах', RUB: 'в рублях', TRY: 'в лирах' },
 
   // ── Дни ──
   day,
@@ -57,6 +56,8 @@ module.exports = {
     lent: (who) => `Дано в долг (${who})`,
     returned: (who) => `Вернули долг (${who})`,
   },
+  refund: 'Возврат',
+  was: (sum) => `было ${sum}`,
   // mine — твои долги, lent — деньги, которые должны тебе
   debts: {
     mine: {
@@ -76,6 +77,14 @@ module.exports = {
       left: (who, money) => `${who}: осталось получить ${money}`,
       closed: (who) => `${who}: долг возвращён`,
       button: (who) => `Вернули: ${who}`,
+    },
+    // должны за работу или товар: чего здесь нет, то как у lent
+    earned: {
+      name: (who) => `Должны за работу (${who})`,
+      what: (who) => `Получить оплату (${who})`,
+      due: (when) => `заплатят ${when}`,
+      closed: (who) => `${who}: всё заплачено`,
+      button: (who) => `Заплатили: ${who}`,
     },
   },
   names: {}, // общие категории в базе и так названы по-русски
@@ -156,6 +165,7 @@ module.exports = {
     bought: (title) => `Куплено: ${title}`,
   },
   periods: { once: 'один раз', week: 'каждую неделю', month: 'каждый месяц', quarter: 'каждый квартал', year: 'каждый год' },
+  times: (count) => `ещё ${count} ${plural(count, ['раз', 'раза', 'раз'])}`,
   gone: 'Эти записи уже удалены.',
   next: (title, date) => `${title}, следующий платёж: ${day(date)}`,
   whatIsIt: (money) => `${money}. Что это?`,
@@ -212,7 +222,7 @@ module.exports = {
     category: 'Категория не найдена',
     account: 'Счёт не найден',
     accountTitle: 'Напиши название счёта',
-    currency: 'Выбери валюту',
+    currency: 'Для этой валюты у меня нет курса',
     sameAccount: 'Выбери два разных счёта',
     transfer: 'Перевод не найден',
     payment: 'Платёж не найден',

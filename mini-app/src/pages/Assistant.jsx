@@ -62,7 +62,10 @@ function Connected() {
         <span>{t.memory}<small>{t.profileAbout}</small></span>
         <ArrowRight size={20} />
       </button>
-      <p className="hint">{t.livePrice}</p>
+      <button type="button" className="toggle" onClick={() => openLink(STEPS.topUp)}>
+        <span>{t.billing}<small>{t.livePrice}</small></span>
+        <ArrowUpRight size={20} />
+      </button>
       <p className="hint">{t.privacy}</p>
       {!voice.fixed && <DeleteButton label={t.disconnect} sure={t.disconnectSure} onDelete={() => change('DELETE', '/voice')} />}
     </>

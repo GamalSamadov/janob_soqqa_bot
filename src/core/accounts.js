@@ -102,7 +102,7 @@ async function findTransfer(user, id) {
 
 async function updateTransfer(user, id, body) {
   const { id: found } = await findTransfer(user, id);
-  await prisma.transfer.update({ where: { id: found }, data: await readTransfer(user, body, prisma) });
+  return prisma.transfer.update({ where: { id: found }, data: await readTransfer(user, body, prisma), include: { from: true, to: true } });
 }
 
 async function removeTransfer(user, id) {
@@ -117,4 +117,4 @@ async function orderCards(user, order) {
   await prisma.$transaction(cards.map(({ kind, id, position }) => prisma[kind === 'd' ? 'debt' : 'account'].updateMany({ where: { id, userId: user.id }, data: { position } })));
 }
 
-module.exports = { accountsOf, findAccount, createAccount, updateAccount, setAccountLook, orderCards, closeAccount, transfer, updateTransfer, removeTransfer };
+module.exports = { accountsOf, findAccount, createAccount, updateAccount, setAccountLook, orderCards, closeAccount, transfer, findTransfer, updateTransfer, removeTransfer };

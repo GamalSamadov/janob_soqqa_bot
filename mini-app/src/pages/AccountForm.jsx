@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { Plus } from 'lucide-react';
 import { useApp } from '../context';
-import { BASE, CURRENCIES, money, signOf } from '../format';
+import { BASE, digitsOf, money, shown, signOf } from '../format';
 import { t } from '../i18n';
-import { AmountField, Choice, DeleteButton, Field, Header, Submit, Toggle } from '../ui';
+import { AmountField, Choice, Currency, DeleteButton, Field, Header, Submit, Toggle } from '../ui';
 import { DebtFields } from './DebtForm';
 
 const LENT = 'lent';
@@ -29,12 +30,15 @@ export default function AccountForm({ account, lent }) {
 function AccountFields({ account, kind }) {
   const { state, change, back } = useApp();
   // в банке видно и замороженное под цели, поэтому остаток здесь вместе с ним
-  const inBank = account && Number((account.balance + account.frozen).toFixed(2));
-  const [form, setForm] = useState(account ? { ...account, balance: inBank } : { title: '', currency: BASE, digits: '', balance: 0, isMain: false });
+  const inBank = account && Number((account.balance + account.frozen).toFixed(digitsOf(account.currency)));
+  const [form, setForm] = useState(account ? { ...account, balance: inBank } : { title: '', currency: shown, digits: '', balance: 0, isMain: false });
   const set = (fields) => setForm((old) => ({ ...old, ...fields }));
   const { currency, digits, balance, isMain } = form;
   const cash = currency === BASE ? t.accountKinds.cash : `${t.accountKinds.cash} ${signOf(currency)}`;
   const title = form.title.trim() || (kind === 'cash' ? cash : '');
+  const pickCurrency = (id) => set({ currency: id });
+  // свои валюты сразу видно, любая другая — за плюсом
+  const codes = [...new Set([...state.currencies.own.map(({ id }) => id), currency])];
 
   const submit = async (event) => {
     event.preventDefault();
@@ -48,7 +52,11 @@ function AccountFields({ account, kind }) {
 
   return (
     <form className="stack" onSubmit={submit}>
-      {!account && <Choice label={t.currency} options={CURRENCIES.map((id) => ({ id, text: signOf(id) }))} value={currency} onPick={(id) => set({ currency: id })} />}
+      {!account && (
+        <Choice label={t.currency} options={codes.map((id) => ({ id, text: signOf(id) }))} value={currency} onPick={pickCurrency}>
+          <Currency className="chip add" value={currency} onPick={pickCurrency}><Plus size={18} /></Currency>
+        </Choice>
+      )}
       <Field label={t.accountTitle}>
         <input className="box" maxLength={30} placeholder={kind === 'cash' ? cash : 'Uzcard'} value={form.title} onChange={(event) => set({ title: event.target.value })} />
       </Field>
@@ -59,7 +67,7 @@ function AccountFields({ account, kind }) {
         </Field>
       )}
       {/* здесь валюта — это валюта самого счёта: число не пересчитываем, а у старого счёта она уже не меняется */}
-      <AmountField label={t.balanceNow} hint={account?.frozen > 0 && t.withFrozen(money(account.frozen, currency))} value={balance} currency={currency} onChange={(value) => set({ balance: value })} onCurrency={account ? undefined : (id) => set({ currency: id })} />
+      <AmountField label={t.balanceNow} hint={account?.frozen > 0 && t.withFrozen(money(account.frozen, currency))} value={balance} currency={currency} onChange={(value) => set({ balance: value })} onCurrency={account ? undefined : pickCurrency} />
       {state.accounts.length > 0 && !account?.isMain && <Toggle label={t.isMain} hint={t.isMainHint} value={isMain} onChange={(value) => set({ isMain: value })} />}
       <Submit disabled={!title}>{t.save}</Submit>
     </form>

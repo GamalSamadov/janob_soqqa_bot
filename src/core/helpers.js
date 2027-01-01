@@ -1,5 +1,5 @@
 const config = require('../config/default');
-const { BASE, CURRENCIES, currencyOf, roundTo } = require('./currency');
+const { BASE, CURRENCIES, SIGNS, currencyOf, roundTo } = require('./currency');
 
 // ── Деньги ─────────────────────────────────────────────────────
 function formatNumber(value, currency = BASE) {
@@ -79,15 +79,36 @@ function weekday(day) {
 const PERIOD_MONTHS = { month: 1, quarter: 3, year: 12 };
 const PERIODS = ['once', 'week', ...Object.keys(PERIOD_MONTHS)];
 
-// dueDay — число, на которое назначен платёж: после короткого месяца срок возвращается на него.
-// null — платили один раз, следующего срока нет
-function nextDue(day, period, dueDay) {
-  if (period === 'once') return null;
-  if (period === 'week') return addDays(day, 7);
+// Число dueDay через столько месяцев. В коротком месяце его может и не быть, но потом срок возвращается на него
+function monthsLater(day, months, dueDay) {
   const date = parseDay(monthStart(day));
-  date.setUTCMonth(date.getUTCMonth() + PERIOD_MONTHS[period]);
+  date.setUTCMonth(date.getUTCMonth() + months);
   const start = toDay(date);
   return `${start.slice(0, 7)}-${String(Math.min(dueDay, daysInMonth(start))).padStart(2, '0')}`;
+}
+
+// Следующий срок платежа. until — последний: рассрочка и курс когда-нибудь кончаются. null — больше платить не нужно
+function nextDue(day, { period, dueDay, until }) {
+  if (period === 'once') return null;
+  const next = period === 'week' ? addDays(day, 7) : monthsLater(day, PERIOD_MONTHS[period], dueDay);
+  return until && next > until ? null : next;
+}
+
+// Последний срок, если заплатить осталось столько раз
+const MAX_TIMES = 600;
+
+function lastDue(day, { period, dueDay }, times) {
+  let last = day;
+  for (let left = Math.min(times, MAX_TIMES); left > 1; left -= 1) last = nextDue(last, { period, dueDay });
+  return last;
+}
+
+// Сколько раз осталось заплатить. null — без конца
+function timesLeft({ nextDue: due, ...payment }) {
+  if (!payment.until) return null;
+  let times = 0;
+  for (let day = due; day; day = nextDue(day, payment)) times += 1;
+  return times;
 }
 
 function isValidTimezone(timezone) {
@@ -103,7 +124,8 @@ function isValidDay(day) {
 }
 
 // ── Разбор сумм: «250000», «250 000», «250к», «2,5 млн», «300$», «+3 млн зарплата» ──
-const AMOUNT_RE = /([+-])?\s*([$€₴₽₺])?\s*(\d{1,3}(?:[ \u00a0]\d{3})+|\d+)(?:[.,](\d+))?\s*(млрд|миллиард[а-я]*|mlrd|milliard|млн|миллион[а-я]*|mln|million|m|м|тыс[а-я]*|ming|k|к)?(?![a-zа-яё0-9])(?:\s*([$€₴₽₺]|[a-zа-яё']+))?/gi;
+const SIGN = `[${Object.values(SIGNS).filter((sign) => sign.length === 1).join('')}]`;
+const AMOUNT_RE = new RegExp(`([+-])?\\s*(${SIGN})?\\s*(\\d{1,3}(?:[ \\u00a0]\\d{3})+|\\d+)(?:[.,](\\d+))?\\s*(млрд|миллиард[а-я]*|mlrd|milliard|млн|миллион[а-я]*|mln|million|m|м|тыс[а-я]*|ming|k|к)?(?![a-zа-яё0-9])(?:\\s*(${SIGN}|[a-zа-яёł']+))?`, 'gi');
 
 function multiplierFor(suffix = '') {
   const s = suffix.toLowerCase();
@@ -214,6 +236,8 @@ module.exports = {
   weekday,
   PERIODS,
   nextDue,
+  lastDue,
+  timesLeft,
   isValidTimezone,
   isValidDay,
   sameQuotes,

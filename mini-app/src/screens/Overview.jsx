@@ -24,7 +24,7 @@ export default function Overview() {
   const foreign = known && accounts.some((account) => account.currency !== shown && account.balance);
   const before = (foreign && '≈ ') || (!known && left > 0 && '+') || '';
   // Все деньги за это время: потраченные, замороженные и оставшиеся. Каждая полоска — доля от этой суммы
-  const gone = spent + sums.frozen;
+  const gone = Math.max(0, spent) + sums.frozen;
   const whole = known ? gone + Math.max(0, balance) : Math.max(sums.income, gone);
   const share = (value) => (whole > 0 ? Math.max(0, value) / whole : 0);
   const due = current ? payments.filter((payment) => !payment.auto && payment.nextDue <= today) : [];
@@ -113,10 +113,10 @@ function DueCard({ payments, debts }) {
           {asked === payment.id && <PaidFrom onPick={(accountId) => pay(payment, accountId)} />}
         </Fragment>
       ))}
-      {debts.map(({ id, title, lent, left, currency, due }) => (
-        <div key={`debt-${id}`} className="row">
-          <span className="name">{wordsFor({ lent }).what(title)}<small>{short(left, currency)}, {dueLabel(due, state.today)}</small></span>
-          <button type="button" className="chip" onClick={() => open('debt', { id })}>{wordsFor({ lent }).back}</button>
+      {debts.map((debt) => (
+        <div key={`debt-${debt.id}`} className="row">
+          <span className="name">{wordsFor(debt).what(debt.title)}<small>{short(debt.left, debt.currency)}, {dueLabel(debt.due, state.today)}</small></span>
+          <button type="button" className="chip" onClick={() => open('debt', { id: debt.id })}>{wordsFor(debt).back}</button>
         </div>
       ))}
     </section>

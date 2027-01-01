@@ -11,7 +11,6 @@ function day(date, today = date) {
 module.exports = {
   language: 'O‘zbekcha',
   sum: 'so‘m',
-  currencies: { UZS: 'so‘mda', USD: 'dollarda', EUR: 'yevroda', UAH: 'grivnada', RUB: 'rublda', TRY: 'lirada' },
 
   // ── Дни ──
   day,
@@ -51,6 +50,8 @@ module.exports = {
     lent: (who) => `Qarzga berildi (${who})`,
     returned: (who) => `Qarz qaytdi (${who})`,
   },
+  refund: 'Qaytgan pul',
+  was: (sum) => `avval ${sum}`,
   debts: {
     mine: {
       title: 'Qarzlar',
@@ -69,6 +70,13 @@ module.exports = {
       left: (who, money) => `${who}: yana ${money} qaytarishi kerak`,
       closed: (who) => `${who}: qarz to‘liq qaytdi`,
       button: (who) => `Qaytardi: ${who}`,
+    },
+    earned: {
+      name: (who) => `Ish uchun to‘lashi kerak (${who})`,
+      what: (who) => `To‘lovni olish (${who})`,
+      due: (when) => `to‘laydi: ${when}`,
+      closed: (who) => `${who}: hammasini to‘ladi`,
+      button: (who) => `To‘ladi: ${who}`,
     },
   },
   names: {
@@ -169,6 +177,7 @@ module.exports = {
     bought: (title) => `Sotib olindi: ${title}`,
   },
   periods: { once: 'bir marta', week: 'har hafta', month: 'har oy', quarter: 'har chorakda', year: 'har yili' },
+  times: (count) => `yana ${count} marta`,
   gone: 'Bu yozuvlar allaqachon o‘chirilgan.',
   next: (title, date) => `${title}, keyingi to‘lov: ${day(date)}`,
   whatIsIt: (money) => `${money}. Bu nima?`,
@@ -225,7 +234,7 @@ module.exports = {
     category: 'Turkum topilmadi',
     account: 'Hisob topilmadi',
     accountTitle: 'Hisob nomini yozing',
-    currency: 'Valyutani tanlang',
+    currency: 'Bu valyutaning kursi menda yo‘q',
     sameAccount: 'Ikki xil hisobni tanlang',
     transfer: 'O‘tkazma topilmadi',
     payment: 'To‘lov topilmadi',

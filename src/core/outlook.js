@@ -15,9 +15,9 @@ const ENOUGH = 7; // раньше судить рано: в первый ден�
 const sumOf = (list, value) => list.reduce((sum, item) => sum + value(item), 0);
 
 // Сколько раз платёж подойдёт до этого дня. Просроченный тоже ждёт денег
-function timesUntil({ nextDue, period, dueDay }, until) {
+function timesUntil(payment, day) {
   let times = 0;
-  for (let due = nextDue; due && due <= until; due = h.nextDue(due, period, dueDay)) times += 1;
+  for (let due = payment.nextDue; due && due <= day; due = h.nextDue(due, payment)) times += 1;
   return times;
 }
 
@@ -41,7 +41,7 @@ async function outlookOf(user) {
   const have = sumOf(accounts, (account) => account.worth);
   const bills = sumOf(payments, (payment) => worth(payment.amount, payment.currency) * timesUntil(payment, until))
     + sumOf(debts.mine.filter(({ due }) => due && due <= until), ({ left, currency: own }) => worth(left, own));
-  const living = ((sums.vital + sums.extra) / Math.max(days, ENOUGH)) * DAYS;
+  const living = (Math.max(0, sums.vital + sums.extra) / Math.max(days, ENOUGH)) * DAYS;
   const free = Math.max(0, have - bills - living);
   const perDay = known ? (sums.income - sums.fixed - sums.debt - sums.vital - sums.extra) / days : null;
 

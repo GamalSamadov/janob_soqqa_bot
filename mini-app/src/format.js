@@ -1,14 +1,12 @@
+import { BASE, digitsOf, SIGNS } from './currency';
 import { t } from './i18n';
+
+export { BASE, digitsOf };
 
 const NBSP = '\u00a0';
 const MAX_AMOUNT = 1e12;
 
 // ── Деньги ──
-// Те же валюты, что в src/core/currency.js на сервере. BASE — сумы
-export const BASE = 'UZS';
-const SIGNS = { USD: '$', EUR: '€', UAH: '₴', RUB: '₽', TRY: '₺' };
-export const CURRENCIES = [BASE, ...Object.keys(SIGNS)];
-
 // Валюта общих сумм: её выбирают нажатием на саму сумму. Меняется вместе с данными, как t в i18n
 export let shown = BASE;
 
@@ -16,17 +14,15 @@ export function setShown(currency) {
   shown = currency;
 }
 
-const digitsOf = (currency) => (SIGNS[currency] ? 2 : 0);
-
 export function signOf(currency) {
-  return SIGNS[currency] || t.sum;
+  return currency === BASE ? t.sum : SIGNS[currency] || currency;
 }
 
 function group(digits) {
   return digits.replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
 }
 
-export function num(value, currency) {
+export function num(value, currency = BASE) {
   const digits = digitsOf(currency);
   const rounded = Number((Number(value) || 0).toFixed(digits));
   const [whole, cents] = Math.abs(rounded).toFixed(digits).split('.');
@@ -56,9 +52,14 @@ export function typing(text, currency) {
   return digits && cents.length ? `${grouped || 0},${cents.join('').slice(0, digits)}` : grouped;
 }
 
+// Набранное число меньше этого стоит всего тысячу сумов. Столько не тратят: значит, его набирали уже в другой валюте
+export const isTiny = (value, currency, rates) => value * rates[currency] < 1000;
+
 export function parseAmount(text) {
   return Math.min(Number(text.replace(/[^\d,]/g, '').replace(',', '.')) || 0, MAX_AMOUNT);
 }
+
+export const capital = (text) => text[0].toUpperCase() + text.slice(1);
 
 export function percent(share) {
   const value = Math.round(share * 100);

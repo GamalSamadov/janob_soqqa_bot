@@ -6,8 +6,8 @@ const assert = require('node:assert/strict');
 const h = require('../src/core/helpers');
 const { classifyAll, isBorrowing, isLending } = require('../src/core/classify');
 const { dueTasks } = require('../src/core/scheduler');
-const { convert } = require('../src/core/currency');
-const { isCountry, placeOf, profileOf } = require('../src/core/places');
+const { CODES, CURRENCIES, convert, currencyOf } = require('../src/core/currency');
+const { isCountry, placeOf, profileOf, countriesFor, currenciesFor } = require('../src/core/places');
 const { sign } = require('../src/core/s3');
 
 // Сравниваем только перечисленные поля
@@ -19,26 +19,47 @@ function has(actual, expected) {
 }
 
 test('срок платежа: 31-е число переживает короткий месяц', () => {
-  assert.equal(h.nextDue('2027-01-31', 'month', 31), '2027-02-28');
-  assert.equal(h.nextDue('2027-02-28', 'month', 31), '2027-03-31');
-  assert.equal(h.nextDue('2026-11-30', 'quarter', 30), '2027-02-28');
-  assert.equal(h.nextDue('2028-02-29', 'year', 29), '2029-02-28');
-  assert.equal(h.nextDue('2026-12-28', 'week', 28), '2027-01-04');
-  assert.equal(h.nextDue('2026-12-28', 'once', 28), null);
+  const next = (day, period, dueDay) => h.nextDue(day, { period, dueDay });
+  assert.equal(next('2027-01-31', 'month', 31), '2027-02-28');
+  assert.equal(next('2027-02-28', 'month', 31), '2027-03-31');
+  assert.equal(next('2026-11-30', 'quarter', 30), '2027-02-28');
+  assert.equal(next('2028-02-29', 'year', 29), '2029-02-28');
+  assert.equal(next('2026-12-28', 'week', 28), '2027-01-04');
+  assert.equal(next('2026-12-28', 'once', 28), null);
+});
+
+test('платёж с концом: после последнего срока больше ничего не ждёт', () => {
+  const payment = { period: 'month', dueDay: 31 };
+  const until = h.lastDue('2027-01-31', payment, 3);
+  assert.equal(until, '2027-03-31');
+  const times = (nextDue) => h.timesLeft({ ...payment, nextDue, until });
+  assert.deepEqual([times('2027-01-31'), times('2027-02-28'), times('2027-03-31')], [3, 2, 1]);
+  assert.equal(h.nextDue('2027-02-28', { ...payment, until }), '2027-03-31');
+  assert.equal(h.nextDue('2027-03-31', { ...payment, until }), null);
+  // без конца
+  assert.equal(h.timesLeft({ ...payment, nextDue: '2027-01-31', until: null }), null);
+  assert.equal(h.lastDue('2027-01-04', { period: 'week', dueDay: 4 }, 1), '2027-01-04');
 });
 
 test('где человек: страна и её деньги по часовому поясу телефона', () => {
   const places = ['Europe/Istanbul', 'Asia/Samarkand', 'Europe/Kyiv', 'Europe/Kiev', 'Europe/Berlin', 'America/Chicago', 'Asia/Dubai', 'UTC'].map((timezone) => placeOf({ timezone }));
   assert.deepEqual(places.map(({ country, currency }) => [country, currency]), [
-    ['TR', 'TRY'], ['UZ', 'UZS'], ['UA', 'UAH'], ['UA', 'UAH'], ['DE', 'EUR'], ['US', 'USD'], ['AE', null], [null, null],
+    ['TR', 'TRY'], ['UZ', 'UZS'], ['UA', 'UAH'], ['UA', 'UAH'], ['DE', 'EUR'], ['US', 'USD'], ['AE', 'AED'], [null, null],
   ]);
   // сам сказал, где он: верно, пока телефон не переедет в другой пояс
   const named = { country: 'UZ', countryZone: 'Europe/Istanbul' };
   assert.deepEqual(placeOf({ timezone: 'Europe/Istanbul', ...named }), { phone: 'TR', country: 'UZ', currency: 'UZS' });
   assert.deepEqual(placeOf({ timezone: 'Europe/Berlin', ...named }), { phone: 'DE', country: 'DE', currency: 'EUR' });
   assert.deepEqual(['TR', 'AE', 'ZZ', 'QX', 'tr', '', null].map(isCountry), [true, true, false, false, false, false, false]);
-  const { countries } = profileOf({ timezone: 'Asia/Dubai', language: 'uz' });
-  assert.deepEqual(countries.filter(({ id }) => ['TR', 'AE'].includes(id)), [{ id: 'AE', name: 'Birlashgan Arab Amirliklari' }, { id: 'TR', name: 'Turkiya' }]);
+  const dubai = { timezone: 'Asia/Dubai', language: 'uz', currency: 'USD' };
+  const emirates = { id: 'AE', name: 'Birlashgan Arab Amirliklari' };
+  assert.deepEqual(profileOf(dubai), { phone: emirates, country: emirates, currency: { id: 'AED', name: 'Birlashgan Arab Amirliklari dirhami' } });
+  assert.deepEqual(profileOf({ timezone: 'UTC', language: 'ru' }), { phone: null, country: null, currency: null });
+  assert.deepEqual(countriesFor(dubai).filter(({ id }) => ['TR', 'AE'].includes(id)), [emirates, { id: 'TR', name: 'Turkiya' }]);
+  // сначала валюты, которые у него в ходу: счетов, итогов и страны, где он сейчас
+  const { own, other } = currenciesFor(dubai, [{ currency: 'KZT' }, { currency: 'UZS' }]);
+  assert.deepEqual(own.map(({ id }) => id), ['UZS', 'USD', 'EUR', 'KZT', 'AED']);
+  assert.equal(own.length + other.length, CODES.length);
 });
 
 test('деньги: у каждой валюты свои копейки', () => {
@@ -49,6 +70,17 @@ test('деньги: у каждой валюты свои копейки', () =>
   assert.equal(convert(1200000, 'UZS', 'USD', rates), 100);
   assert.equal(convert(10, 'USD', 'UAH', rates), 400);
   assert.equal(convert(0.333, 'USD', 'USD', rates), 0.333);
+  assert.equal(h.formatNumber(1.2345, 'KWD'), '1,235');
+  assert.equal(h.formatNumber(1500.4, 'KZT'), '1 500');
+  assert.deepEqual(['aed', '₸', 'лир', 'zł', 'xyz'].map(currencyOf), ['AED', 'KZT', 'TRY', 'PLN', undefined]);
+});
+
+test('приложение подписывает и округляет валюты так же, как сервер', async () => {
+  const app = await import('../mini-app/src/currency.js');
+  for (const code of CODES) {
+    const { digits, sign } = CURRENCIES[code];
+    assert.deepEqual([app.digitsOf(code), code === app.BASE ? null : app.SIGNS[code] || code], [digits, sign], code);
+  }
 });
 
 test('разбор сумм', () => {

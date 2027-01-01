@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useApp } from '../context';
 import { t } from '../i18n';
+import { KINDS } from '../kinds';
 import RecordForm from '../RecordForm';
 import { DeleteButton, Field, Header } from '../ui';
 
@@ -13,7 +14,8 @@ export default function RecordPage({ item }) {
 
   return (
     <>
-      <Header title={t.recordTitle} />
+      {/* у возврата и долга в самой форме не видно, что это */}
+      <Header title={KINDS.includes(item.kind) ? t.recordTitle : item.title} />
       <RecordForm initial={item} submitLabel={t.save} onSubmit={(fields) => send('PUT', `/records/${item.id}`, { ...fields, date: date || item.date })}>
         <Field label={t.date}>
           <input className="box" type="date" max={state.today} value={date} onChange={(event) => setDate(event.target.value)} />

@@ -45,6 +45,7 @@ router.delete('/debts/:id', reply(client.removeDebt));
 router.post('/debts/:id/done', reply(client.closeDebt));
 router.post('/debts/:id/reopen', reply(client.reopenDebt));
 
+router.get('/countries', client.listCountries);
 router.patch('/settings', reply(client.updateSettings));
 router.put('/memory/:id', reply(client.correctFact));
 router.delete('/memory/:id', reply(client.forgetFact));

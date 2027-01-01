@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Banknote, ChevronDown, CreditCard, Snowflake } from 'lucide-react';
 import { useApp } from './context';
-import { BASE, convert, CURRENCIES, dayLabel, money, num, parseAmount, short, shown, signOf, typing } from './format';
+import { BASE, capital, convert, dayLabel, digitsOf, isTiny, money, num, parseAmount, short, shown, signOf, typing } from './format';
 import { t } from './i18n';
 import { isIncoming } from './kinds';
 import { hasBackButton } from './telegram';
@@ -61,16 +61,19 @@ export function Money({ value, currency, before = '', onPick }) {
   );
 }
 
-// Знак валюты, который можно нажать. Список рисует сам телефон, в нём сразу видно, сколько это в других валютах
-function Currency({ value, amount, onPick }) {
-  const { state: { rates } } = useApp();
+// Знак валюты, который можно нажать. Список рисует сам телефон: сначала свои валюты, потом все остальные.
+// С amount сразу видно, сколько это в каждой
+export function Currency({ value, amount, onPick, className = '', children }) {
+  const { state: { rates, currencies: { own, other } } } = useApp();
+  const option = ({ id, name }) => (
+    <option key={id} value={id}>{capital(name)}{amount ? `: ${money(convert(amount, value, id, rates), id)}` : ''}</option>
+  );
   return (
-    <span className="currency">
-      {signOf(value)}<ChevronDown size={16} />
+    <span className={`currency ${className}`}>
+      {children || <>{signOf(value)}<ChevronDown size={16} /></>}
       <select aria-label={t.currency} value={value} onChange={(event) => onPick(event.target.value)}>
-        {CURRENCIES.map((code) => (
-          <option key={code} value={code}>{t.currencies[code]}{amount ? `: ${money(convert(amount, value, code, rates), code)}` : ''}</option>
-        ))}
+        {own.map(option)}
+        <optgroup label={t.otherCurrencies}>{other.map(option)}</optgroup>
       </select>
     </span>
   );
@@ -152,7 +155,7 @@ export function Field({ label, children }) {
   );
 }
 
-// Сумма с пробелами между разрядами. Кнопка «000» дописывает тысячи: суммы в сумах длинные.
+// Сумма с пробелами между разрядами. Кнопка «000» дописывает тысячи: там, где нет копеек, суммы длинные.
 // С onCurrency валюту можно сменить. into — валюта счёта, с которого заплатят: под полем видно, сколько это в ней
 export function AmountField({ label, hint, value, currency = BASE, into, onChange, onCurrency }) {
   const { state: { rates } } = useApp();
@@ -163,6 +166,7 @@ export function AmountField({ label, hint, value, currency = BASE, into, onChang
   const typed = typing(text, currency);
   const kept = parseAmount(typed) === value ? typed : '';
   const near = into && into !== currency ? into : shown;
+  const isWhole = digitsOf(currency) === 0;
 
   const edit = (event) => {
     const { value: next, selectionStart } = event.target;
@@ -171,8 +175,7 @@ export function AmountField({ label, hint, value, currency = BASE, into, onChang
     onChange(parseAmount(typing(next, currency)));
   };
 
-  // Набранное пересчитываем по курсу. Но трат меньше тысячи сумов не бывает: значит, число уже в новой валюте
-  const pick = (next) => onCurrency(next, currency === BASE && value < 1000 ? value : convert(value, currency, next, rates));
+  const pick = (next) => onCurrency(next, isTiny(value, currency, rates) ? value : convert(value, currency, next, rates));
 
   // Пробелы переставились, поэтому возвращаем курсор к той же цифре
   useLayoutEffect(() => {
@@ -188,8 +191,8 @@ export function AmountField({ label, hint, value, currency = BASE, into, onChang
     <div className="field">
       {label && <span>{label}</span>}
       <div className="box amount">
-        <input ref={input} inputMode={currency === BASE ? 'numeric' : 'decimal'} autoComplete="off" aria-label={label || t.amount} placeholder="0" value={kept || (value ? num(value, currency) : '')} onChange={edit} />
-        {currency === BASE && value > 0 && value < 1e9 && (
+        <input ref={input} inputMode={isWhole ? 'numeric' : 'decimal'} autoComplete="off" aria-label={label || t.amount} placeholder="0" value={kept || (value ? num(value, currency) : '')} onChange={edit} />
+        {isWhole && value > 0 && value < 1e9 && (
           <button type="button" aria-label={t.addZeros} onPointerDown={(event) => event.preventDefault()} onClick={() => onChange(value * 1000)}>000</button>
         )}
         {onCurrency ? <Currency value={currency} amount={value} onPick={pick} /> : <span>{signOf(currency)}</span>}

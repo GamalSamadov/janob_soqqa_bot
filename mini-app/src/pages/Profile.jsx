@@ -1,6 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
+import { request } from '../api';
 import { useApp } from '../context';
+import { capital } from '../format';
 import { t } from '../i18n';
 import Composer from '../talk/Composer';
 import { openSound } from '../talk/ear';
@@ -66,17 +68,21 @@ export default function Profile() {
 
 // Страну видно по телефону. Ошибся — можно поправить, но переедешь — снова по телефону
 function Place() {
-  const { state: { place: { phone, country, currency, countries } }, change } = useApp();
-  const nameOf = (code) => countries.find(({ id }) => id === code)?.name || code;
+  const { state: { place: { phone, country, currency } }, change, notify } = useApp();
+  const [countries, setCountries] = useState([country].filter(Boolean));
+  useEffect(() => {
+    request('GET', '/countries').then(setCountries).catch(({ message }) => notify({ text: message }));
+  }, [notify]);
+
   return (
     <section className="card">
       <div className="row">
-        <span className="name">{t.place}{currency && <small>{t.pricesIn[currency]}</small>}</span>
+        <span className="name">{t.place}{currency && <small>{t.pricesIn(currency.name)}</small>}</span>
         <span className="currency">
-          {country ? nameOf(country) : t.noPlace}<ChevronDown size={16} />
-          <select aria-label={t.place} value={country === phone ? '' : country} onChange={(event) => change('PATCH', '/settings', { country: event.target.value })}>
-            <option value="">{phone ? t.byPhone(nameOf(phone)) : t.noPlace}</option>
-            {countries.filter(({ id }) => id !== phone).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          {country?.name || t.noPlace}<ChevronDown size={16} />
+          <select aria-label={t.place} value={!country || country.id === phone?.id ? '' : country.id} onChange={(event) => change('PATCH', '/settings', { country: event.target.value })}>
+            <option value="">{phone ? t.byPhone(phone.name) : t.noPlace}</option>
+            {countries.filter(({ id }) => id !== phone?.id).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select>
         </span>
       </div>
@@ -93,7 +99,7 @@ function Fact({ text, onClick }) {
   const more = text.slice(at + 2);
   return (
     <button type="button" className="row" onClick={onClick}>
-      {hasName ? <span className="name">{text.slice(0, at)}<small>{more[0].toUpperCase() + more.slice(1)}</small></span> : <span className="fact">{text}</span>}
+      {hasName ? <span className="name">{text.slice(0, at)}<small>{capital(more)}</small></span> : <span className="fact">{text}</span>}
     </button>
   );
 }

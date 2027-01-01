@@ -12,8 +12,8 @@ const { roundTo, worthOf } = require('./currency');
 const { ratesOf } = require('./rates');
 const { outlookOf } = require('./outlook');
 const { nameOf: assistantNameOf } = require('./persona');
-const { profileOf } = require('./places');
-const { isFrozen, kindOf, nameOf, titleOf, sumByKind } = require('./kinds');
+const { currenciesFor, profileOf } = require('./places');
+const { isFrozen, isRefund, aboutOf, groupOf, kindOf, nameOf, signed, titleOf, sumByKind } = require('./kinds');
 const h = require('./helpers');
 
 const totalOf = (accounts) => accounts.reduce((total, { worth }) => total + worth, 0);
@@ -21,12 +21,13 @@ const totalOf = (accounts) => accounts.reduce((total, { worth }) => total + wort
 // Записи вместе с тем, сколько каждая стоит в валюте итогов
 const priced = (rows, { currency }, rates) => rows.map((row) => ({ ...row, worth: worthOf(row, currency, rates) }));
 
-// value — в валюте самой записи, amount — в валюте итогов
+// value — в валюте самой записи, amount — в валюте итогов. refundOf — за что вернули: там трат стало меньше
 function toItem(tx, t) {
-  const { id, worth, date, note, categoryId, paymentId, goalId, debtId, accountId } = tx;
+  const { id, worth, date, note, categoryId, paymentId, goalId, debtId, accountId, outside } = tx;
   return {
     id, kind: kindOf(tx), title: titleOf(tx, t), amount: worth, value: tx.value ?? tx.amount, currency: tx.currency,
-    date, note, categoryId, paymentId, goalId, debtId, accountId, frozen: isFrozen(tx),
+    date, note, categoryId, paymentId, goalId, debtId, accountId, outside, frozen: isFrozen(tx),
+    refundOf: isRefund(tx) ? { kind: groupOf(tx), title: aboutOf(tx, t) } : undefined,
   };
 }
 
@@ -58,15 +59,15 @@ async function monthsOf(user, { month, until }, today, t) {
 async function allTimeOf(user, t) {
   const [found, rates] = await Promise.all([Transaction.totalsByTitle(user.id), ratesOf()]);
   const rows = priced(found, user, rates);
-  return { sums: sumByKind(rows, user.currency), items: rows.map((row) => ({ kind: kindOf(row), frozen: isFrozen(row), title: titleOf(row, t), amount: row.worth })) };
+  return { sums: sumByKind(rows, user.currency), items: rows.map((row) => ({ kind: groupOf(row), frozen: isFrozen(row), title: aboutOf(row, t) || titleOf(row, t), amount: signed(row) })) };
 }
 
 // Долги вместе со своей историей: по ней видно, когда и сколько отдано
 async function debtsOf(user, t) {
   const [debts, found, rates] = await Promise.all([Debt.listByUser(user.id), Transaction.listForDebts(user.id), ratesOf()]);
   const rows = priced(found, user, rates);
-  return debts.map(({ id, title, lent, currency, due, amount, left, before, position, picture, closedAt }) => ({
-    id, title, lent, currency, due, amount, left, before, position, picture, done: Boolean(closedAt),
+  return debts.map(({ id, title, lent, earned, currency, due, amount, left, before, position, picture, closedAt }) => ({
+    id, title, lent, earned, currency, due, amount, left, before, position, picture, done: Boolean(closedAt),
     items: rows.filter((tx) => tx.debtId === id).map((tx) => toItem(tx, t)),
   }));
 }
@@ -96,6 +97,7 @@ async function stateOf(user, period = {}) {
     accounts,
     balance: roundTo(totalOf(accounts), user.currency),
     rates,
+    currencies: currenciesFor(user, accounts),
     month,
     months, // в которых что-то записано: их видно в календаре
     total,
@@ -105,7 +107,8 @@ async function stateOf(user, period = {}) {
     categories: categories
       .map((category) => ({ id: category.id, name: nameOf(category, t), kind: category.kind }))
       .filter(({ name, kind }) => name !== t.kinds[kind]),
-    payments: payments.map(({ id, title, amount, currency, accountId, period, nextDue, auto }) => ({ id, title, amount, currency, accountId, period, nextDue, auto })),
+    // times — сколько раз осталось, null — без конца
+    payments: payments.map(({ id, title, amount, currency, accountId, period, nextDue, auto, ...payment }) => ({ id, title, amount, currency, accountId, period, nextDue, auto, times: h.timesLeft({ period, nextDue, ...payment }) })),
     goals: goals.map(({ id, title, amount, currency, saved, doneAt }) => ({ id, title, amount, currency, saved, done: Boolean(doneAt), days: daysTo.get(id) ?? null })),
     debts,
     settings: {

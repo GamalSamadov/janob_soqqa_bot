@@ -236,7 +236,7 @@ async function editSaved(ctx, made, batch) {
 // Ответили, куда пришли деньги. Возвращает всё, что записано вместе с ним: там мог остаться ещё один такой же
 async function moveWaiting(user, id, accountId) {
   const [tx] = await ledger.moveTo(user, [id], accountId);
-  if (tx.kind === 'income') await freezeIncome(user, [tx], { source: 'bot', batch: tx.batch });
+  if (tx.type === 'INCOME') await freezeIncome(user, [tx], { source: 'bot', batch: tx.batch });
   return tx.batch ? listBatch(user, tx.batch) : { record: [tx] };
 }
 
@@ -358,11 +358,11 @@ async function debtInReminder(ctx, id) {
 
 async function repayFromReminder(ctx, debtId, accountId) {
   const { t } = ctx;
-  const { name, lent, currency } = await debtInReminder(ctx, debtId);
+  const { name, lent, earned, currency } = await debtInReminder(ctx, debtId);
   await fromReminder(
     ctx,
     { action: `repay:${debtId}`, title: name, question: lent ? t.whereTo : t.whereFrom, currency, accountId },
-    (options) => ledger.record(ctx.user, { kind: debtKinds({ lent }).less, debtId, accountId }, options),
+    (options) => ledger.record(ctx.user, { kind: debtKinds({ lent, earned }).less, debtId, accountId }, options),
   );
 }
 
@@ -465,10 +465,10 @@ async function unpaidOf(user, until, t) {
       line: line(title, amount, currency, nextDue),
       buttons: [{ text: t.buttons.paid(title), callback_data: `pay:${id}:${nextDue}` }],
     })),
-    ...Object.entries(debts).flatMap(([whose, list]) => list.filter(({ due }) => due && due <= until).map(({ id, title, left, currency, due }) => ({
-      line: line(t.debts[whose].what(title), left, currency, due),
-      buttons: [{ text: t.debts[whose].button(title), callback_data: `repay:${id}` }, { text: t.buttons.later, callback_data: `later:${id}` }],
-    }))),
+    ...[...debts.mine, ...debts.lent].filter(({ due }) => due && due <= until).map((debt) => ({
+      line: line(aboutDebt(debt, t).what(debt.title), debt.left, debt.currency, debt.due),
+      buttons: [{ text: aboutDebt(debt, t).button(debt.title), callback_data: `repay:${debt.id}` }, { text: t.buttons.later, callback_data: `later:${debt.id}` }],
+    })),
   ];
 }
 

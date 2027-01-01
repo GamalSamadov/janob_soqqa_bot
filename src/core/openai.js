@@ -10,17 +10,19 @@ const TEXT_MODEL = 'gpt-6-luna';
 const VOICE_MODEL = 'gpt-4o-mini-tts-2025-12-15';
 const LIVE_MODEL = 'gpt-live-1.2';
 const ATTEMPTS = 2;
+const BILLING = 'https://platform.openai.com/settings/organization/billing/overview';
 
-// ИИ не ответил. Как и у InputError, message — ключ из errors в src/i18n
+// ИИ не ответил. Как и у InputError, message — ключ из errors в src/i18n. url — где это исправить
 class AiError extends InputError {
   constructor(message) {
     super(message, 502);
+    if (message === 'aiMoney') this.url = BILLING;
   }
 }
 
 // Пока счёт ни разу не пополняли, OpenAI отвечает, что таких моделей нет
 function reasonOf(status, code) {
-  if (/quota|billing|model_not_found/.test(code)) return 'aiMoney';
+  if (/quota|billing|credit|model_not_found/.test(code)) return 'aiMoney';
   if (status === 401 || status === 403) return 'aiKey';
   return status === 400 ? 'aiUnclear' : 'aiDown';
 }
@@ -36,7 +38,7 @@ async function send(path, body, { key = config.openaiKey, timeout, binary }) {
   if (response.ok) return binary ? Buffer.from(await response.arrayBuffer()) : await response.json();
   const data = await response.json();
   // сам ответ не пишем в журнал: в нём бывает часть ключа
-  const code = data.error?.code || data.error?.type || '';
+  const code = [data.error?.code, data.error?.type].filter(Boolean).join(' ');
   console.error(`⚠️  OpenAI ${path}: ${response.status} ${code}`);
   throw new AiError(reasonOf(response.status, code));
 }
