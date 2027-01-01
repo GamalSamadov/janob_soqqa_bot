@@ -36,7 +36,9 @@ const app = express();
 app.use(compression());
 app.use(express.json({ limit: '1mb' }));
 
-app.get('/api/health', (req, res) => res.json({ ok: true, voice: Boolean(config.openaiKey), live: getState() }));
+// since — когда сервер запустился: после выкладки по нему видно, что работает уже новая версия
+const since = new Date().toISOString();
+app.get('/api/health', (req, res) => res.json({ ok: true, since, voice: Boolean(config.openaiKey), live: getState() }));
 if (config.serverUrl) {
   app.use('/token', tokenRoutes);
 }

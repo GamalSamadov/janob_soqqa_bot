@@ -26,13 +26,20 @@ function inTurn({ id }, work) {
 const settled = () => Promise.all(queues.values());
 
 // ── Реплика ────────────────────────────────────────────────────
+// Счета, на которых от этих слов стало меньше нуля. Не бывает такого: значит, неверен остаток, и о нём надо спросить, но только один раз
+const totalOf = ({ balance, frozen = 0 }) => balance + frozen;
+function shortOf(before, now) {
+  return now.filter((account) => totalOf(account) < 0 && before.some((known) => known.id === `${assistant.LETTERS.account}${account.id}` && totalOf(known) >= 0));
+}
+
 // То, что знает только программа, а сказать об этом нужно: посчитанное, замороженное и то, чего не вышло
-function resultOf({ reports, converted, frozen, problems }, t) {
+function resultOf({ reports, converted, frozen, problems, short }, t) {
   return {
     ...(reports.length && { reports: reports.map(reportData) }),
     ...(converted.length && { converted }),
     ...(frozen && { frozen_now: `${frozen.value} ${frozen.currency || BASE}, ${frozen.goal.title}` }),
     ...(problems.length && { problems: problems.map((key) => t.errors[key]) }),
+    ...(short.length && { below_zero: short.map((account) => `${account.title}: ${totalOf(account)} ${account.currency}`) }),
   };
 }
 
@@ -66,8 +73,9 @@ async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = 
   // язык могли поменять этими же словами
   const t = textsFor(done.user.language);
   const reports = await Promise.all(done.reports.map((report) => reportOf(done.user, report, t)));
-  // сумму, которую не назвали, помощник уже спросил сам
-  const problems = done.failed.filter((key) => key !== 'amount');
+  // человек ещё говорит или помощник уже о чём-то спросил — второй вопрос ни к чему
+  const isAsked = unfinished || say.includes('?');
+  const problems = done.failed.filter((key) => key !== 'amount' || !isAsked);
   const context = await contextOf({ user: done.user, t });
   const made = await listBatch(done.user, number);
   const receipt = receiptOf(context, made, done);
@@ -76,7 +84,8 @@ async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = 
   const steps = did.length ? [lookedStep(done.user, data, t, photo), ...did] : undefined;
   if (steps) tell(steps);
 
-  const result = resultOf({ ...done, reports, problems }, t);
+  const short = isAsked ? [] : shortOf(data.accounts, context.fresh.account);
+  const result = resultOf({ ...done, reports, problems, short }, t);
   const words = (Object.keys(result).length ? await next(result).catch((error) => {
     // записано всё равно: пусть скажет хотя бы то, что собирался
     if (!(error instanceof AiError)) throw error;

@@ -7,6 +7,7 @@ const h = require('../src/core/helpers');
 const { classifyAll, isBorrowing, isLending } = require('../src/core/classify');
 const { dueTasks } = require('../src/core/scheduler');
 const { CODES, CURRENCIES, convert, currencyOf } = require('../src/core/currency');
+const { inWords } = require('../src/core/numerals');
 const { isCountry, placeOf, profileOf, countriesFor, currenciesFor } = require('../src/core/places');
 const { sign } = require('../src/core/s3');
 
@@ -275,4 +276,22 @@ test('запрос к хранилищу S3 подписан, как в прим
   const keys = { accessKey: 'AKIAIOSFODNN7EXAMPLE', secretKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', region: 'us-east-1' };
   const { authorization } = sign(keys, 'GET', new URL('https://examplebucket.s3.amazonaws.com/?lifecycle'), '', new Date('2013-05-24T00:00:00Z'));
   assert.match(authorization, /Signature=fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543$/);
+});
+
+test('узбекские числа для голоса — словами', () => {
+  const words = {
+    'Xo‘p, 447 lira yozdim': 'Xo‘p, to‘rt yuz qirq yetti lira yozdim',
+    'Kartada 4 188 000 so‘m qoldi': 'Kartada to‘rt million yuz sakson sakkiz ming so‘m qoldi',
+    '1\u00a0000 so‘m, 101 001 so‘m, 12.400 so‘m': 'Ming so‘m, yuz bir ming bir so‘m, o‘n ikki ming to‘rt yuz so‘m',
+    '1,5 million so‘mni yozdim, yana 1,25 mln bor': 'Bir yarim million so‘mni yozdim, yana bir million ikki yuz ellik ming bor',
+    'Qoldiq −12 000 so‘m': 'Qoldiq minus o‘n ikki ming so‘m',
+    '$850 ketdi, 447,50 ₺ qaytdi': 'Sakkiz yuz ellik dollar ketdi, to‘rt yuz qirq yetti yarim lira qaytdi',
+    'OpenAIda 2,49 dollar qoldi': 'OpenAIda ikki butun yuzdan qirq to‘qqiz dollar qoldi',
+    'Yarmini 7-yanvarga, qolganini 20-yanvarga qo‘ydim': 'Yarmini yettinchi yanvarga, qolganini yigirmanchi yanvarga qo‘ydim',
+    '5ta non, 7-8 kun, 15-gacha to‘la, 50% muzlatdim': 'Beshta non, yetti-sakkiz kun, o‘n beshinchigacha to‘la, ellik foiz muzlatdim',
+    'Soat 21:30 da yozaman': 'Soat yigirma bir o‘ttiz da yozaman',
+  };
+  for (const [text, spoken] of Object.entries(words)) assert.equal(inWords(text), spoken);
+  // остальные языки голос читает верно. Русская фраза с узбекским названием — русская
+  for (const text of ['Записал 12 000 сум с карты «Yo‘l xarajati»', 'Got it, £200 for Mike', '400 lira yazdım, kartta 12 000 lira kaldı', 'Xo‘p, yozdim']) assert.equal(inWords(text), text);
 });

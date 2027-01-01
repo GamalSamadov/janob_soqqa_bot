@@ -52,7 +52,7 @@ async function answerOf({ input }) {
   const { content } = input[1];
   const all = typeof content === 'string' ? content : content[0].text;
   const [, data = '{}', rest = ''] = all.match(/^data:\n(.*)\n\n([\s\S]*)$/) || [];
-  const [, text, result] = rest.match(/^Человек говорит:\n([\s\S]*?)(?:\n\nТы хотел сказать: [\s\S]*получилось:\n(.*)[\s\S]*)?$/) || [];
+  const [, text, result] = rest.match(/^Человек говорит:\n([\s\S]*?)(?:\n\n(?:Ответь на том языке|Ответ прозвучит)[^\n]*)?(?:\n\nТы хотел сказать: [\s\S]*получилось:\n(.*)[\s\S]*)?$/) || [];
   return { actions: [], say: 'Окей', ...(await brain(JSON.parse(data), text, result && JSON.parse(result))) };
 }
 
@@ -1223,6 +1223,57 @@ test('шаги: что бы он ни сделал, видно, что имен�
   assert.deepEqual((await me.post('/chat', { text: 'salom' })).body.messages.map(({ steps }) => steps), [[], []]);
 });
 
+test('на счёте стало меньше нуля: он спросит, сколько там, и только один раз', async () => {
+  const me = await owner({ title: 'Visa', balance: 100, currency: 'USD' }, { title: 'Наличные', kind: 'cash', balance: 50000 });
+  const visa = `a${me.ids.Visa}`;
+  const told = [];
+  brain = (data, text, result) => {
+    if (result) {
+      told.push(result.below_zero);
+      return { say: 'А сколько сейчас на Visa?' };
+    }
+    return { actions: [act('record', { kind: 'extra', title: 'Куртка', amount: 130, currency: 'USD', account: visa, date: today })], say: text };
+  };
+  const said = async (text) => (await me.post('/chat', { text })).body.messages.at(-1).text;
+  assert.equal(await said('куртка 130'), 'А сколько сейчас на Visa?');
+  assert.equal(await said('ещё одна'), 'ещё одна');
+  assert.deepEqual(told, [['Visa: -30 USD']]);
+  // уже спросил сам
+  await me.put(`/accounts/${me.ids.Visa}`, { balance: 100 });
+  assert.equal(await said('сколько там осталось?'), 'сколько там осталось?');
+});
+
+test('сколько снял, он не помнит: ни перевода, ни пустого счёта, и он узнает, что это не записано', async () => {
+  const me = await owner({ title: 'Visa', balance: 100, currency: 'USD' });
+  const told = [];
+  brain = (data, text, result) => {
+    if (result) {
+      told.push(result.problems);
+      return { say: 'Не записал: скажи, сколько снял' };
+    }
+    return { actions: [
+      act('new_account', { ref: 'new1', title: 'Доллары', kind: 'cash', currency: 'USD' }), act('transfer', { from: `a${me.ids.Visa}`, to: 'new1', date: today }),
+    ], say: text };
+  };
+  const said = async (text) => (await me.post('/chat', { text })).body.messages.at(-1).text;
+  assert.equal(await said('снял с визы сколько-то'), 'Не записал: скажи, сколько снял');
+  assert.equal(await said('снял, а сколько?'), 'снял, а сколько?');
+  assert.deepEqual(told, [['Укажи сумму']]);
+  assert.deepEqual((await me.get('/state')).body.accounts.map(({ title, balance }) => [title, balance]), [['Visa', 100]]);
+});
+
+test('вслух: на языке этой фразы, а узбекские числа — словами', async () => {
+  const me = await owner({ title: 'Uzcard', balance: 5000000 });
+  const rules = () => JSON.parse(asked.at(-1).body).input[1].content.split('\n\n').at(-1);
+  brain = () => ({ actions: [act('record', { kind: 'extra', title: 'Gilam', amount: 1250000, date: today })], say: 'Xo‘p, 1 250 000 so‘m yozdim.' });
+  const said = async (body) => (await me.post('/chat', { text: 'gilam oldim', ...body })).body.messages.at(-1).text;
+  assert.equal(await said({ spoken: true, aloud: true }), 'Xo‘p, bir million ikki yuz ellik ming so‘m yozdim.');
+  assert.equal(rules(), 'Ответь на том языке, на котором сказана эта фраза. Ответ прозвучит вслух: числа в say — словами, без цифр.');
+  // это прочитают глазами
+  assert.equal(await said(), 'Xo‘p, 1 250 000 so‘m yozdim.');
+  assert.equal(rules(), 'Ответь на том языке, на котором сказана эта фраза.');
+});
+
 test('шаги видно раньше ответа', async () => {
   const me = await owner({ title: 'Uzcard', balance: 1000000 });
   const parts = async (text) => {
@@ -1334,7 +1385,9 @@ test('живой разговор: линии нет — слова озвучи
   assert.equal((await me.post('/chat/speak', { text: ' ' })).status, 400);
 
   await me.post('/live', { sdp: 'предложение' });
-  assert.deepEqual(await health(), { ok: true, voice: true, live: 'opened' });
+  const { since, ...state } = await health();
+  assert.ok(Date.parse(since) <= Date.now());
+  assert.deepEqual(state, { ok: true, voice: true, live: 'opened' });
   await me.post('/live/state', { state: 'connected voice' });
   await me.post('/live/state', { state: 'connected voice lost' });
   await me.post('/live/state', { state: '<b>чужое</b>' });

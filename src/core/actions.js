@@ -63,6 +63,14 @@ function withoutShares(actions) {
   return shares.filter((_, i) => !extra.has(actions[i]));
 }
 
+// Сколько перевёл, он не сказал — переводить нечего, и счёт, который завели только под этот перевод, ни к чему
+const isBlank = ({ type, sent, received }) => type === 'transfer' && !isNamed(sent) && !isNamed(received);
+function withoutBlank(actions) {
+  const refs = actions.filter(isBlank).flatMap(({ from, to }) => [from, to]);
+  const isUsed = (ref) => actions.some((action) => action.type !== 'new_account' && !isBlank(action) && Object.values(action).includes(ref));
+  return actions.filter(({ type, ref, balance }) => type !== 'new_account' || isNamed(balance) || !refs.includes(ref) || isUsed(ref));
+}
+
 // Залог вернули не весь, а на что удержали остальное, записано тут же и мимо счетов: больше этот долг не ждут. Возвращает запись об этом
 async function closeHeld(user, records, options) {
   const held = records.filter(({ outside, type }) => outside && type === 'EXPENSE').map(saidOf);
@@ -84,7 +92,7 @@ async function perform(user, actions, options) {
   const listed = (what) => log.filter(([name]) => name === what).map(([, ...about]) => about);
   let current = user;
   const incomes = []; // пришедшие деньги, про которые стало известно, на какой они счёт
-  const queue = withoutShares(withoutTwins(actions)).sort((a, b) => orderOf(a) - orderOf(b));
+  const queue = withoutShares(withoutTwins(withoutBlank(actions))).sort((a, b) => orderOf(a) - orderOf(b));
   const made = new Map(); // new1 → a17
   const isNew = (ref) => made.has(ref);
   const cut = new Set(); // траты, из которых чужие доли модель вычла сама
@@ -193,6 +201,7 @@ async function perform(user, actions, options) {
       planned ||= Boolean(what.paymentId || what.debtId);
     },
     async transfer({ from, to, ...body }) {
+      if (isBlank({ type: 'transfer', ...body })) throw new InputError('amount');
       did('moved', await accounts.transfer(user, { ...body, fromId: idOf('account', from), toId: idOf('account', to) }, options));
     },
     async change_transfer({ id, from, to, sent, received, date }) {
