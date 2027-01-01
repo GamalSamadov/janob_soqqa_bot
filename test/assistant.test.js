@@ -1262,6 +1262,21 @@ test('сколько снял, он не помнит: ни перевода, н
   assert.deepEqual((await me.get('/state')).body.accounts.map(({ title, balance }) => [title, balance]), [['Visa', 100]]);
 });
 
+test('недели для отчётов — с понедельника по воскресенье', async () => {
+  const me = await owner({ title: 'Visa', balance: 100, currency: 'USD' });
+  let weeks;
+  brain = ({ this_week: now, last_week: last }, text) => {
+    weeks = [now, last];
+    return { say: text };
+  };
+  await me.post('/chat', { text: 'привет' });
+  const [now, last] = weeks;
+  assert.deepEqual([now, last].map((week) => week.map(h.weekday)), [[1, 0], [1, 0]]);
+  assert.ok(now[0] <= today && today <= now[1]);
+  assert.equal(h.addDays(last[1], 1), now[0]);
+  assert.equal(h.addDays(last[0], 7), now[0]);
+});
+
 test('вслух: на языке этой фразы, а узбекские числа — словами', async () => {
   const me = await owner({ title: 'Uzcard', balance: 5000000 });
   const rules = () => JSON.parse(asked.at(-1).body).input[1].content.split('\n\n').at(-1);

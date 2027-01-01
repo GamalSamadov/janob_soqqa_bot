@@ -290,6 +290,7 @@ test('узбекские числа для голоса — словами', () 
     'Yarmini 7-yanvarga, qolganini 20-yanvarga qo‘ydim': 'Yarmini yettinchi yanvarga, qolganini yigirmanchi yanvarga qo‘ydim',
     '5ta non, 7-8 kun, 15-gacha to‘la, 50% muzlatdim': 'Beshta non, yetti-sakkiz kun, o‘n beshinchigacha to‘la, ellik foiz muzlatdim',
     'Soat 21:30 da yozaman': 'Soat yigirma bir o‘ttiz da yozaman',
+    'Xo‘p, marketga to‘rt yuz elli lira': 'Xo‘p, marketga to‘rt yuz ellik lira',
   };
   for (const [text, spoken] of Object.entries(words)) assert.equal(inWords(text), spoken);
   // остальные языки голос читает верно. Русская фраза с узбекским названием — русская

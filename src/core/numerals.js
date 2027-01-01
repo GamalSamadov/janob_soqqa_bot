@@ -43,10 +43,14 @@ const OWN = /[og][‘’'ʻʼ`]|\p{L}{3}(di|dim|ding|dik|gan|adi|yapti|man|san)\
 const count = (text, letters) => (text.match(letters) || []).length;
 const isUzbek = (text) => count(text, LATIN) > count(text, CYRILLIC) && OWN.test(text) && !FOREIGN.test(text);
 
+// Рядом с лирами ИИ сбивается на турецкие числа
+const TURKISH = { elli: 'ellik', otuz: 'o‘ttiz', yirmi: 'yigirma' };
+
 // Тот же текст, но если он узбекский — без цифр
 function inWords(text) {
-  if (!/\d/.test(text) || !isUzbek(text)) return text;
+  if (!isUzbek(text)) return text;
   const words = text
+    .replace(/\b(elli|otuz|yirmi)\b/g, (word) => TURKISH[word])
     .replace(/(^|\s)[−-](?=\d)/g, '$1minus ')
     .replace(new RegExp(`(${SIGN}) ?(\\d(?:[\\d \\u00a0.,]*\\d)?)`, 'g'), (all, sign, sum) => `${sum} ${SIGNS[sign]}`)
     .replace(new RegExp(`(\\d) ?(${SIGN})`, 'g'), (all, digit, sign) => `${digit} ${SIGNS[sign]}`)
