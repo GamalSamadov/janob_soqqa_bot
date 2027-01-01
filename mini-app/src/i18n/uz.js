@@ -308,6 +308,7 @@ export default {
   talkLive: 'Jonli suhbat',
   listening: 'Tinglayapman',
   thinking: 'O‘ylayapti',
+  doing: { listening: 'Eshityapman…', thinking: 'O‘ylayapman…', working: 'Bajaryapman…', ready: 'Tayyor', steps: 'Nima qilindi' },
   byVoice: 'Ovozda',
   photo: 'Surat',
   addPhoto: 'Surat qo‘shish',

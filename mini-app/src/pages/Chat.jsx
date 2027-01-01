@@ -1,19 +1,21 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
-import { ArrowLeft, Mic, Plus } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowLeft, ChevronDown, Mic, Plus } from 'lucide-react';
 import { useApp } from '../context';
+import { glued, money } from '../format';
 import { t } from '../i18n';
 import Composer from '../talk/Composer';
 import { openSound } from '../talk/ear';
 import { useFeed, useTalk } from '../talk/feed';
 import ring from '../talk/ring.webp';
-import { money } from '../format';
+import Steps, { useOneByOne } from '../talk/Steps';
 import { hasBackButton, openLink } from '../telegram';
 import { RoundButton, keepFocus } from '../ui';
 
 // Чат с помощником. Здесь же остаётся текстом всё, что сказано вслух и отправлено боту
 export default function Chat() {
   const { state: { settings, voice, credit }, open, back } = useApp();
-  const { messages, older, isLoaded, waiting } = useFeed();
+  const { messages, older, isLoaded, waiting, doing } = useFeed();
+  const [isOpen, setOpen] = useState(false); // смотрят, что он делает: и у ответа шаги будут открыты
   const talk = useTalk();
   const screen = useRef(null);
   const feed = useRef(null);
@@ -25,6 +27,10 @@ export default function Chat() {
     document.addEventListener('visibilitychange', load);
     return () => document.removeEventListener('visibilitychange', load);
   }, [talk]);
+
+  useEffect(() => {
+    if (!waiting) setOpen(false);
+  }, [waiting]);
 
   const say = (words) => {
     feed.current.scrollTop = 0;
@@ -43,8 +49,8 @@ export default function Chat() {
       <div className="feed" ref={feed}>
         <div>
           {older !== null && <button type="button" className="chip older" onClick={talk.loadOlder}>{t.older}</button>}
-          {messages.map((message) => <Said key={message.id} name={settings.assistantName} message={message} onUndo={talk.undo} />)}
-          {waiting > 0 && <div className="said thinking" role="status" aria-label={t.thinking}><img src={ring} alt="" /></div>}
+          {messages.map((message) => <Said key={message.id} name={settings.assistantName} message={message} isOpen={isOpen} onUndo={talk.undo} />)}
+          {waiting > 0 && <Doing steps={doing?.steps} isOpen={isOpen} onToggle={setOpen} />}
           {isLoaded && messages.length === 0 && (
             <div className="chat-empty">
               <img src={ring} alt="" />
@@ -91,16 +97,34 @@ function useVisibleHeight(screen) {
   }, [screen]);
 }
 
-function Said({ name, message: { id, mine, text, spoken, photo, receipt, undone, canUndo }, onUndo }) {
+// Ответа ещё нет, но уже видно, чем он занят. Нажали — что именно он делает
+function Doing({ steps, isOpen, onToggle }) {
+  const shown = useOneByOne(steps);
+  return (
+    <details className="did thinking" open={isOpen} onToggle={({ target }) => onToggle(target.open)}>
+      <summary><img src={ring} alt="" /><span role="status">{shown.length > 1 ? t.doing.working : t.doing.thinking}</span><ChevronDown size={16} /></summary>
+      <Steps steps={shown} />
+    </details>
+  );
+}
+
+function Said({ name, message: { id, mine, text, spoken, photo, receipt, steps, undone, canUndo }, isOpen, onUndo }) {
   const { busy } = useApp();
+  const [wasOpen] = useState(isOpen);
   return (
     <article className={`said ${mine ? 'mine' : ''}`}>
       {!mine && <header><img src={ring} alt="" />{name}{spoken && <Mic size={14} aria-label={t.byVoice} />}</header>}
+      {steps.length > 0 && (
+        <details className="did" open={wasOpen}>
+          <summary>{t.doing.steps}<ChevronDown size={16} /></summary>
+          <Steps steps={steps} />
+        </details>
+      )}
       {photo && <img src={photo} alt={t.photo} />}
       {text ? <p>{text}</p> : !photo && <p className="hearing" role="status" aria-label={t.thinking}><i /><i /><i /></p>}
       {receipt.length > 0 && (
         <div className={`receipt ${undone ? 'undone' : ''}`}>
-          {receipt.map(({ what, lines }) => lines.map((line) => <small key={`${what}-${line}`}>{what === 'saved' ? line : `${t.receipt[what]}: ${line}`}</small>))}
+          {receipt.map(({ what, lines }) => lines.map((line) => <small key={`${what}-${line}`}>{glued(what === 'saved' ? line : `${t.receipt[what]}: ${line}`)}</small>))}
           {canUndo && <button type="button" disabled={busy} onClick={() => onUndo(id)}>{t.undo}</button>}
           {undone && <span>{t.undone}</span>}
         </div>

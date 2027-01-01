@@ -317,6 +317,7 @@ export default {
   talkLive: 'Живой разговор',
   listening: 'Слушаю',
   thinking: 'Думает',
+  doing: { listening: 'Слушаю…', thinking: 'Думаю…', working: 'Выполняю…', ready: 'Готово', steps: 'Что сделано' },
   byVoice: 'Голосом',
   photo: 'Снимок',
   addPhoto: 'Приложить снимок',

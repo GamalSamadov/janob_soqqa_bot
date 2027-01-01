@@ -5,8 +5,9 @@ import { useApp } from '../context';
 import { t } from '../i18n';
 import { vibrate } from '../telegram';
 
-// older — с какого сообщения начинается прежний разговор, waiting — сколько раз помощник ещё должен ответить
-let feed = { messages: [], older: null, isLoaded: false, waiting: 0 };
+// older — с какого сообщения начинается прежний разговор, waiting — сколько раз помощник ещё должен ответить,
+// doing — что он делает прямо сейчас: { words, steps }, слова человека и шаги, они приходят раньше ответа. did — то же о последнем, что он сделал
+let feed = { messages: [], older: null, isLoaded: false, waiting: 0, doing: null, did: null };
 const watchers = new Set();
 
 function set(part) {
@@ -61,7 +62,7 @@ function talkOf(app) {
     // там тишина и эхо (isEcho) не ошибка, их просто пропускаем. hello — чем он начал живой разговор, topic — о чём рассказывают, also() — как ту же фразу расслышала живая линия.
     // onLost({ text, photo, preview } или { wav }) — не дошло: сказанное не должно пропасть
     say: async ({ text = '', wav, photo, preview, spoken = Boolean(wav), aloud = false, live = false, hello, topic, isEcho = () => false, also = () => '', onLost }) => {
-      const draft = { id: `draft-${drafts += 1}`, mine: true, text, spoken, photo: preview, receipt: [] };
+      const draft = { id: `draft-${drafts += 1}`, mine: true, text, spoken, photo: preview, receipt: [], steps: [] };
       set({ messages: [...feed.messages, draft], waiting: feed.waiting + 1 });
       const before = turn;
       const lose = (words) => {
@@ -74,14 +75,24 @@ function talkOf(app) {
         if (words === null) return lose({ wav });
         if (wav && (!words || isEcho(words))) return null;
         if (wav) swap(draft.id, [{ ...draft, text: words }]);
-        const reply = await app.current.change('POST', '/chat', { text: words, also: also(), topic, spoken, aloud, live, hello, photo, preview }, true);
+        set({ doing: { words, steps: [] } });
+        const reply = await app.current.change('POST', '/chat', { text: words, also: also(), topic, spoken, aloud, live, hello, photo, preview }, {
+          isQuiet: true,
+          onPart: ({ steps }) => set({ doing: { words, steps } }),
+        });
         if (!reply) return lose({ text: words, photo, preview });
         if (reply.messages.at(-1).receipt.length) vibrate('success'); // толчок — деньги записаны, а не просто ответ
         return reply;
       })();
       turn = answer.catch(() => {});
       const next = await answer;
-      swap(draft.id, next ? next.messages : [], { waiting: feed.waiting - 1 });
+      const rest = { waiting: feed.waiting - 1, doing: null };
+      if (!next) {
+        swap(draft.id, [], rest);
+        return null;
+      }
+      const { steps } = next.messages.at(-1);
+      swap(draft.id, next.messages, { ...rest, did: steps.length ? { words: next.messages.find(({ mine }) => mine).text, steps } : null });
       return next;
     },
 

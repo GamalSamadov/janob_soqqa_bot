@@ -33,6 +33,9 @@ export function money(value, currency) {
   return num(value, currency) + NBSP + signOf(currency);
 }
 
+// Сумма в готовом тексте с сервера: не разрывается на две строки
+export const glued = (text) => text.replace(/(\d) (?=\d|\p{Sc})/gu, `$1${NBSP}`);
+
 // В списках сумы не подписываем, пока и общие суммы в них
 export function short(value, currency = BASE) {
   return currency === BASE && shown === BASE ? num(value) : money(value, currency);

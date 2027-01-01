@@ -22,9 +22,10 @@ const wordsOf = (text) => text.toLowerCase().match(/[\p{L}\d]+/gu) || [];
 
 // sound — звук, открытый нажатием, закроет его тот, кто открыл. talk — действия чата. topic — о чём позвали поговорить. gender — каким голосом говорить.
 // unsaid — слова, на которые в прошлый раз не хватило денег: с них и начнём, а новые такие же добавятся туда. hello — с чего начать, если их нет.
-// onDone(ответ) — фраза разобрана, onEnd — разговор закончился сам: долго молчали, onBroke(ошибка) — за линию нечем платить.
+// onHear(да или нет) — человек говорит, пауза посреди мысли тоже считается. onDone(ответ) — фраза разобрана,
+// onEnd — разговор закончился сам: долго молчали, onBroke(ошибка) — за линию нечем платить.
 // Вернёт { look, mute, show, end }: по look движется кольцо
-export async function startCall({ sound, talk, topic, gender, unsaid, hello: opening, onDone, onEnd, onBroke }) {
+export async function startCall({ sound, talk, topic, gender, unsaid, hello: opening, onHear, onDone, onEnd, onBroke }) {
   // Что было, по порядку, остаётся на сервере: иначе не понять, почему у человека тишина. voice — слышно помощника,
   // ear — слова человека дошли до нашего сервера, words — их расслышала OpenAI
   const history = [];
@@ -186,9 +187,12 @@ export async function startCall({ sound, talk, topic, gender, unsaid, hello: ope
     if (!message.mine) held = [...held, fresh];
     isUnfinished = !isBusy();
     if (!isUnfinished) return;
+    onHear(true);
     if (delegations.length) voice.wait(takeDelegation(), t.liveWait);
     await wait(PATIENCE_MS);
-    if (isUnfinished && !isOver && voice) deliver(held);
+    if (!isUnfinished || isOver || !voice) return;
+    onHear(phrases.isSpeaking());
+    deliver(held);
   };
 
   // OpenAI ждёт ответа, а мы ничего не разбираем. Она расслышала то, что наш микрофон пропустил, — отвечаем по её словам.
@@ -214,8 +218,10 @@ export async function startCall({ sound, talk, topic, gender, unsaid, hello: ope
       phraseAt = performance.now();
       started = begin();
       voice?.hush();
+      onHear(true);
     },
     onPhrase(frames) {
+      onHear(false);
       if (frames) {
         answer({ wav: wavOf(frames, ear.rate) }, started);
         return;

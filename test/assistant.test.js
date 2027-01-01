@@ -1223,6 +1223,28 @@ test('шаги: что бы он ни сделал, видно, что имен�
   assert.deepEqual((await me.post('/chat', { text: 'salom' })).body.messages.map(({ steps }) => steps), [[], []]);
 });
 
+test('шаги видно раньше ответа', async () => {
+  const me = await owner({ title: 'Uzcard', balance: 1000000 });
+  const parts = async (text) => {
+    const headers = { Authorization: `tma ${initData(me.id)}`, 'X-Timezone': TZ, 'Content-Type': 'application/json', Accept: 'application/x-ndjson' };
+    const response = await realFetch(urlOf('/api/client/chat'), { method: 'POST', headers, body: JSON.stringify({ text }) });
+    return { status: response.status, lines: (await response.text()).split('\n').map((line) => JSON.parse(line)) };
+  };
+  brain = () => ({ actions: [act('record', { kind: 'extra', title: 'Кола', amount: 12000, date: today })], say: 'Записал' });
+  const { status, lines: [looked, did, answer, ...rest] } = await parts('кола 12000');
+  const { text, steps } = answer.messages.at(-1);
+  assert.deepEqual([status, rest, text], [200, [], 'Записал']);
+  assert.deepEqual([looked, did], [{ steps: steps.slice(0, 1) }, { steps }]);
+  assert.deepEqual(steps.slice(1).map((step) => step.did), ['Открыл', 'Снял', 'Теперь']);
+  assert.equal(answer.accounts[0].balance, 988000);
+
+  // часть ответа уже ушла, а OpenAI отказала: об этом скажет последняя строка
+  refusal = { status: 429, code: 'credit_balance_exhausted' };
+  const broken = (await parts('кола 12000')).lines;
+  assert.deepEqual([broken.length, Object.keys(broken[0]), broken[1].error], [2, ['steps'], LANGUAGES.ru.errors.aiMoney]);
+  assert.match(broken[1].url, /billing/);
+});
+
 test('чат: голос, снимок и сбой', async () => {
   const me = await owner({ title: 'Uzcard', balance: 1000000 });
   heard = 'бензин двести';

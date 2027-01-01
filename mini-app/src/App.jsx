@@ -142,11 +142,11 @@ export default function App() {
     }
   };
 
-  // Вернёт null, если не получилось: форма остаётся заполненной, можно повторить. isQuiet — без толчка в руку
-  const change = async (method, path, body, isQuiet = false) => {
+  // Вернёт null, если не получилось: форма остаётся заполненной, можно повторить. isQuiet — без толчка в руку, onPart — см. request в api.js
+  const change = async (method, path, body, { isQuiet = false, onPart } = {}) => {
     setNotice(null);
     try {
-      const next = await load(method, path, body, viewed);
+      const next = await load(method, path, body, viewed, onPart);
       if (!isQuiet) vibrate('success');
       return next;
     } catch (error) {
