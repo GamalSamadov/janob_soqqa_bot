@@ -51,10 +51,26 @@ function convert(value, from, to, rates) {
   return from === to ? value : roundTo((value * rates[from]) / rates[to], to);
 }
 
-// Сколько стоит запись в валюте итогов. Доллары в долларах остаются такими, какими пришли,
-// остальное считаем из суммы в сумах: она записана по курсу того дня
-function worthOf({ value, currency, amount }, to, rates) {
-  return value && currency === to ? value : amount / rates[to];
+// «300 $» в конце комментария: сколько заплатили в другой валюте
+const PAID = new RegExp(`(^|, )([\\d\\s,]+) (${[...Object.values(SIGNS).map((sign) => sign.replace('$', '\\$')), ...CODES, 'сум', 'so‘m'].join('|')})$`);
+
+// Какую сумму назвал человек и что он о ней сказал: со счёта она могла уйти и в другой валюте
+function saidOf({ value, amount, currency, note }) {
+  const [paid, , number, sign] = PAID.exec(note || '') || [];
+  if (!paid) return { amount: value ?? amount, currency: currency || BASE, note };
+  return { amount: Number(number.replace(/\s/g, '').replace(',', '.')), currency: currencyOf(sign), note: note.replace(PAID, '') || null };
 }
 
-module.exports = { BASE, CODES, SIGNS, CURRENCIES, isCurrency, currencyOf, roundTo, convert, worthOf };
+// Сколько стоит запись в валюте итогов. Доллары в долларах остаются такими, какими пришли,
+// остальное считаем из суммы в сумах: она записана по курсу того дня
+const CLOSE = 0.01; // настолько сумма после пересчёта может отличаться от названной
+
+function worthOf(tx, to, rates) {
+  if (tx.value && tx.currency === to) return tx.value;
+  const worth = tx.amount / rates[to];
+  // заплатил 400 лир с карты в долларах: в лирах это ровно 400, а не 400,18
+  const said = saidOf(tx);
+  return said.currency === to && Math.abs(said.amount - worth) < worth * CLOSE ? said.amount : worth;
+}
+
+module.exports = { BASE, CODES, SIGNS, CURRENCIES, PAID, isCurrency, currencyOf, roundTo, convert, saidOf, worthOf };

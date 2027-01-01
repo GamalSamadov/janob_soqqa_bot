@@ -65,9 +65,12 @@ app.use(website('mini-app'));
 app.use((req, res) => res.status(404).json({ error: 'Не найдено' }));
 app.use((error, req, res, next) => {
   const { errors } = textsFor(req.user?.language);
-  if (error instanceof InputError) return res.status(error.status).json({ error: errors[error.message], url: error.url });
-  console.error('❌ API:', error.message);
-  res.status(error.status || 500).json({ error: errors.failed });
+  const isKnown = error instanceof InputError;
+  if (!isKnown) console.error('❌ API:', error.message);
+  const answer = isKnown ? { error: errors[error.message], url: error.url } : { error: errors.failed };
+  // часть ответа уже ушла: об ошибке скажет последняя строка
+  if (res.headersSent) res.end(JSON.stringify(answer));
+  else res.status(error.status || 500).json(answer);
 });
 
 module.exports = { app, WEBHOOK_PATH, webhookSecret };

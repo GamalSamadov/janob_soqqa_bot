@@ -11,10 +11,9 @@ const Message = require('../models/Message');
 const { LANGUAGES, textsFor } = require('../i18n');
 const { accountsOf } = require('./accounts');
 const { earningsOf } = require('./earnings');
-const { BASE, convert, roundTo } = require('./currency');
+const { BASE, convert, roundTo, saidOf } = require('./currency');
 const { ratesOf } = require('./rates');
 const { KINDS, kindOf, nameOf, titleOf } = require('./kinds');
-const { saidOf } = require('./ledger');
 const { ABOUT } = require('./memory');
 const { outlookOf } = require('./outlook');
 const { VOICES, personaOf } = require('./persona');
@@ -312,10 +311,11 @@ const isForgotten = ({ actions, say }) => !actions.length && CLAIM.test(say);
 
 // how — как прозвучит ответ: voice, live или text. also — как ту же фразу расслышала живая линия: два распознавания редко ошибаются в одном слове.
 // topic — о чём он рассказывает, см. TOPICS.
-// photo — снимок в виде data:image/jpeg;base64,… before — номер этого сообщения в разговоре
+// photo — снимок в виде data:image/jpeg;base64,… before — номер этого сообщения в разговоре. onRead(data) — всё прочитал и теперь думает
 // Вернёт { actions, say, seen, matters, next }: seen — что на снимке, next — продолжить тот же разговор, когда станет известно, что получилось
-async function understand(user, text, { how = 'text', also, topic, photo, before, ...options } = {}) {
+async function understand(user, text, { how = 'text', also, topic, photo, before, onRead = () => {}, ...options } = {}) {
   const data = { how, ...(await dataOf(user, textsFor(user.language))), dialog: await dialogOf(user, { before }) };
+  onRead(data);
   const rules = rulesOf(user);
   const message = messageOf(data, text || SILENT, { also, topic });
   const schema = (photo && SHOWN) || (how === 'live' && LIVE) || SCHEMA;

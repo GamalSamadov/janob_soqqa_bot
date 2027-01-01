@@ -1,9 +1,8 @@
 // Кто и сколько ему платил за полгода, по записям. По этому помощник советует, как заработать больше
 const Transaction = require('../models/Transaction');
-const { roundTo, worthOf } = require('./currency');
+const { PAID, roundTo, worthOf } = require('./currency');
 const { ratesOf } = require('./rates');
 const { titleOf } = require('./kinds');
-const { PAID } = require('./ledger');
 const h = require('./helpers');
 
 const MONTHS = 6;

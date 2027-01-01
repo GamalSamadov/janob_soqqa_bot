@@ -19,6 +19,7 @@ function shapeOf(texts, prefix = '') {
 
 test('бот: у русского и узбекского одинаковый набор текстов', () => {
   assert.deepEqual(shapeOf(uz), shapeOf(ru));
+  assert.deepEqual(shapeOf(uz.steps.did()), shapeOf(ru.steps.did()));
 });
 
 test('приложение: у русского и узбекского одинаковый набор текстов', async () => {

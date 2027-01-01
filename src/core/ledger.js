@@ -6,7 +6,7 @@ const Debt = require('../models/Debt');
 const Goal = require('../models/Goal');
 const { RELATIONS } = require('../models/Transaction');
 const { textsFor } = require('../i18n');
-const { BASE, CODES, SIGNS, currencyOf, isCurrency, roundTo, convert } = require('./currency');
+const { BASE, PAID, isCurrency, roundTo, convert } = require('./currency');
 const { ratesOf } = require('./rates');
 const { KINDS, SPENDING, isIncoming, isAboutDebt, debtKinds, kindOf } = require('./kinds');
 const { InputError, readAmount, readText, readDay } = require('./input');
@@ -167,16 +167,6 @@ async function moneyOf(db, user, input, old = {}) {
   };
 }
 
-// «300 $» в конце комментария: сколько заплатили в другой валюте
-const PAID = new RegExp(`(^|, )([\\d\\s,]+) (${[...Object.values(SIGNS).map((sign) => sign.replace('$', '\\$')), ...CODES, 'сум', 'so‘m'].join('|')})$`);
-
-// Какую сумму назвал человек и что он о ней сказал: со счёта она могла уйти и в другой валюте
-function saidOf({ value, amount, currency, note }) {
-  const [paid, , number, sign] = PAID.exec(note || '') || [];
-  if (!paid) return { amount: value ?? amount, currency: currency || BASE, note };
-  return { amount: Number(number.replace(/\s/g, '').replace(',', '.')), currency: currencyOf(sign), note: note.replace(PAID, '') || null };
-}
-
 // ── Записи ─────────────────────────────────────────────────────
 async function findOwn(db, user, id) {
   const tx = await db.transaction.findFirst({ where: { id: Number(id) || 0, userId: user.id }, include: RELATIONS });
@@ -303,7 +293,7 @@ function pay(user, payment, { due, accountId }, options) {
 async function recordOwn(db, user, input, fields) {
   const { money, paid } = await moneyOf(db, user, input);
   const { kind } = input;
-  await db.transaction.create({ data: { userId: user.id, kind, type: KINDS[kind].type, note: paid, ...money, ...fields } });
+  return db.transaction.create({ data: { userId: user.id, kind, type: KINDS[kind].type, note: paid, ...money, ...fields }, include: RELATIONS });
 }
 
 // Записать всё, что списалось само. Вызывается и по расписанию, и при открытии приложения,
@@ -327,7 +317,8 @@ async function settleAuto(user) {
 // ── Цели ───────────────────────────────────────────────────────
 const PURCHASE = 'purchase';
 
-// Вернуть отложенное на цель на счета: последнее пополнение первым. Без amount — всё. Возвращает, сколько вернулось, в валюте цели
+// Вернуть отложенное на цель на счета: последнее пополнение первым. Без amount — всё.
+// Возвращает back — сколько вернулось, в валюте цели, и records — записи, из которых это взято
 function release(user, id, amount, options = {}) {
   return atomic(options.db, async (db) => {
     const goal = await db.goal.findFirst({ where: { id: Number(id) || 0, userId: user.id, doneAt: null } });
@@ -335,6 +326,7 @@ function release(user, id, amount, options = {}) {
     const [records, rates] = await Promise.all([db.transaction.findMany({ where: { goalId: goal.id }, orderBy: { id: 'desc' } }), ratesOf(db)]);
     const asked = amount ? readAmount(amount, goal.currency) : Infinity;
     let back = 0;
+    const used = [];
     for (const tx of records) {
       const worth = tx.currency === goal.currency ? tx.value : roundTo(tx.amount / rates[goal.currency], goal.currency);
       const rest = roundTo(Math.min(asked - back, worth), goal.currency);
@@ -345,13 +337,14 @@ function release(user, id, amount, options = {}) {
         await db.transaction.update({ where: { id: tx.id }, data: { value: tx.value && roundTo(tx.value * kept, tx.currency || BASE), amount: roundTo(tx.amount * kept, BASE) } });
       }
       back = roundTo(back + rest, goal.currency);
+      used.push(tx);
     }
-    return back;
+    return { back, records: used };
   });
 }
 
 // Куплено. Чего не хватало в отложенном, доплатили сегодня из остатка, а лишнее вернулось на счета.
-// price — сколько отдали на самом деле, accountId — откуда доплатили
+// price — сколько отдали на самом деле, accountId — откуда доплатили. Возвращает запись о доплате, если она была
 function completeGoal(user, id, { price, accountId } = {}) {
   return prisma.$transaction(async (db) => {
     const find = async () => (await Goal.listByUser(user.id, db)).find((goal) => goal.id === (Number(id) || 0) && !goal.doneAt);
@@ -369,7 +362,7 @@ function completeGoal(user, id, { price, accountId } = {}) {
     // отложенное до этой минуты лежало на счетах, а теперь потрачено
     await db.transaction.updateMany({ where: { goalId: goal.id }, data: { date, createdAt: now } });
     const missing = roundTo(goal.amount - goal.saved, goal.currency);
-    if (missing > 0) await recordOwn(db, user, { kind: 'goal', amount: missing, currency: goal.currency, accountId }, { goalId: goal.id, date, source: PURCHASE });
+    return missing > 0 ? recordOwn(db, user, { kind: 'goal', amount: missing, currency: goal.currency, accountId }, { goalId: goal.id, date, source: PURCHASE }) : null;
   });
 }
 
@@ -382,4 +375,4 @@ function reopenGoal(user, id) {
   });
 }
 
-module.exports = { PAID, NOWHERE, saidOf, findOwn, record, recordAll, replace, remove, moveTo, settleDebt, pay, settleAuto, release, completeGoal, reopenGoal };
+module.exports = { NOWHERE, findOwn, record, recordAll, replace, remove, moveTo, settleDebt, pay, settleAuto, release, completeGoal, reopenGoal };

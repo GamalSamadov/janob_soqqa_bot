@@ -8,7 +8,7 @@ const { textsFor } = require('../i18n');
 const { LETTERS } = require('./assistant');
 const accounts = require('./accounts');
 const { dropEmpty } = require('./batch');
-const { BASE, convert, isCurrency, roundTo } = require('./currency');
+const { BASE, convert, isCurrency, roundTo, saidOf } = require('./currency');
 const debts = require('./debts');
 const { freezeIncome } = require('./freeze');
 const ledger = require('./ledger');
@@ -25,8 +25,9 @@ const FIRST = ['settings', 'new_account', 'new_payment', 'new_goal', 'new_debt',
 const orderOf = ({ type }) => (FIRST.includes(type) ? FIRST.indexOf(type) : FIRST.length);
 
 const REMOVERS = {
-  r: ledger.remove, t: accounts.removeTransfer, a: accounts.closeAccount, p: plans.removePayment, g: plans.removeGoal, d: debts.removeDebt,
+  record: ledger.remove, transfer: accounts.removeTransfer, account: accounts.closeAccount, payment: plans.removePayment, goal: plans.removeGoal, debt: debts.removeDebt,
 };
+const isMoney = (name) => ['record', 'transfer'].includes(name);
 const isIncome = ({ type, accountId }) => type === 'INCOME' && Boolean(accountId);
 
 const isNamed = (value) => value !== null && value !== undefined;
@@ -61,24 +62,27 @@ function withoutShares(actions) {
   return shares.filter((_, i) => !extra.has(actions[i]));
 }
 
-// Залог вернули не весь, а на что удержали остальное, записано тут же и мимо счетов: больше этот долг не ждут
+// Залог вернули не весь, а на что удержали остальное, записано тут же и мимо счетов: больше этот долг не ждут. Возвращает запись об этом
 async function closeHeld(user, records, options) {
-  const held = records.filter(({ outside, type }) => outside && type === 'EXPENSE').map(ledger.saidOf);
+  const held = records.filter(({ outside, type }) => outside && type === 'EXPENSE').map(saidOf);
   const returned = records.filter(({ kind, debtId, outside }) => kind === 'returned' && debtId && !outside).map(({ debtId }) => debtId);
-  if (!held.length || !returned.length) return;
+  if (!held.length || !returned.length) return null;
   const { lent } = await Debt.listOpen(user.id);
   const rest = lent.find(({ id, left, currency }) => returned.includes(id) && held.some((sum) => sum.amount === left && sum.currency === currency));
-  if (rest) await ledger.record(user, { kind: 'returned', debtId: rest.id, accountId: ledger.NOWHERE }, options);
+  return rest ? ledger.record(user, { kind: 'returned', debtId: rest.id, accountId: ledger.NOWHERE }, options) : null;
 }
 
-// options: source и batch, как в ledger.js. Возвращает пользователя с новыми настройками и то, чего не найти по batch:
+// options: source и batch, как в ledger.js. Возвращает пользователя с новыми настройками и log — всё сделанное по порядку: [что, …о чём].
+// Из него steps.js показывает, что помощник делал, и отсюда же то, чего не найти по batch:
 // changed и removed — [['record', запись], …], reports — о чём спросили, converted — что пересчитали в другую валюту, failed — ключи ошибок,
 // frozen — запись о том, что из пришедших денег сразу отложено на цель
 async function perform(user, actions, options) {
   const t = textsFor(user.language);
-  const done = { user, changed: [], removed: [], reports: [], converted: [], failed: [], frozen: null };
+  const log = [];
+  const did = (what, ...about) => log.push([what, ...about]);
+  const listed = (what) => log.filter(([name]) => name === what).map(([, ...about]) => about);
+  let current = user;
   const incomes = []; // пришедшие деньги, про которые стало известно, на какой они счёт
-  const records = []; // всё, что записано сейчас
   const queue = withoutShares(withoutTwins(actions)).sort((a, b) => orderOf(a) - orderOf(b));
   const made = new Map(); // new1 → a17
   const isNew = (ref) => made.has(ref);
@@ -96,7 +100,11 @@ async function perform(user, actions, options) {
     if (letter !== LETTERS[name]) throw new InputError(name, 404);
     return id;
   };
-  const created = (name, ref, { id }) => made.set(ref, `${LETTERS[name]}${id}`);
+  const refer = (name, ref, { id }) => made.set(ref, `${LETTERS[name]}${id}`);
+  const created = (name, ref, row) => {
+    refer(name, ref, row);
+    did('added', name, row);
+  };
   const accountOf = (ref) => (ref === NONE ? ledger.NOWHERE : idOf('account', ref));
 
   // К чему относится запись. Модель могла назвать не ту группу: категория знает свою точнее
@@ -137,15 +145,17 @@ async function perform(user, actions, options) {
 
   const handlers = {
     async settings({ reminder_time: reminderTime, reminders_on: remindersOn, name, voice, freeze_percent: freezePercent, ...fields }) {
-      const changes = { ...fields, reminderTime, remindersOn, assistantName: name, assistantVoice: voice, freezePercent };
-      done.user = await saveSettings(done.user, named(changes));
+      const changes = named({ ...fields, reminderTime, remindersOn, assistantName: name, assistantVoice: voice, freezePercent });
+      current = await saveSettings(current, changes);
+      did('set', Object.keys(changes));
       planned = true;
     },
     async remember({ id, ...fact }) {
-      await remember(user, { ...fact, id: idOf('fact', id) });
+      const text = await remember(user, { ...fact, id: idOf('fact', id) });
+      if (text) did('remembered', text);
     },
     async forget({ id }) {
-      await forget(user, idOf('fact', id));
+      did('forgot', await forget(user, idOf('fact', id)));
     },
     async new_account({ ref, balance, main, ...body }) {
       const account = await accounts.createAccount(user, { ...body, isMain: main }, options);
@@ -161,7 +171,9 @@ async function perform(user, actions, options) {
     },
     async new_debt({ ref, account, lent, earned, ...body }) {
       // за работу должны только ему
-      created('debt', ref, (await debts.createDebt(user, { ...body, lent: lent || earned, earned, accountId: idOf('account', account) }, options)).debt);
+      const { debt, record } = await debts.createDebt(user, { ...body, lent: lent || earned, earned, accountId: idOf('account', account) }, options);
+      created('debt', ref, debt);
+      if (record) did('record', record);
       planned = true;
     },
 
@@ -175,19 +187,23 @@ async function perform(user, actions, options) {
       const money = what.paymentId && !amount ? await plans.findPayment(user, what.paymentId) : { amount, currency };
       const input = { ...what, amount: money.amount, currency: money.currency, charged, accountId: accountOf(account), asking: true, note: note || detail, date };
       const tx = await ledger.record(user, input, options);
-      records.push(tx);
+      did('record', tx);
       if (isIncome(tx)) incomes.push(tx);
       planned ||= Boolean(what.paymentId || what.debtId);
     },
     async transfer({ from, to, ...body }) {
-      await accounts.transfer(user, { ...body, fromId: idOf('account', from), toId: idOf('account', to) }, options);
+      did('moved', await accounts.transfer(user, { ...body, fromId: idOf('account', from), toId: idOf('account', to) }, options));
     },
     async change_transfer({ id, from, to, sent, received, date }) {
       const old = await accounts.findTransfer(user, idOf('transfer', id));
       const ids = { fromId: idOf('account', from) ?? old.fromId, toId: idOf('account', to) ?? old.toId };
+      // назвал одну сумму — вторая меняется вместе с ней. Только сколько вышло из обмена, узнают и потом: отдал он столько же
+      const isSame = ids.fromId === old.fromId && ids.toId === old.toId;
+      const isExchange = old.from.currency !== old.to.currency;
+      const share = (isSame && ((isNamed(sent) && sent / old.sent) || (!isExchange && isNamed(received) && received / old.received))) || 1;
       // счёт другой — прежняя сумма в его валюте уже ни при чём
-      const sums = { sent: sent ?? (ids.fromId === old.fromId ? old.sent : null), received: received ?? (ids.toId === old.toId ? old.received : null) };
-      done.changed.push(['transfer', await accounts.updateTransfer(user, old.id, { ...ids, ...sums, date: date ?? old.date })]);
+      const sums = { sent: sent ?? (ids.fromId === old.fromId ? old.sent * share : null), received: received ?? (ids.toId === old.toId ? old.received * share : null) };
+      did('changed', 'transfer', await accounts.updateTransfer(user, old.id, { ...ids, ...sums, date: date ?? old.date }));
     },
 
     async change_record({ id, kind, target, title, account, amount, account_amount: charged, ...fields }) {
@@ -198,14 +214,14 @@ async function perform(user, actions, options) {
         : { kind: kindOf(old), categoryId, paymentId, goalId, debtId };
       // «не двести, а триста» — в той же валюте, в которой он сказал двести. А если деньги не трогали, не трогаем и то, сколько их ушло со счёта
       const isRecounted = [amount, fields.currency, account, charged].some(isNamed);
-      const said = isRecounted ? ledger.saidOf(old) : { amount: old.value ?? old.amount, currency: old.currency };
+      const said = isRecounted ? saidOf(old) : { amount: old.value ?? old.amount, currency: old.currency };
       const tx = await ledger.replace(user, old.id, {
         ...what, accountId: accountOf(account) ?? accountId ?? (isIncoming(old) && !old.outside ? null : ledger.NOWHERE), amount: amount ?? said.amount, charged,
         currency: said.currency, date: old.date, note: detail || old.note, ...named(fields),
       });
-      done.changed.push(['record', tx, old]);
+      did('changed', 'record', tx, old);
       const shares = actions.filter(({ type, id: whole }) => type === 'split' && whole === id).reduce((sum, share) => sum + share.amount, 0);
-      if (shares && ledger.saidOf(old).amount - shares === ledger.saidOf(tx).amount) cut.add(old.id);
+      if (shares && saidOf(old).amount - shares === saidOf(tx).amount) cut.add(old.id);
       // ответил, куда пришли деньги
       if (isIncome(tx) && !old.accountId) incomes.push(tx);
       planned ||= Boolean(old.paymentId || old.debtId || tx.paymentId || tx.debtId);
@@ -214,55 +230,57 @@ async function perform(user, actions, options) {
       const id = idOf('record', ref);
       const share = { ...who, debtId: idOf('debt', target), amount, currency, isReduced: cut.has(id) };
       const { debt, tx, old, removed } = await debts.splitRecord(user, id, share, options);
-      created('debt', name, debt);
-      if (tx) done.changed.push(['record', tx, old]);
-      if (removed) done.removed.push(['record', removed]);
+      refer('debt', name, debt);
+      did('shared', debt.id, { amount, currency });
+      if (tx) did('changed', 'record', tx, old);
+      if (removed) did('removed', 'record', removed);
       planned = true;
     },
     async change_account({ id: ref, balance, main, ...fields }) {
       const id = idOf('account', ref);
-      done.changed.push(['account', await accounts.updateAccount(user, id, { ...named(fields), isMain: Boolean(main) })]);
+      did('changed', 'account', await accounts.updateAccount(user, id, { ...named(fields), isMain: Boolean(main) }));
       setBalance(id, balance);
     },
     async balance({ id, balance }) {
       await accounts.updateAccount(user, id, { balance });
+      did('balance', id);
     },
     async change_payment({ id: ref, account, next_due: nextDue, only_now: isOnce, ...fields }) {
       const old = await plans.findPayment(user, idOf('payment', ref));
       const body = { ...old, ...named({ ...fields, nextDue, accountId: idOf('account', account) }) };
       const rows = isOnce ? await plans.changeOnce(user, old.id, body) : [await plans.updatePayment(user, old.id, body)];
-      done.changed.push(...rows.map((row) => ['payment', row, old]));
+      rows.forEach((row) => did('changed', 'payment', row, old));
       planned = true;
     },
     async change_goal({ id: ref, done: bought, title, amount, account }) {
       const goal = await plans.findGoal(user, idOf('goal', ref));
       // купленное могло стоить и другие деньги: это уже не новая цена цели, а покупка
       const updated = await plans.updateGoal(user, goal.id, { ...goal, ...named({ title, amount: bought ? null : amount }) });
-      if (bought) await ledger.completeGoal(user, goal.id, { price: amount, accountId: idOf('account', account) });
-      done.changed.push(['goal', { ...updated, doneAt: bought }, goal]);
+      const paid = bought && (await ledger.completeGoal(user, goal.id, { price: amount, accountId: idOf('account', account) }));
+      if (paid) did('record', paid);
+      did('changed', 'goal', { ...updated, doneAt: bought }, goal);
     },
     async order_goals({ order }) {
-      await plans.orderGoals(user, order.map((ref) => idOf('goal', ref)));
+      did('ordered', await plans.orderGoals(user, order.map((ref) => idOf('goal', ref))));
     },
-    async unfreeze({ goal, amount }) {
-      await ledger.release(user, idOf('goal', goal), amount);
+    async unfreeze({ goal: ref, amount }) {
+      const goal = await plans.findGoal(user, idOf('goal', ref));
+      did('unfroze', goal, await ledger.release(user, goal.id, amount));
     },
     async change_debt({ id: ref, done: closed, ...fields }) {
       const old = await debts.findDebt(user, idOf('debt', ref));
       await debts.updateDebt(user, old.id, named(fields));
       if (closed) await debts.closeDebt(user, old.id);
-      done.changed.push(['debt', { id: old.id }, old]);
+      did('changed', 'debt', { id: old.id }, old);
       planned = true;
     },
     async remove({ id: ref }) {
       const { letter, id } = parse(ref);
-      const remover = REMOVERS[letter];
-      if (!remover) throw new InputError('record', 404);
-      const row = await remover(user, id);
-      // остальное человек подтвердил вслух, и отменить его нельзя: в записанном показывать нечего
-      const name = { [LETTERS.record]: 'record', [LETTERS.transfer]: 'transfer' }[letter];
-      if (name) done.removed.push([name, row]);
-      if (name) await dropEmpty(user, row);
+      const name = Object.keys(REMOVERS).find((key) => LETTERS[key] === letter);
+      if (!name) throw new InputError('record', 404);
+      const row = await REMOVERS[name](user, id);
+      did('removed', name, row);
+      if (isMoney(name)) await dropEmpty(user, row);
       planned = true;
     },
 
@@ -270,7 +288,7 @@ async function perform(user, actions, options) {
       const { letter, id } = isNamed(target) ? parse(target) : {};
       const match = (FIELDS[letter] && ((tx) => tx[FIELDS[letter]] === id)) || (kind && ((tx) => groupOf(tx) === kind));
       if (currency && !isCurrency(currency)) throw new InputError('currency');
-      done.reports.push({ from, to, match, currency });
+      did('counted', { from, to, kind, match, currency });
     },
     // без суммы — все деньги на счетах
     async convert({ amount, from, to }) {
@@ -278,7 +296,7 @@ async function perform(user, actions, options) {
       const rates = await ratesOf();
       const own = isNamed(amount) ? [{ balance: amount, currency: from ?? user.currency }] : await accounts.accountsOf(user);
       const total = own.reduce((sum, { balance, currency }) => sum + convert(balance, currency, to, rates), 0);
-      done.converted.push({ ...(isNamed(amount) ? { amount, from: own[0].currency } : { all_money: true }), result: roundTo(total, to), to });
+      did('converted', { ...(isNamed(amount) ? { amount, from: own[0].currency } : { all_money: true }), result: roundTo(total, to), to });
     },
   };
 
@@ -287,14 +305,21 @@ async function perform(user, actions, options) {
       await handlers[type](fields);
     } catch (error) {
       if (!(error instanceof InputError)) throw error;
-      done.failed.push(error.message);
+      did('failed', error.message);
     }
   }
-  await closeHeld(user, records, options);
-  done.frozen = await freezeIncome(done.user, incomes, options);
+  const held = await closeHeld(user, listed('record').flat(), options);
+  if (held) did('record', held);
+  const frozen = await freezeIncome(current, incomes, options);
+  if (frozen) did('record', frozen);
   // Расписание само зависит от бота, поэтому берём его, когда всё уже загружено
   if (planned) require('./scheduler').refreshSchedule();
-  return done;
+  return {
+    user: current, log, frozen, changed: listed('changed'),
+    // остальное человек подтвердил вслух, и отменить его нельзя: в записанном показывать нечего
+    removed: listed('removed').filter(([name]) => isMoney(name)),
+    reports: listed('counted').flat(), converted: listed('converted').flat(), failed: listed('failed').flat(),
+  };
 }
 
 module.exports = { perform };

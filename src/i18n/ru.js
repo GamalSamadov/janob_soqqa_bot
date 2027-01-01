@@ -194,6 +194,42 @@ module.exports = {
   last7: (from, to) => `7 дней: ${day(from)} — ${day(to)}`,
   nothingLast7: 'За последние 7 дней ничего не записано.',
 
+  // ── Что он сделал, по шагам ── «Снял» и рядом «400 ₺: Продукты». isFemale — помощник говорит о себе в женском роде
+  steps: {
+    did(isFemale = false) {
+      const verbs = {
+        looked: 'Посмотрел', opened: 'Открыл', took: 'Снял', put: 'Положил', wrote: 'Записал', froze: 'Отложил', unfroze: 'Разморозил', moved: 'Переложил',
+        added: 'Добавил', changed: 'Исправил', removed: 'Удалил', marked: 'Отметил', shared: 'Отделил', counted: 'Посчитал', ordered: 'Расставил',
+        remembered: 'Запомнил', forgot: 'Забыл', set: 'Поменял',
+      };
+      return { ...Object.fromEntries(Object.entries(verbs).map(([key, verb]) => [key, isFemale ? `${verb}а` : verb])), now: 'Теперь', failed: 'Не вышло' };
+    },
+    looked({ accounts, payments, debts, goals, records }, photo) {
+      const counts = [
+        [accounts, ['счёт', 'счёта', 'счетов']], [payments, ['платёж', 'платежа', 'платежей']], [debts, ['долг', 'долга', 'долгов']],
+        [goals, ['цель', 'цели', 'целей']], [records, ['запись', 'записи', 'записей']],
+      ].filter(([count]) => count).map(([count, forms]) => `${count} ${plural(count, forms)}`);
+      return [...(photo ? ['снимок'] : []), ...counts].join(', ') || 'пока пусто';
+    },
+    outside: (line) => `мимо счетов: ${line}`,
+    nowhere: 'мимо счетов',
+    share: (who, money) => `чужую долю: ${who}, ${money}`,
+    goals: (titles) => `цели по важности: ${titles}`,
+    all: (money) => `все деньги на счетах: ${money}`,
+    empty: 'ничего не записано',
+    over: (title) => `${title}: больше платить не нужно`,
+    set: {
+      language: (name) => `язык: ${name}`,
+      currency: (name) => `валюта: ${name}`,
+      country: (name) => `страна: ${name || 'по телефону'}`,
+      reminderTime: (time) => `вечерний разговор: в ${time}`,
+      remindersOn: (isOn) => `вечерний разговор: ${isOn ? 'включён' : 'выключен'}`,
+      assistantName: (name) => `моё имя: ${name}`,
+      assistantVoice: (isFemale) => `мой голос: ${isFemale ? 'женский' : 'мужской'}`,
+      freezePercent: (percent) => `откладываю с дохода: ${percent}%`,
+    },
+  },
+
   // ── Запись дня ──
   askIncome: (when) => `Сколько заработано ${when}?`,
   askSpent: (when) => `Сколько потрачено ${when}?`,

@@ -17,8 +17,8 @@ const MAX_TEXT = 4000;
 const dataUrl = (image) => `data:image/jpeg;base64,${Buffer.from(image).toString('base64')}`;
 
 // Сообщение, каким его видит приложение
-const shape = ({ id, role, text, spoken, photo, receipt, batch, undone }) => ({
-  id, mine: role === 'user', text, spoken, undone, photo: photo ? dataUrl(photo) : null, receipt: receipt || [], canUndo: batch !== null && !undone,
+const shape = ({ id, role, text, spoken, photo, receipt, steps, batch, undone }) => ({
+  id, mine: role === 'user', text, spoken, undone, photo: photo ? dataUrl(photo) : null, receipt: receipt || [], steps: steps || [], canUndo: batch !== null && !undone,
 });
 
 // С начала нынешнего разговора, а с until — прежние, до этого сообщения включительно. older — с какого продолжить дальше
@@ -39,14 +39,16 @@ const topicOf = (body) => (Object.hasOwn(TOPICS, String(body?.topic)) ? body.top
 
 // photo — снимок целиком, его увидит ИИ. preview — уменьшенный, он останется в ленте. hello — чем помощник начал живой разговор,
 // also — как эти же слова расслышала OpenAI на живой линии, topic — о чём он рассказывает
-async function send(req) {
+async function send(req, tell) {
   const { user, body } = req;
   const text = textOf(body.text);
   const photo = body.photo ? { full: dataUrl(readPicture(body.photo)), small: readPicture(body.preview) } : undefined;
   if (!text && !photo) throw new InputError('notHeard');
   const [spoken, aloud, live] = [body.spoken, body.aloud, body.live].map(Boolean);
   const [hello, also] = live ? [body.hello, body.also].map(textOf) : [];
-  const turn = await inTurn(user, () => talk(user, { text, also, topic: topicOf(body), hello, spoken, aloud, live, photo, source: spoken ? 'voice' : 'app' }));
+  const turn = await inTurn(user, () => talk(user, {
+    text, also, topic: topicOf(body), hello, spoken, aloud, live, photo, source: spoken ? 'voice' : 'app', tell: (steps) => tell({ steps }),
+  }));
   // словами можно поменять имя, язык и валюту: экран должен прийти уже с ними
   req.user = turn.user;
   return { messages: [turn.opening, turn.heard, turn.answer].filter(Boolean).map(shape), matters: turn.matters };

@@ -72,4 +72,4 @@ function currenciesFor(user, accounts) {
   return { own: own.map((id) => ({ id, name: names.of(id) })), other: listed(user, 'currency', CODES.filter((code) => !own.includes(code))) };
 }
 
-module.exports = { isCountry, placeOf, profileOf, countriesFor, currenciesOf, currenciesFor };
+module.exports = { isCountry, placeOf, namesOf, profileOf, countriesFor, currenciesOf, currenciesFor };

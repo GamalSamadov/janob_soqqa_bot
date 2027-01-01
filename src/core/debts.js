@@ -2,7 +2,7 @@
 const { prisma } = require('../database/connection');
 const Debt = require('../models/Debt');
 const ledger = require('./ledger');
-const { isCurrency, convert, roundTo } = require('./currency');
+const { isCurrency, convert, roundTo, saidOf } = require('./currency');
 const { debtKinds, kindOf } = require('./kinds');
 const { ratesOf } = require('./rates');
 const { InputError, readAmount, readText } = require('./input');
@@ -45,7 +45,7 @@ function createDebt(user, body, { db, ...options } = {}) {
 function splitRecord(user, id, { amount, currency, debtId, title, due, isReduced }, options) {
   return prisma.$transaction(async (db) => {
     const old = await ledger.findOwn(db, user, id);
-    const said = ledger.saidOf(old);
+    const said = saidOf(old);
     const share = roundTo(convert(readAmount(amount, currency), currency, said.currency, await ratesOf(db)), said.currency);
     const rest = roundTo(said.amount - share, said.currency);
     if (!isReduced && rest < 0) throw new InputError('amount');
@@ -94,8 +94,9 @@ async function reopenDebt(user, id) {
 
 // Вместе с записями о нём: деньги возвращаются на счета, как будто долга не было
 async function removeDebt(user, id) {
-  const { count } = await prisma.debt.deleteMany({ where: { id: Number(id) || 0, userId: user.id } });
-  if (!count) throw new InputError('debt', 404);
+  const debt = await findDebt(user, id);
+  await prisma.debt.deleteMany({ where: { id: debt.id } });
+  return debt;
 }
 
 module.exports = { findDebt, createDebt, splitRecord, updateDebt, setDebtLook, closeDebt, reopenDebt, removeDebt };

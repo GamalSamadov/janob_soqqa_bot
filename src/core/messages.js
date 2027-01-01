@@ -55,10 +55,16 @@ function wasLine(now, old, t, parts) {
   return before.length ? ` (${t.was(before.join(', '))})` : '';
 }
 
+// О чём запись: «Продукты, супермаркет, 30 декабря»
+function aboutLine(tx, t, today) {
+  return `${e(titleOf(tx, t))}${tx.note ? `, ${e(tx.note)}` : ''}${when(tx, t, today)}`;
+}
+
 function entryLine(tx, t, today, old) {
-  const note = tx.note ? `, ${e(tx.note)}` : '';
+  const title = (row) => e(titleOf(row, t));
+  const day = ({ date }) => t.day(date, today);
   const sum = (row) => t.money(row.value ?? row.amount, row.currency || BASE);
-  return `${e(titleOf(tx, t))}${note}${when(tx, t, today)}: ${isIncoming(tx) ? '+' : '−'}${sum(tx)}${wasLine(tx, old, t, [sum])}`;
+  return `${aboutLine(tx, t, today)}: ${isIncoming(tx) ? '+' : '−'}${sum(tx)}${wasLine(tx, old, t, [title, day, sum])}`;
 }
 
 function transferLine({ from, to, sent, received, date }, t, today) {
@@ -160,7 +166,7 @@ function sumByTitle(rows, t, currency) {
 
 // Сколько ушло и пришло за период. match оставляет только то, о чём спросили: например, бензин.
 // currency — если просили посчитать в другой валюте
-async function reportOf(user, { from, to, match, currency: asked }, t) {
+async function reportOf(user, { from, to, kind, match, currency: asked }, t) {
   const currency = asked || user.currency;
   const { rows: all } = await periodOf({ ...user, currency }, from, to);
   const rows = match ? all.filter(match) : all;
@@ -170,14 +176,14 @@ async function reportOf(user, { from, to, match, currency: asked }, t) {
   // «за всё время» начинается с первой записи
   const first = all.at(-1)?.date;
   return {
-    from: first && from < h.monthStart(first) ? first : from, to, currency, rows, part: Boolean(match),
+    from: first && from < h.monthStart(first) ? first : from, to, kind, currency, rows, part: Boolean(match),
     income: income.length || !match ? total(income) : null, spent: spent.length || !match ? total(spent) : null,
     frozen: total(rows.filter(isFrozen)), titles: sumByTitle(spent, t, currency), sources: sumByTitle(income, t, currency),
   };
 }
 
 // То же для помощника: отвечает он по этим числам, а не складывает сам
-function reportData({ rows, part, titles, sources, ...report }) {
+function reportData({ kind, rows, part, titles, sources, ...report }) {
   return { ...report, came_from: sources.slice(0, 5), spent_on: titles.slice(0, 10), ...(part && { times: rows.length }) };
 }
 
@@ -197,6 +203,12 @@ function reportText({ from, to, currency, rows, part, income, spent, titles }, u
 // Деньги пришли, но пользователь не сказал, на какой счёт
 const isWaiting = (tx) => isIncoming(tx) && !tx.accountId && !tx.outside;
 
+// Когда теперь платить, если заплатили за этот срок. Срок был последний — null
+function nextLine({ payment, paymentDue }, t) {
+  const next = paymentDue ? h.nextDue(paymentDue, payment) : payment.nextDue;
+  return next ? t.next(e(payment.title), next) : null;
+}
+
 // Сколько ещё осталось по долгам, которые изменила запись
 function debtsLeft(debts, records, t) {
   const ids = new Set(records.map((tx) => tx.debtId).filter(Boolean));
@@ -210,10 +222,15 @@ function debtsLeft(debts, records, t) {
 const lineOf = ([name, row, old], { fresh, t, today }) => LINES[name](fresh[name]?.find(({ id }) => id === row.id) || row, t, today, old);
 const addedOf = (made) => Object.keys(LINES).flatMap((name) => (made[name] || []).map((row) => [name, row]));
 
+// Всё, что нужно строкам: счета и долги с остатками на сейчас, тексты и сегодняшний день
+async function contextOf({ user, t }) {
+  const [account, debt] = await Promise.all([accountsOf(user), Debt.listByUser(user.id)]);
+  return { fresh: { account, debt }, t, today: h.todayStr(user.timezone) };
+}
+
 // То же для чата в приложении: [{ what: saved, lines: ['Кола: −12 000 сум, Visa'] }, …]
-async function receiptOf({ user, t }, made, { changed = [], removed = [] } = {}) {
-  const [accounts, debts] = await Promise.all([accountsOf(user), Debt.listByUser(user.id)]);
-  const context = { fresh: { account: accounts, debt: debts }, t, today: h.todayStr(user.timezone) };
+function receiptOf(context, made, { changed = [], removed = [] } = {}) {
+  const { account: accounts } = context.fresh;
   const from = ([name, row]) => (name === 'record' && accounts.length > 1 && accounts.find(({ id }) => id === row.accountId)?.title) || '';
   const line = (item) => [plain(lineOf(item, context)), from(item)].filter(Boolean).join(', ');
   return Object.entries({ saved: addedOf(made), changed, removed }).filter(([, rows]) => rows.length).map(([what, rows]) => ({ what, lines: rows.slice(0, MAX_ROWS).map(line) }));
@@ -223,9 +240,9 @@ async function receiptOf({ user, t }, made, { changed = [], removed = [] } = {})
 // changed и removed — исправленное и удалённое: [['record', запись], …].
 // told — помощник уже сказал об этом сам и сам спросил, куда пришли деньги: остаются строки и кнопки
 async function savedMessage({ user, t }, made, { changed = [], removed = [], told = false } = {}) {
-  const today = h.todayStr(user.timezone);
-  const [accounts, debts] = await Promise.all([accountsOf(user), Debt.listByUser(user.id)]);
-  const line = (item) => lineOf(item, { fresh: { account: accounts, debt: debts }, t, today });
+  const context = await contextOf({ user, t });
+  const { account: accounts, debt: debts } = context.fresh;
+  const line = (item) => lineOf(item, context);
   const added = addedOf(made);
   const plainly = told && [added, changed, removed].filter((rows) => rows.length).length === 1;
   const more = (rows) => (rows.length > MAX_ROWS ? [t.more(rows.length - MAX_ROWS)] : []);
@@ -237,10 +254,7 @@ async function savedMessage({ user, t }, made, { changed = [], removed = [], tol
   const isTouched = ({ id }) => all.some(([name, row]) => (name === 'account' ? row.id === id : [row.accountId, row.fromId, row.toId].includes(id)));
   const touched = accounts.filter(isTouched);
 
-  const paid = (made.record || []).filter((tx) => tx.payment).flatMap(({ payment, paymentDue }) => {
-    const next = paymentDue ? h.nextDue(paymentDue, payment) : payment.nextDue;
-    return next ? [t.next(e(payment.title), next)] : [];
-  });
+  const paid = (made.record || []).filter((tx) => tx.payment).map((tx) => nextLine(tx, t)).filter(Boolean);
   const owed = debtsLeft(debts.filter(({ id }) => !(made.debt || []).some((debt) => debt.id === id)), records, t);
   const only = accounts.length === 1 && records.length && accounts[0];
   const left = only ? [`${t.left}: <b>${t.money(only.balance, only.currency)}</b>`] : touched.map((account) => accountLine(account, t));
@@ -269,6 +283,6 @@ async function cancelledText({ user, t }, removed) {
 }
 
 module.exports = {
-  e, HTML, plain, keyboard, pairs, appButton, accountButtons, examples, entryLine, aboutDebt, debtLine, accountLine, totalText,
-  dayText, periodText, reportOf, reportData, reportText, isWaiting, receiptOf, savedMessage, cancelledText,
+  e, HTML, plain, keyboard, pairs, appButton, accountButtons, examples, aboutLine, entryLine, aboutDebt, debtLine, accountName, accountLine, totalText,
+  dayText, periodText, periodName, reportOf, reportData, reportText, isWaiting, nextLine, debtsLeft, contextOf, lineOf, receiptOf, savedMessage, cancelledText,
 };

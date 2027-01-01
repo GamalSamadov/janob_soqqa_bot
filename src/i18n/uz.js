@@ -206,6 +206,36 @@ module.exports = {
   last7: (from, to) => `7 kun: ${day(from)} — ${day(to)}`,
   nothingLast7: 'Oxirgi 7 kunda hech narsa yozilmagan.',
 
+  // ── Что он сделал, по шагам ──
+  steps: {
+    did: () => ({
+      looked: 'Ko‘rib chiqdim', opened: 'Ochdim', took: 'Yechdim', put: 'Qo‘ydim', wrote: 'Yozib qo‘ydim', froze: 'Ajratib qo‘ydim', unfroze: 'Muzdan chiqardim', moved: 'O‘tkazdim',
+      added: 'Qo‘shdim', changed: 'Tuzatdim', removed: 'O‘chirdim', marked: 'Belgiladim', shared: 'Ajratdim', counted: 'Hisobladim', ordered: 'Tartibladim',
+      remembered: 'Eslab qoldim', forgot: 'Unutdim', set: 'O‘zgartirdim', now: 'Endi', failed: 'Bo‘lmadi',
+    }),
+    looked({ accounts, payments, debts, goals, records }, photo) {
+      const counts = [[accounts, 'hisob'], [payments, 'to‘lov'], [debts, 'qarz'], [goals, 'maqsad'], [records, 'yozuv']].filter(([count]) => count).map(([count, name]) => `${count} ta ${name}`);
+      return [...(photo ? ['surat'] : []), ...counts].join(', ') || 'hozircha bo‘sh';
+    },
+    outside: (line) => `hisoblarga tegmasdan: ${line}`,
+    nowhere: 'hisobsiz',
+    share: (who, money) => `boshqaning ulushi: ${who}, ${money}`,
+    goals: (titles) => `maqsadlar, muhimi birinchi: ${titles}`,
+    all: (money) => `hisoblardagi hamma pul: ${money}`,
+    empty: 'hech narsa yozilmagan',
+    over: (title) => `${title}: boshqa to‘lash kerak emas`,
+    set: {
+      language: (name) => `til: ${name}`,
+      currency: (name) => `valyuta: ${name}`,
+      country: (name) => `davlat: ${name || 'telefon bo‘yicha'}`,
+      reminderTime: (time) => `kechki suhbat: soat ${time}`,
+      remindersOn: (isOn) => `kechki suhbat: ${isOn ? 'yoqildi' : 'o‘chirildi'}`,
+      assistantName: (name) => `ismim: ${name}`,
+      assistantVoice: (isFemale) => `ovozim: ${isFemale ? 'ayol' : 'erkak'} ovozi`,
+      freezePercent: (percent) => `daromaddan ajrataman: ${percent}%`,
+    },
+  },
+
   // ── Запись дня ──
   askIncome: (when) => `${when} qancha topdingiz?`,
   askSpent: (when) => `${when} qancha sarfladingiz?`,

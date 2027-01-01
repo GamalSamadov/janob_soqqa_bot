@@ -69,13 +69,14 @@ async function setAccountLook(user, id, { tone, picture }) {
 }
 
 // Счёт убираем из списка, но не из базы: прошлые записи помнят, откуда ушли деньги
-async function closeAccount(user, id) {
-  await prisma.$transaction(async (db) => {
+function closeAccount(user, id) {
+  return prisma.$transaction(async (db) => {
     const account = await findAccount(user, id, db);
     await db.account.update({ where: { id: account.id }, data: { isActive: false, isMain: false } });
     await db.payment.updateMany({ where: { accountId: account.id }, data: { accountId: null } });
     await db.picture.updateMany({ where: { accountId: account.id }, data: { accountId: null } });
     if (account.isMain) await Account.keepMain(user.id, db);
+    return account;
   });
 }
 

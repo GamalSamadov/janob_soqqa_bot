@@ -16,6 +16,9 @@ const { TZ, today, telegram, urlOf, person, open, balances, deliver, say, press,
 const config = require('../src/config/default');
 const { prisma } = require('../src/database/connection');
 const { SCHEMA } = require('../src/core/assistant');
+const { convert } = require('../src/core/currency');
+const { periodName } = require('../src/core/messages');
+const { ratesOf } = require('../src/core/rates');
 const { settled } = require('../src/core/talk');
 const h = require('../src/core/helpers');
 const { LANGUAGES } = require('../src/i18n');
@@ -974,6 +977,145 @@ test('чат: слова и запись сразу на экране, отме�
   assert.deepEqual([said(body), body.older], [[['я', 'привет'], ['он', 'Слушаю']], older]);
   const before = (await me.get(`/chat?until=${older}`)).body;
   assert.deepEqual([before.messages.length, before.messages.at(-1).id, before.older], [6, older, null]);
+});
+
+test('шаги: что бы он ни сделал, видно, что именно', async () => {
+  const me = await owner({ title: 'Visa', balance: 1000, currency: 'USD' }, { title: 'Запас', balance: 200, currency: 'USD' }, { title: 'Наличные', kind: 'cash', balance: 500000 });
+  const [visa, spare, cash] = ['Visa', 'Запас', 'Наличные'].map((title) => `a${me.ids[title]}`);
+  const done = new Set();
+  let looked;
+  // make(data) — что решил помощник, дальше — что видно по нажатию. Первый шаг у всех один: что он прочитал
+  const shows = async (make, ...expected) => {
+    brain = (data, text, result) => {
+      if (result) return { say: 'Вот' };
+      const actions = [make(data)].flat();
+      actions.forEach(({ type }) => done.add(type));
+      return { actions };
+    };
+    const { body } = await me.post('/chat', { text: 'слова' });
+    const [first, ...steps] = body.messages.at(-1).steps.map(({ did, what }) => `${did} ${what}`);
+    looked = first;
+    assert.deepEqual(steps, expected);
+  };
+  const { ru, uz } = LANGUAGES;
+  const rates = await ratesOf();
+  const worth = (amount, from, to) => ru.money(convert(amount, from, to, rates), to);
+  const day = (shift) => h.addDays(today, shift);
+  const said = (shift) => ru.day(day(shift), today);
+  const left = (money) => ru.money(money - convert(400, 'TRY', 'USD', rates), 'USD'); // после покупки за 400 лир
+  const record = (fields) => act('record', { kind: 'extra', currency: 'USD', account: visa, date: today, ...fields });
+  const last = (data) => data.records[0].id;
+
+  // каждый счёт он открывает, снимает или кладёт, а в конце видно, сколько там теперь
+  await shows(
+    (data) => [
+      record({ kind: 'vital', target: categoryOf(data, 'vital', 'Продукты'), note: 'супермаркет', amount: 400, currency: 'TRY' }),
+      record({ title: 'Кола', amount: 12000, currency: 'UZS', account: cash, date: day(-1) }),
+      record({ kind: 'income', title: 'Зарплата', amount: 500, account: null }),
+    ],
+    'Открыл Visa', `Снял 400 ₺ (${worth(400, 'TRY', 'USD')}): Продукты, супермаркет`, 'Открыл Наличные', `Снял 12 000 сум: Кола, ${said(-1)}`, 'Записал Зарплата: +500 $',
+    `Теперь Visa: ${left(1000)}`, 'Теперь Наличные: 500 000 сум',
+  );
+  assert.equal(looked, 'Посмотрел 3 счёта');
+  await shows((data) => act('change_record', { id: last(data), account: visa }), 'Открыл Visa', 'Положил 500 $: Зарплата', `Теперь Visa: ${left(1500)}`);
+  await shows(
+    (data) => act('change_record', { id: last(data), account: spare, amount: 400 }),
+    'Исправил Зарплата: +400 $ (было 500 $), Запас (было Visa)', 'Теперь Запас: 600 $', `Теперь Visa: ${left(1000)}`,
+  );
+  await shows((data) => act('change_account', { id: idOf(data.accounts, 'Visa'), balance: 1000 }), 'Исправил Счёт «Visa»', 'Теперь Visa: 1 000 $');
+  await shows(() => record({ title: 'Ужин', amount: 50, account: 'none' }), 'Записал мимо счетов: Ужин: −50 $');
+
+  // поправил одну сумму — вторая меняется вместе с ней, а сколько вышло из обмена, можно узнать и потом
+  await shows(() => act('transfer', { from: visa, to: spare, sent: 100, date: today }), 'Переложил Visa → Запас: 100 $', 'Теперь Visa: 900 $', 'Теперь Запас: 700 $');
+  await shows((data) => act('change_transfer', { id: data.transfers[0].id, sent: 50 }), 'Исправил Visa → Запас: 50 $', 'Теперь Visa: 950 $', 'Теперь Запас: 650 $');
+  await shows((data) => act('remove', { id: data.transfers[0].id }), 'Удалил Visa → Запас: 50 $', 'Теперь Visa: 1 000 $', 'Теперь Запас: 600 $');
+  await shows(() => act('transfer', { from: visa, to: cash, sent: 100, received: 1200000, date: today }), 'Переложил Visa → Наличные: 100 $ → 1 200 000 сум', 'Теперь Visa: 900 $', 'Теперь Наличные: 1 700 000 сум');
+  await shows((data) => act('change_transfer', { id: data.transfers[0].id, sent: 50 }), 'Исправил Visa → Наличные: 50 $ → 600 000 сум', 'Теперь Visa: 950 $', 'Теперь Наличные: 1 100 000 сум');
+  await shows((data) => act('change_transfer', { id: data.transfers[0].id, received: 500000 }), 'Исправил Visa → Наличные: 50 $ → 500 000 сум', 'Теперь Visa: 950 $', 'Теперь Наличные: 1 000 000 сум');
+
+  await shows(
+    () => act('new_account', { ref: 'new1', title: 'Humo', kind: 'card', currency: 'UZS', digits: '1234', balance: 300000, main: false }),
+    'Добавил Счёт «Humo •• 1234»', 'Теперь Humo •• 1234: 300 000 сум',
+  );
+  const bill = (ref, title, amount, fields) => act('new_payment', { ref, title, amount, currency: 'USD', period: 'month', next_due: day(0), auto: false, ...fields });
+  await shows(
+    () => [bill('new1', 'Аренда', 300), bill('new2', 'Рассрочка', 30, { times: 1 }), bill('new3', 'Штраф', 20, { period: 'once' })],
+    'Добавил Платёж «Аренда»: 300 $ каждый месяц, срок сегодня', 'Добавил Платёж «Рассрочка»: 30 $ каждый месяц, ещё 1 раз, срок сегодня', 'Добавил Платёж «Штраф»: 20 $ один раз, срок сегодня',
+  );
+  await shows((data) => act('change_payment', { id: idOf(data.payments, 'Аренда'), only_now: false, amount: 320 }), 'Исправил Платёж «Аренда»: 320 $ каждый месяц, срок сегодня (было 300 $)');
+  await shows(
+    (data) => data.payments.map(({ id }) => record({ kind: 'fixed', target: id })),
+    'Открыл Visa', 'Снял 320 $: Аренда', 'Снял 30 $: Рассрочка', 'Снял 20 $: Штраф',
+    ru.next('Аренда', h.nextDue(today, { period: 'month', dueDay: Number(today.slice(8)) })).replace(/^/, 'Отметил '), 'Отметил Рассрочка: больше платить не нужно', 'Теперь Visa: 580 $',
+  );
+
+  await shows(
+    () => [act('new_goal', { ref: 'new1', title: 'Ноутбук', amount: 1000, currency: 'USD' }), act('new_goal', { ref: 'new2', title: 'Очки', amount: 150, currency: 'USD' })],
+    'Добавил Цель «Ноутбук»: 1 000 $', 'Добавил Цель «Очки»: 150 $',
+  );
+  await shows((data) => act('order_goals', { order: [idOf(data.goals, 'Очки')] }), 'Расставил цели по важности: Очки, Ноутбук');
+  await shows((data) => record({ kind: 'goal', target: idOf(data.goals, 'Ноутбук'), amount: 100 }), 'Открыл Visa', 'Отложил 100 $: Ноутбук', 'Теперь Visa: 480 $');
+  await shows((data) => act('unfreeze', { goal: idOf(data.goals, 'Ноутбук'), amount: 40 }), 'Разморозил Ноутбук: 40 $', 'Теперь Visa: 520 $');
+  await shows((data) => act('change_goal', { id: idOf(data.goals, 'Очки'), done: true, amount: 120, account: visa }), 'Открыл Visa', 'Снял 120 $: Очки', 'Отметил Куплено: Очки', 'Теперь Visa: 400 $');
+  // пришли деньги, и часть он сразу откладывает сам
+  await shows(
+    () => record({ kind: 'income', title: 'Премия', amount: 200 }),
+    'Открыл Visa', 'Положил 200 $: Премия', 'Отложил 100 $: Ноутбук', 'Теперь Visa: 500 $',
+  );
+
+  await shows(
+    () => [
+      act('new_debt', { ref: 'new1', title: 'Тимур', lent: true, earned: false, amount: 100, currency: 'USD', moved: true, account: visa, due: day(1), date: today }),
+      act('new_debt', { ref: 'new2', title: 'Студия', lent: true, earned: true, amount: 700, currency: 'USD', moved: false, date: today }),
+    ],
+    'Добавил Тебе должны (Тимур): 100 $, вернут завтра', 'Открыл Visa', 'Снял 100 $: Дано в долг (Тимур)', 'Добавил Должны за работу (Студия): 700 $', 'Теперь Visa: 400 $',
+  );
+  await shows((data) => record({ kind: 'returned', target: idOf(data.lent, 'Тимур'), amount: 40 }), 'Открыл Visa', 'Положил 40 $: Вернули долг (Тимур)', 'Отметил Тимур: осталось получить 60 $', 'Теперь Visa: 440 $');
+  await shows((data) => act('change_debt', { id: idOf(data.lent, 'Студия'), done: true }), 'Отметил Студия: всё заплачено');
+  await shows(() => record({ title: 'Кафе', amount: 60 }), 'Открыл Visa', 'Снял 60 $: Кафе', 'Теперь Visa: 380 $');
+  await shows(
+    (data) => act('split', { id: last(data), ref: 'new1', target: idOf(data.lent, 'Тимур'), amount: 20, currency: 'USD' }),
+    'Отделил чужую долю: Тимур, 20 $', 'Исправил Кафе: −40 $ (было 60 $)', 'Отметил Тимур: осталось получить 80 $', 'Теперь Visa: 380 $',
+  );
+  await shows(
+    (data) => [
+      act('remove', { id: data.records.find(({ title }) => title === 'Кафе').id }), act('remove', { id: idOf(data.payments, 'Аренда') }), act('remove', { id: idOf(data.goals, 'Ноутбук') }),
+      act('remove', { id: idOf(data.lent, 'Тимур') }), act('remove', { id: idOf(data.accounts, 'Humo') }),
+    ],
+    'Удалил Кафе: −40 $', `Удалил Платёж «Аренда»: 320 $ каждый месяц, срок ${ru.due(h.nextDue(today, { period: 'month', dueDay: Number(today.slice(8)) }), today)}`, 'Удалил Цель «Ноутбук»: 1 000 $',
+    'Удалил Тебе должны (Тимур): 80 $ (всего было 120 $), вернут завтра', 'Удалил Счёт «Humo •• 1234»', 'Теперь Visa: 660 $',
+  );
+
+  await shows(() => act('remember', { about: 'people', text: 'Тимур: брат, живёт в <Бухаре>' }), 'Запомнил Тимур: брат, живёт в <Бухаре>');
+  await shows((data) => act('forget', { id: data.memory[0].id }), 'Забыл Тимур: брат, живёт в <Бухаре>');
+  await shows(
+    (data) => [
+      act('report', { from: today, to: today, kind: 'fixed', currency: 'USD' }), act('report', { from: day(-9), to: today, target: categoryOf(data, 'vital', 'Продукты'), currency: 'TRY' }),
+      act('report', { from: day(-9), to: day(-9) }), act('convert', { amount: 100, from: 'USD', to: 'TRY' }), act('convert', { to: 'USD' }),
+    ],
+    `Посчитал ${said(0)}, Платежи: расходы 370 $`, `Посчитал ${periodName(day(-9), today, today, ru)}, Продукты: расходы 400 ₺`, `Посчитал ${periodName(day(-9), day(-9), today, ru)}: ничего не записано`,
+    `Посчитал 100 $ = ${worth(100, 'USD', 'TRY')}`, `Посчитал все деньги на счетах: ${ru.money(1260 + convert(1000000, 'UZS', 'USD', rates), 'USD')}`,
+  );
+  // не вышло — тоже видно. А сумму, которую не назвали, он просто спросит
+  await shows(() => [record({ title: 'Такси', amount: 5, account: 'a1' }), record({ title: 'Такси' })], 'Не вышло Счёт не найден');
+
+  await shows(
+    () => act('settings', { name: 'Алиса', voice: 'female', reminder_time: '21:30', reminders_on: false, freeze_percent: 30, currency: 'USD', country: 'TR' }),
+    'Поменяла валюта: доллар США', 'Поменяла страна: Турция', 'Поменяла вечерний разговор: в 21:30', 'Поменяла вечерний разговор: выключен', 'Поменяла моё имя: Алиса', 'Поменяла мой голос: женский', 'Поменяла откладываю с дохода: 30%',
+  );
+  await shows(() => act('settings', { language: 'uz' }), 'O‘zgartirdim til: O‘zbekcha');
+  assert.equal(looked, `Ko‘rib chiqdim ${uz.steps.looked({ accounts: 3, records: 9 })}`);
+  await shows(
+    () => act('new_debt', { ref: 'new1', title: 'Jasur', lent: false, earned: false, amount: 100, currency: 'USD', moved: true, account: visa, due: day(1), date: today }),
+    'Qo‘shdim Qarz (Jasur): 100 $, qaytarish: ertaga', 'Ochdim Visa', 'Qo‘ydim 100 $: Qarzga olindi (Jasur)', 'Endi Visa: 760 $',
+  );
+
+  // ни одно действие не осталось без шагов
+  const types = SCHEMA.properties.actions.items.anyOf.map(({ properties }) => properties.type.enum[0]);
+  assert.deepEqual(types.filter((type) => !done.has(type)), []);
+  // а просто поговорили — показывать нечего
+  brain = () => ({ say: 'Salom' });
+  assert.deepEqual((await me.post('/chat', { text: 'salom' })).body.messages.map(({ steps }) => steps), [[], []]);
 });
 
 test('чат: голос, снимок и сбой', async () => {

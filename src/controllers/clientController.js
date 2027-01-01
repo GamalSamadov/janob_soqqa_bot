@@ -11,14 +11,28 @@ const { refreshSchedule } = require('../core/scheduler');
 const { stateOf } = require('../core/overview');
 const config = require('../config/default');
 
+// Ответ по частям, если приложение об этом просит: пока помощник думает, видно, что он уже сделал.
+// Каждая часть — строка JSON, последняя строка — сам ответ. Без сжатия: иначе части ждали бы друг друга
+const PARTS = 'application/x-ndjson';
+
+function tellTo(req, res) {
+  if (req.get('Accept') !== PARTS) return () => {};
+  return (part) => {
+    if (!res.headersSent) res.set({ 'Content-Type': PARTS, 'Cache-Control': 'no-store, no-transform' });
+    res.write(`${JSON.stringify(part)}\n`);
+  };
+}
+
 // Любой ответ — это свежий экран целиком: после изменения приложению не нужен второй запрос.
-// change меняет данные и может добавить к ответу свои поля
+// change меняет данные и может добавить к ответу свои поля. Второе, что он получает, показывает часть ответа раньше
 function reply(change = async () => {}) {
   return async (req, res) => {
     req.body ||= {};
-    const extra = await change(req);
+    const extra = await change(req, tellTo(req, res));
     await ledger.settleAuto(req.user);
-    res.json({ ...(await stateOf(req.user, req.query)), botOff: !config.botToken, voice: voiceOf(), ...extra });
+    const answer = { ...(await stateOf(req.user, req.query)), botOff: !config.botToken, voice: voiceOf(), ...extra };
+    if (res.headersSent) res.end(JSON.stringify(answer));
+    else res.json(answer);
   };
 }
 

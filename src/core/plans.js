@@ -98,7 +98,7 @@ async function changeOnce(user, id, body) {
 
 // Платёж убираем из списка, но не из базы: прошлые оплаты сохраняют название
 async function removePayment(user, id) {
-  await Payment.update((await findPayment(user, id)).id, { isActive: false });
+  return Payment.update((await findPayment(user, id)).id, { isActive: false });
 }
 
 // ── Цели ───────────────────────────────────────────────────────
@@ -124,14 +124,16 @@ async function updateGoal(user, id, body) {
 }
 
 async function removeGoal(user, id) {
-  await Goal.remove((await findGoal(user, id)).id);
+  return Goal.remove((await findGoal(user, id)).id);
 }
 
-// Цели по важности, самая важная первая. Те, которых в списке нет, остаются после них в прежнем порядке
+// Цели по важности, самая важная первая. Те, которых в списке нет, остаются после них в прежнем порядке. Возвращает цели в новом
 async function orderGoals(user, ids) {
-  const wanted = [].concat(ids ?? []).slice(0, 300).map(Number);
-  const rest = (await Goal.listByUser(user.id)).map(({ id }) => id).filter((id) => !wanted.includes(id));
-  await prisma.$transaction([...wanted, ...rest].map((id, position) => prisma.goal.updateMany({ where: { id: id || 0, userId: user.id }, data: { position } })));
+  const goals = await Goal.listByUser(user.id);
+  const wanted = [].concat(ids ?? []).map((id) => goals.find((goal) => goal.id === Number(id))).filter(Boolean);
+  const order = [...new Set([...wanted, ...goals])];
+  await prisma.$transaction(order.map(({ id }, position) => prisma.goal.updateMany({ where: { id, userId: user.id }, data: { position } })));
+  return order;
 }
 
 module.exports = { findPayment, createPayment, updatePayment, changeOnce, removePayment, findGoal, createGoal, updateGoal, removeGoal, orderGoals };

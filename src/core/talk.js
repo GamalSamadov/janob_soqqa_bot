@@ -7,8 +7,9 @@ const { perform } = require('./actions');
 const assistant = require('./assistant');
 const { listBatch, removeBatch } = require('./batch');
 const { BASE } = require('./currency');
-const { receiptOf, reportData, reportOf } = require('./messages');
+const { contextOf, receiptOf, reportData, reportOf } = require('./messages');
 const { AiError } = require('./openai');
+const { lookedStep, stepsOf } = require('./steps');
 
 // ── По очереди ─────────────────────────────────────────────────
 // Сказали два раза подряд — разбираем по порядку: ответ на вопрос понятен, только когда уже разобрано то, что было до него
@@ -37,8 +38,9 @@ function resultOf({ reports, converted, frozen, problems }, t) {
 
 // text — что сказал или написал человек. topic — о чём он рассказывает, см. TOPICS в assistant.js. also — как ту же фразу расслышала живая линия. spoken — сказал голосом. aloud — ответ прозвучит вслух, live — прямо в живом разговоре.
 // hello — с чего помощник сам начал разговор, если это первый ответ ему. photo — { full, small }: снимок для ИИ и уменьшенный для разговора. batch — номер сообщения в боте, без него он берётся из разговора.
+// tell(steps) — показать, что он уже сделал, пока ответа ещё нет: каждый раз все шаги с начала, см. steps.js
 // Возвращает ответ (say) и всё, что по этим словам записано. matters — ответ стоит сказать, даже если голос уже откликнулся сам
-async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = spoken, live = false, photo, batch, source = 'app' }) {
+async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = spoken, live = false, photo, batch, source = 'app', tell = () => {} }) {
   // пока ждали очереди, прошлые слова могли поменять и имя, и язык
   const user = await User.findById(id);
   const opening = hello && await Message.create({ userId: id, role: 'assistant', text: hello, spoken: true });
@@ -46,7 +48,12 @@ async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = 
   // номера сообщений бота положительные: эти с ними не совпадут
   const number = batch ?? -heard.id;
   const how = (live && 'live') || (aloud ? 'voice' : 'text');
-  const { actions, say, seen, matters, next } = await assistant.understand(user, text, { how, also, topic, photo: photo?.full, before: heard.id }).catch(async (error) => {
+  let data;
+  const onRead = (read) => {
+    data = read;
+    tell([lookedStep(user, data, textsFor(user.language), photo)]);
+  };
+  const { actions, say, seen, matters, next } = await assistant.understand(user, text, { how, also, topic, photo: photo?.full, before: heard.id, onRead }).catch(async (error) => {
     // ответа не будет: эти слова ещё повторят
     await Message.remove(heard.id);
     if (opening) await Message.remove(opening.id);
@@ -56,10 +63,16 @@ async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = 
   const done = await perform(user, actions, { source, batch: number });
   // язык могли поменять этими же словами
   const t = textsFor(done.user.language);
-  const made = await listBatch(done.user, number);
   const reports = await Promise.all(done.reports.map((report) => reportOf(done.user, report, t)));
   // сумму, которую не назвали, помощник уже спросил сам
   const problems = done.failed.filter((key) => key !== 'amount');
+  const context = await contextOf({ user: done.user, t });
+  const made = await listBatch(done.user, number);
+  const receipt = receiptOf(context, made, done);
+  // просто поговорили — показывать нечего
+  const did = stepsOf(done, reports, context);
+  const steps = did.length ? [lookedStep(done.user, data, t, photo), ...did] : undefined;
+  if (steps) tell(steps);
 
   const result = resultOf({ ...done, reports, problems }, t);
   const words = (Object.keys(result).length ? await next(result).catch((error) => {
@@ -68,10 +81,9 @@ async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = 
     return [say, ...(result.problems || [])].join(' ');
   }) : say).replace(/([?!…])\./g, '$1').trim() || t.ai.okay;
 
-  const receipt = await receiptOf({ user: done.user, t }, made, done);
   const isMade = Object.values(made).some((rows) => rows.length);
   const answer = await Message.create({
-    userId: id, role: 'assistant', text: words, spoken: aloud, receipt: receipt.length ? receipt : undefined, batch: isMade ? number : null,
+    userId: id, role: 'assistant', text: words, spoken: aloud, receipt: receipt.length ? receipt : undefined, steps, batch: isMade ? number : null,
   });
   const isTouched = receipt.length > 0;
   return { ...done, opening, heard, answer, say: words, made, reports, t, isTouched, matters: Boolean(matters || topic) || isTouched || Object.keys(result).length > 0 };
@@ -79,7 +91,7 @@ async function talk({ id }, { text, also, topic, hello, spoken = false, aloud = 
 
 // Под ответом нажали кнопку, и записанное изменилось: в разговоре оно тоже должно быть новым
 async function refresh({ user, t }, batch, made) {
-  await Message.updateBatch(user.id, batch, { receipt: await receiptOf({ user, t }, made) });
+  await Message.updateBatch(user.id, batch, { receipt: receiptOf(await contextOf({ user, t }), made) });
 }
 
 // Отменить всё, что записано по одним и тем же словам
