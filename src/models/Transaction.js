@@ -31,6 +31,11 @@ async function listWithoutAccount(userId) {
   });
 }
 
+// Заработанное, начиная с этого дня. Сначала последнее
+function listIncomes(userId, from) {
+  return prisma.transaction.findMany({ where: { userId, type: 'INCOME', date: { gte: from } }, include: RELATIONS, orderBy: NEWEST_FIRST });
+}
+
 // История всех долгов: что взяли и что отдали
 function listForDebts(userId) {
   return prisma.transaction.findMany({ where: { userId, debtId: { not: null } }, include: RELATIONS, orderBy: NEWEST_FIRST });
@@ -91,4 +96,4 @@ function lastId() {
   return prisma.transaction.findFirst({ orderBy: { id: 'desc' }, select: { id: true } });
 }
 
-module.exports = { RELATIONS, update, findById, listByUser, listWithoutAccount, listForDebts, firstDay, listMonths, totalsByTitle, listForAdmin, lastId };
+module.exports = { RELATIONS, update, findById, listByUser, listWithoutAccount, listIncomes, listForDebts, firstDay, listMonths, totalsByTitle, listForAdmin, lastId };

@@ -10,6 +10,7 @@ const Debt = require('../models/Debt');
 const Message = require('../models/Message');
 const { LANGUAGES, textsFor } = require('../i18n');
 const { accountsOf } = require('./accounts');
+const { earningsOf } = require('./earnings');
 const { BASE, CURRENCIES, convert, roundTo } = require('./currency');
 const { ratesOf } = require('./rates');
 const { KINDS, kindOf, nameOf, titleOf } = require('./kinds');
@@ -22,9 +23,9 @@ const h = require('./helpers');
 
 const RECENT_DAYS = 45;
 const RECENT_RECORDS = 40;
-// Отвечает он за две-три секунды. Молчит дольше — быстрее спросить заново, чем ждать; снимок читает дольше
+// Отвечает он за две-три секунды. Молчит дольше — быстрее спросить заново, чем ждать. Снимок и рассказ о себе разбирает дольше
 const PATIENCE_MS = 12000;
-const PHOTO_MS = 30000;
+const LONG_MS = 30000;
 
 // ── Действия ───────────────────────────────────────────────────
 const string = { type: 'string' };
@@ -62,7 +63,7 @@ const ACTIONS = {
   forget: { id: string },
   settings: {
     language: maybe(oneOf(Object.keys(LANGUAGES))), currency: maybe(currency), reminder_time: maybe({ type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }), reminders_on: maybe(flag),
-    name: maybe(string), voice: maybe(oneOf(Object.keys(VOICES))), freeze_percent: maybe(number),
+    name: maybe(string), voice: maybe(oneOf(Object.keys(VOICES))), freeze_percent: maybe(number), country: maybe({ type: 'string', pattern: '^[A-Z]{2}$' }),
   },
   report: { from: date, to: date, kind: maybe(kind), target: maybe(string), currency: maybe(currency) },
 };
@@ -127,7 +128,7 @@ records в data — то, что уже записано. Если за тот �
 - change_… — исправить то, что уже есть в data: заполни только то, что меняется, остальное null. «Нет, не 50, а 60» — это change_record последней записи. «На карту», «на ФОП», «на руки» после дохода без счёта (waits_for_account) — change_record с account. Если назвали новую сумму дохода, это новый record.
 - change_account balance — сколько на счёте денег сейчас, если это сказали, вместе с замороженными. change_debt done — долг простили или он закрыт без денег со счетов, due — новый срок.
 - remove — удалить. Запись или перевод — сразу, если человек сам просит удалить или отменить. Счёт, платёж, цель или долг — сначала переспроси «точно удалить?» и удаляй только после «да». Не переспрашивай только о платеже, который по ошибке лежит в debts: аренда, школа, счёт. Зашла о нём речь или он сказал, что это не долг, — сразу remove этого долга и new_payment с той же суммой и днём.
-- settings — язык программы, валюта, в которой показывать все деньги (currency), время вечернего разговора, включить или выключить его; name — как тебя теперь зовут, voice — каким голосом говорить, freeze_percent — какую часть дохода морозить под первую цель самому, 0 — не морозить.
+- settings — язык программы, валюта, в которой показывать все деньги (currency), время вечернего разговора, включить или выключить его; name — как тебя теперь зовут, voice — каким голосом говорить, freeze_percent — какую часть дохода морозить под первую цель самому, 0 — не морозить. country — где он сейчас, две буквы, только если он сам говорит, что он не там, где country в data.
 - report — человек спрашивает, сколько потратил или заработал: период, при необходимости kind или target. currency — только если просит посчитать в другой валюте. Сам не складывай: программа посчитает, и ты ответишь.
 
 СНИМОК
@@ -152,11 +153,22 @@ goals стоят по важности, первая — самая важная
 - Цель куплена — change_goal done: amount — сколько отдал, если сказал, account — откуда доплатил.
 
 ПАМЯТЬ
-memory — что ты о нём знаешь. remember — запомнить надолго: чем он зарабатывает и от кого приходят деньги (about business), кто есть кто (people), чего хочет (plans), о чём договорились и как с ним лучше (habits). Одна мысль — одна запись, коротко, в третьем лице. Дополняет то, что уже есть в memory, — дай id и весь новый текст. Траты, долги, остатки и цели не запоминай: они и так записаны. forget — если попросил забыть или это больше неправда.
-Говорит с тобой о своём деле, клиентах, семье, привычках — запоминай молча. В memory ещё нет ничего про business — спроси при случае, одной фразой, чем он зарабатывает: когда всё записано и других вопросов нет.
+memory — что ты о нём знаешь. remember — запомнить надолго. Одна запись — об одном: сначала имя или в двух словах, о чём она, двоеточие, потом всё, что известно, с числами. Его самого не называй: «делает сайты», а не «Тимур делает сайты». about:
+- income — откуда приходят деньги: само дело, каждая точка, каждый, кто платит, — отдельная запись: за что, сколько, как часто, какого числа, на какой счёт. «Азиз: ведёт ему рекламу, 400 долларов каждый месяц, пятого числа, на Visa», «Do‘kon: oyiga 15 million so‘m foyda, naqd». Доходы только здесь, в business их не пиши.
+- business — само дело, по частям: «Чем занимается: …», «Цены: …», «Расходы дела: …», «Клиенты: откуда приходят», «Что мешает: …».
+- people — кто есть кто: «Алишер: дизайнер, помогает, 200 долларов в месяц»; plans — чего хочет; habits — как с ним лучше и о чём договорились; other — остальное о нём самом.
+Дополняет то, что уже есть в memory, — дай id и весь новый текст, вторую запись о том же не заводи. Рассказывает много — запоминай всё, хоть десять записей сразу. forget — если попросил забыть или это больше неправда.
+«Азиз платит мне четыреста в месяц», «на рекламу уходит двести» — это рассказ о деле, а не деньги, которые пришли или ушли: remember, а не record. Траты, долги, остатки и цели не запоминай: они и так записаны.
+О деле, клиентах, семье, привычках запоминай молча. В memory ещё нет ничего про income — спроси при случае, одной фразой, кто ему платит: когда всё записано и других вопросов нет.
+Деньги пришли от того, кто есть в income: чего он не назвал — счёт, сумму, — возьми оттуда и скажи вслух: «Записал, Азиз, четыреста на визу».
 
 СОВЕТЫ
-Как сэкономить или заработать больше — отвечай как наставник, который знает его дело: по его же цифрам и по memory, одна-две вещи, которые можно сделать на этой неделе. Тут можно три-четыре фразы. Напомни о важном, если он о нём забыл: платёж, долг, цель. А куда вложить деньги — акции, криптовалюта, валюта — не советуй: скажи, что тут ты не советчик.
+Он хочет не только экономить, а больше зарабатывать. Его дело — в memory, а earned — кто, сколько и когда платил ему за полгода: total в shown_in, months — в скольких месяцах. Советуй как наставник, который сам вёл такое дело:
+- По его числам: кто приносит больше всех, кто давно не платил, где он берёт дёшево, что съедает доход, не держится ли всё на одном человеке.
+- Конкретно: кому, что предложить, за сколько и когда. «Азиз третий месяц платит четыреста за рекламу. Предложи ему ещё и сайт, долларов за шестьсот, прямо сегодня напиши». А «ищи новых клиентов», «развивай бренд» — это не совет.
+- Одна-две вещи, которые можно сделать на этой неделе, три-четыре фразы. Не хватает знания о деле, чтобы сказать дельное, — спроси об одном.
+Так отвечай, когда он спрашивает, как заработать или сэкономить. Сам — изредка и к месту: пришли деньги по делу или он заговорил о клиенте, всё записано, и ты видишь, на чём тут заработать ещё, — добавь одну фразу. В dialog уже есть твой совет — не добавляй.
+Напомни о важном, если он о нём забыл: платёж, долг, цель. А куда вложить деньги — акции, криптовалюта, валюта — не советуй: скажи, что тут ты не советчик.
 
 SAY — твои слова, всегда, хотя бы «Окей».
 - Записал деньги — назови их в двух-трёх словах, чтобы он услышал, если ты ослышался: «Записал, бензин двести». Валюту, которую он сам не назвал, скажи обязательно: «четыреста лир». Много всего — скажи, сколько их, а суммы не складывай.
@@ -204,9 +216,10 @@ function daysOf(today, t) {
 async function dataOf(user, t) {
   const today = h.todayStr(user.timezone);
   const recent = { from: h.addDays(today, -RECENT_DAYS), to: today };
-  const [accounts, rates, categories, payments, outlook, debts, records, transfers, waiting, facts] = await Promise.all([
+  const [accounts, rates, categories, payments, outlook, debts, records, transfers, waiting, facts, earned] = await Promise.all([
     accountsOf(user), ratesOf(), Category.listFor(user.id), Payment.listActive(user.id), outlookOf(user), Debt.listOpen(user.id),
     Transaction.listByUser(user.id, recent), Transfer.listByUser(user.id, recent), Transaction.listWithoutAccount(user.id), Fact.listByUser(user.id),
+    earningsOf(user, t),
   ]);
   const place = placeOf(user);
   return {
@@ -215,6 +228,7 @@ async function dataOf(user, t) {
     prices_in: place.currency || usualOf(records),
     days: daysOf(today, t),
     memory: facts.map(({ id, about, text }) => ({ id: refTo('fact', id), about, text })),
+    earned,
     accounts: accounts.map(({ id, title, kind: type, digits, currency: code, balance, frozen, isMain }) => compact({ id: refTo('account', id), title, kind: type, digits, currency: code, balance, frozen, main: isMain })),
     all_money: Object.fromEntries(Object.keys(CURRENCIES).map((code) => [code, roundTo(accounts.reduce((sum, { balance, currency: own }) => sum + convert(balance, own, code, rates), 0), code)])),
     shown_in: user.currency,
@@ -250,20 +264,26 @@ async function dialogOf(user, { hours = DIALOG_HOURS, before } = {}) {
 }
 
 // ── Понять и ответить ──────────────────────────────────────────
-const messageOf = (data, text, also) => `data:\n${JSON.stringify(data)}\n\nЧеловек говорит:\n${text}${also && also !== text ? `\n\nВторой вариант той же фразы:\n${also}` : ''}`;
+const messageOf = (data, text, { also, topic } = {}) => `data:\n${JSON.stringify(data)}\n\nЧеловек говорит:\n${text}${also && also !== text ? `\n\nВторой вариант той же фразы:\n${also}` : ''}${topic ? `\n\n${TOPICS[topic]}` : ''}`;
+
+// О чём он сейчас рассказывает. profile — открыл профиль, чтобы помощник знал его и его дело
+const TOPICS = {
+  profile: 'Сейчас он рассказывает о себе и своём деле, чтобы ты знал его до мелочей и помогал больше зарабатывать. Запомни через remember всё, что он сказал, ничего не потеряй: имена, суммы, сроки, счета. В say — один вопрос, самый важный из того, чего ты ещё не знаешь. По порядку: кто ещё ему платит; по каждому — за что, сколько, как часто, когда и на какой счёт; сколько уходит на само дело и на что; откуда приходят клиенты и что мешает взять больше; сколько он хочет зарабатывать. Спрашивай о конкретном, с именами: «А Азиз каждый месяц платит или за проект?» Прошлый вопрос остался без ответа — спроси о другом, а не о том же ещё раз. Валюту не назвал — возьми ту, в которой это похоже на правду: «пятнадцать миллионов в месяц» — сумы, «от пятисот до двух тысяч за проект» — доллары. Не понять и так — спроси. Всё это уже есть — скажи, что теперь всё понятно, и дай первый совет, как ему заработать больше.',
+};
 
 // Снимок бывает и без слов
 const SILENT = '(прислал снимок без слов: ответь на том языке, на котором вы говорите)';
 
 // how — как прозвучит ответ: voice, live или text. also — как ту же фразу расслышала живая линия: два распознавания редко ошибаются в одном слове.
+// topic — о чём он рассказывает, см. TOPICS.
 // photo — снимок в виде data:image/jpeg;base64,… before — номер этого сообщения в разговоре
 // Вернёт { actions, say, seen, matters, next }: seen — что на снимке, next — продолжить тот же разговор, когда станет известно, что получилось
-async function understand(user, text, { how = 'text', also, photo, before, ...options } = {}) {
+async function understand(user, text, { how = 'text', also, topic, photo, before, ...options } = {}) {
   const data = { how, ...(await dataOf(user, textsFor(user.language))), dialog: await dialogOf(user, { before }) };
   const rules = rulesOf(user);
-  const message = messageOf(data, text || SILENT, also);
+  const message = messageOf(data, text || SILENT, { also, topic });
   const schema = (photo && SHOWN) || (how === 'live' && LIVE) || SCHEMA;
-  const { actions, say, seen, matters } = await openai.ask(rules, message, schema, { isUrgent: true, photo, timeout: photo ? PHOTO_MS : PATIENCE_MS, ...options });
+  const { actions, say, seen, matters } = await openai.ask(rules, message, schema, { isUrgent: true, photo, timeout: photo || topic ? LONG_MS : PATIENCE_MS, ...options });
   // Сколько потрачено, чего не вышло, сколько заморожено — это знает только программа, поэтому об этом говорим вторым разом
   const next = async (result) => {
     const done = `Ты хотел сказать: «${say}»\nПрограмма всё выполнила, вот что получилось:\n${JSON.stringify(result)}\n\nСкажи ему это коротко, своими словами и на том же языке, числа возьми отсюда и не меняй. reports — то, о чём он спросил. problems — чего не вышло. frozen_now — столько из этих денег ты сразу заморозил под цель.`;
@@ -276,20 +296,23 @@ async function understand(user, text, { how = 'text', also, photo, before, ...op
 const OCCASIONS = {
   evening: 'Вечер. Он пока ничего не сказал: ты сам присылаешь ему голосовое. Позови его заняться финансами и спроси, сколько сегодня ушло, как друг, который заглянул на минуту: «Ну что, брат, займёмся деньгами? Сколько сегодня спустил?», «Qani, brat, bugun qancha ketdi?» В dialog видно, как ты начинал раньше: начни по-другому. Сегодня уже что-то записано — назови это по-человечески, «бензин вижу», и спроси, что ещё. Сегодня срок платежа или долга, или он просрочен — напомни об одном, самом важном. Две короткие фразы.',
   live: 'Он только что позвал тебя поговорить вслух и пока молчит. Отзовись первым, одной или двумя совсем короткими фразами, как друг, которому позвонили: «О, брат, привет! Ну что, сколько сегодня спустил?», «Ha, brat, eshitaman. Bugun nima bo‘ldi?» Сегодня срок платежа или долга, или он просрочен, а в dialog ты об этом ещё не говорил — вместо вопроса напомни об одном, самом важном. Сегодня уже что-то записано — спроси, что ещё. minutes_since_talk — сколько минут назад вы говорили: меньше тридцати — не здоровайся, просто отзовись: «Да, слушаю», «Ага, что ещё?» В dialog видно, как ты начинал раньше: начни по-другому.',
-  week: 'Начало недели. Он пока ничего не сказал: ты сам рассказываешь ему голосом, как прошла прошлая неделя. week — она, week_before — неделя перед ней, числа бери только отсюда. Сначала главное: сколько пришло, сколько ушло, в плюсе он или в минусе и насколько (left), на что ушло больше всего, стало лучше или хуже, чем неделей раньше. Потом совет, как сэкономить: одна трата, которую видно по этим числам, и сколько останется, если её урезать. Потом совет, как заработать больше: одна вещь для его дела, которую можно сделать на этой неделе. Не знаешь по memory, чем он зарабатывает, — вместо этого совета спроси. В конце одной фразой — сколько осталось до первой цели. Всего шесть-семь коротких фраз, как другу за чаем, а не как в отчёте.',
+  profile: 'Он открыл свой профиль и позвал тебя, чтобы рассказать о себе и своём деле. Отзовись первым, одной или двумя короткими фразами, как друг, которому это правда интересно. В memory почти ничего нет — попроси рассказать сразу всё: чем он зарабатывает, кто ему платит, сколько и когда. Уже многое знаешь — спроси об одном, самом важном из того, чего ещё не знаешь.',
+  idea: 'Он пока ничего не сказал: ты сам присылаешь ему голосовое с одной мыслью, как заработать больше. months — его последние три месяца. Посмотри на них, на earned и на его дело в memory и выбери одно, самое денежное из того, что можно сделать за пару дней. Скажи, что ты заметил в числах, что предлагаешь — кому, что и за сколько — и сколько это примерно даст. В dialog видно, что ты советовал раньше: предложи другое. Четыре-пять коротких фраз, как другу за чаем.',
+  week: 'Начало недели. Он пока ничего не сказал: ты сам рассказываешь ему голосом, как прошла прошлая неделя. week — она, week_before — неделя перед ней, числа бери только отсюда. Сначала главное: сколько пришло, сколько ушло, в плюсе он или в минусе и насколько (left), на что ушло больше всего, стало лучше или хуже, чем неделей раньше. Потом совет, как сэкономить: одна трата, которую видно по этим числам, и сколько останется, если её урезать. Урезать нечего или выйдет мелочь — так и скажи, что тратит он разумно. Потом совет, как заработать больше: одна вещь для его дела, которую можно сделать на этой неделе. Не знаешь по memory, чем он зарабатывает, — вместо этого совета спроси. В конце одной фразой — сколько осталось до первой цели. Всего шесть-семь коротких фраз, как другу за чаем, а не как в отчёте.',
 };
 
-async function begin(user, occasion, { facts = {}, ...options } = {}) {
-  const data = { how: 'voice', ...(await dataOf(user, textsFor(user.language))), dialog: await dialogOf(user, { hours: 72 }), ...facts };
+async function begin(user, occasion, { facts = {}, hours = 72, ...options } = {}) {
+  const data = { how: 'voice', ...(await dataOf(user, textsFor(user.language))), dialog: await dialogOf(user, { hours }), ...facts };
   return (await openai.ask(rulesOf(user), `data:\n${JSON.stringify(data)}\n\n${OCCASIONS[occasion]}`, SAY, options)).say;
 }
 
 // Подсказка для распознавания: о чём речь и как пишутся имена, которые человек уже завёл
 async function hear(user, audio, options) {
-  const [debts, ...lists] = await Promise.all([Debt.listOpen(user.id), accountsOf(user), Payment.listActive(user.id), Goal.listByUser(user.id)]);
-  const names = [...new Set([...lists, debts.mine, debts.lent].flat().map(({ title }) => title))].slice(0, 40);
+  const [debts, facts, ...lists] = await Promise.all([Debt.listOpen(user.id), Fact.listByUser(user.id), accountsOf(user), Payment.listActive(user.id), Goal.listByUser(user.id)]);
+  const payers = facts.filter(({ about }) => about === 'income').map(({ text }) => text.split(':')[0]).filter((name) => name.length <= 30);
+  const names = [...new Set([...[...lists, debts.mine, debts.lent].flat().map(({ title }) => title), ...payers])].slice(0, 50);
   const prompt = `Разговор о личных деньгах: доходы, расходы, карты, долги. Говорят по-узбекски (латиницей), по-русски или вперемешку. Заплатил четыреста лир с карты Visa, снял двести долларов, ну, короче, пришло пять тысяч гривен. O'zbekcha yoki ruscha gapiriladi: bugun ming so'm, million so'm, to'rt yuz lira, yuz dollar sarfladim, ishlab topdim.${names.length ? ` Названия и имена: ${names.join(', ')}.` : ''}`;
   return openai.transcribe(audio, { prompt, ...options });
 }
 
-module.exports = { LETTERS, SCHEMA, SAY, rulesOf, dataOf, messageOf, understand, begin, hear };
+module.exports = { LETTERS, SCHEMA, SAY, TOPICS, rulesOf, dataOf, messageOf, understand, begin, hear };

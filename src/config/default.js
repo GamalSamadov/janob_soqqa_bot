@@ -52,5 +52,6 @@ module.exports = {
   ngrokApiUrl: 'http://127.0.0.1:4040/api/tunnels',
   // Утром бот напоминает о платежах и присылает отчёты; поздно вечером первым не пишет
   morningTime: '10:00',
+  ideaTime: '13:00',
   quietTime: '22:00',
 };

@@ -219,6 +219,31 @@ export default {
   eveningHint: 'Bot qancha topganingiz va sarflaganingizni o‘zi so‘raydi',
   eveningTime: 'Soat nechada',
 
+  // ── Профиль ──
+  profile: 'Profil',
+  profileAbout: 'Ishingiz, pul qayerdan kelishi, qayerdasiz',
+  profileIntro: (name) => `Mikrofonni bosing va bir marta hammasini do‘stingizga aytgandek aytib bering: nimadan pul topasiz, kim to‘laydi, qancha va qachon, ishning o‘ziga qancha ketadi, nima xohlaysiz. ${name} o‘zi joy-joyiga qo‘yadi va ko‘proq ishlab topish yo‘lini aytib turadi.`,
+  profileMore: (name) => `Nimadir o‘zgardimi yoki aytish esdan chiqdimi? Aytib bering, ${name} o‘zi to‘g‘rilaydi.`,
+  profileHint: 'Yoki yozing…',
+  sorting: 'Joy-joyiga qo‘yyapman…',
+  place: 'Hozir qayerdasiz',
+  noPlace: 'Ko‘rinmayapti',
+  byPhone: (name) => `Telefon bo‘yicha: ${name}`,
+  // где он сейчас, такими деньгами и платит
+  pricesIn: {
+    UZS: 'Valyutasi aytilmagan xaridni so‘mda hisoblaydi', USD: 'Valyutasi aytilmagan xaridni dollarda hisoblaydi', EUR: 'Valyutasi aytilmagan xaridni yevroda hisoblaydi',
+    UAH: 'Valyutasi aytilmagan xaridni grivnada hisoblaydi', RUB: 'Valyutasi aytilmagan xaridni rublda hisoblaydi', TRY: 'Valyutasi aytilmagan xaridni lirada hisoblaydi',
+  },
+  about: {
+    income: { title: 'Pul qayerdan keladi', hint: 'Kim to‘laydi, nima uchun, qancha, qachon va qaysi kartaga' },
+    business: { title: 'Ishim', hint: 'Nima bilan shug‘ullanasiz, kimga va qanchadan sotasiz, ishga qancha ketadi, nima xalaqit beradi' },
+    plans: { title: 'Rejalar', hint: 'Qancha ishlab topmoqchisiz va nimani o‘zgartirmoqchisiz' },
+    self: { title: 'O‘zim haqimda', hint: 'Oila, odatlar, kim kimligi' },
+    edit: 'Tuzatish',
+  },
+  forget: 'Unutish',
+  forgetSure: 'Unutish uchun yana bir marta bosing',
+
   // ── Помощник ──
   assistant: 'Yordamchi',
   assistantOff: 'Ulanmagan',
@@ -227,9 +252,7 @@ export default {
   voices: { male: 'Erkak', female: 'Ayol' },
   freezePercent: 'Daromadning qanchasini maqsadlar uchun muzlatsin',
   noFreeze: 'Hech qancha',
-  memory: 'Nimalarni eslab qolgan',
-  memoryEmpty: 'Hozircha hech narsa. Nimadan pul topishingizni va kim kimligini unga aytib bering.',
-  forget: 'Unutish',
+  memory: 'Siz haqingizda nimalarni biladi',
   livePrice: 'Jonli suhbatning bir daqiqasi taxminan 5 sent turadi. Bir daqiqa jim tursangiz, o‘zi tugaydi.',
   assistantAbout: 'Qancha topganingiz va sarflaganingizni unga ovozda ayting, u hammasini yozib, hisoblab, eslatib va maslahat berib turadi. Buning uchun unga OpenAI’ning sun’iy intellekti kerak. U pullik: kuniga beshta qisqa ovozli xabar oyiga bir dollardan kamga tushadi.',
   keySteps: {

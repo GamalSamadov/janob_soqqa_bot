@@ -56,7 +56,8 @@ function addCheckin(user, day, extra = {}) {
 }
 
 const OPEN_DEBTS = { closedAt: null, due: { not: null } };
-const WITH_DUES = { payments: { where: { isActive: true } }, debts: { where: OPEN_DEBTS } };
+// facts — знает ли помощник, чем человек зарабатывает
+const WITH_DUES = { payments: { where: { isActive: true } }, debts: { where: OPEN_DEBTS }, facts: { where: { about: { in: ['income', 'business'] } }, take: 1 } };
 
 // Все, кому бот может написать сам: вечерний вопрос, отчёты, платежи или долги
 function listForScheduler() {

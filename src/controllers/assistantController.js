@@ -4,7 +4,7 @@ const { InputFile } = require('grammy');
 const config = require('../config/default');
 const bot = require('../core/bot');
 const { hear } = require('../core/assistant');
-const { callEvening, callWeek } = require('../core/calls');
+const { callEvening, callIdea, callWeek } = require('../core/calls');
 const { InputError } = require('../core/input');
 const { HTML, appButton, e, keyboard, plain, reportText, savedMessage } = require('../core/messages');
 const { AiError, speak } = require('../core/openai');
@@ -154,5 +154,6 @@ async function open(user, call, options) {
 
 const openEvening = (user, extra) => open(user, () => callEvening(user), { extra });
 const openWeek = (user, from, to, rest) => open(user, () => callWeek(user, from, to), { rest });
+const openIdea = (user) => open(user, () => callIdea(user));
 
-module.exports = { canTalk, onText, onVoice, onPhoto, openEvening, openWeek };
+module.exports = { canTalk, onText, onVoice, onPhoto, openEvening, openWeek, openIdea };

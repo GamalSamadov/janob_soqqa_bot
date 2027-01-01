@@ -24,6 +24,9 @@ model User {
   username          String?
   phone             String?
   timezone          String        @default("Asia/Tashkent")
+  // Где он сейчас, если по телефону этого не видно (src/core/places.js). Верно, пока телефон показывает тот же пояс countryZone
+  country           String?
+  countryZone       String?
   language          String        @default("ru") // ru | uz, см. src/i18n
   currency          String        @default("UZS") // в ней показываем общие суммы: остаток, доход, расход
   // Голосовые разбирает платный ИИ, поэтому они только для владельца
@@ -35,6 +38,7 @@ model User {
   lastReminderDate  String?
   lastWeeklyReport  String?
   lastMonthlyReport String?
+  lastIdea          String? // когда помощник сам советовал, как заработать больше
   // Помощник (src/core/assistant.js): как его зовут, каким голосом говорит и какую часть дохода сам замораживает под цели
   assistantName     String? // null — как бота
   assistantVoice    String        @default("male") // male | female

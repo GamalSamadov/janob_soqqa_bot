@@ -509,6 +509,11 @@ async function sendWeeklyReport(user) {
   if (text && !(await assistant.openWeek(user, from, to, text))) await send(user, text);
 }
 
+// Как заработать больше, знает только ИИ: без него молчим
+async function sendIdea(user) {
+  await assistant.openIdea(user);
+}
+
 async function sendMonthlyReport(user) {
   const t = textsFor(user.language);
   const from = h.prevMonthStart(h.todayStr(user.timezone));
@@ -531,5 +536,6 @@ module.exports = {
   sendDueReminder,
   sendDailyQuestion,
   sendWeeklyReport,
+  sendIdea,
   sendMonthlyReport,
 };

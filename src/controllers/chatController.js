@@ -2,7 +2,7 @@
 // поэтому здесь видно и то, что сказано боту
 const Message = require('../models/Message');
 const User = require('../models/User');
-const { hear } = require('../core/assistant');
+const { TOPICS, hear } = require('../core/assistant');
 const { greet } = require('../core/calls');
 const { InputError } = require('../core/input');
 const { openLine, notePhone } = require('../core/live');
@@ -35,9 +35,10 @@ async function hearWords({ user, body }, res) {
 }
 
 const textOf = (value) => String(value || '').trim().slice(0, MAX_TEXT);
+const topicOf = (body) => (Object.hasOwn(TOPICS, String(body?.topic)) ? body.topic : undefined);
 
 // photo — снимок целиком, его увидит ИИ. preview — уменьшенный, он останется в ленте. hello — чем помощник начал живой разговор,
-// also — как эти же слова расслышала OpenAI на живой линии
+// also — как эти же слова расслышала OpenAI на живой линии, topic — о чём он рассказывает
 async function send(req) {
   const { user, body } = req;
   const text = textOf(body.text);
@@ -45,7 +46,7 @@ async function send(req) {
   if (!text && !photo) throw new InputError('notHeard');
   const [spoken, aloud, live] = [body.spoken, body.aloud, body.live].map(Boolean);
   const [hello, also] = live ? [body.hello, body.also].map(textOf) : [];
-  const turn = await inTurn(user, () => talk(user, { text, also, hello, spoken, aloud, live, photo, source: spoken ? 'voice' : 'app' }));
+  const turn = await inTurn(user, () => talk(user, { text, also, topic: topicOf(body), hello, spoken, aloud, live, photo, source: spoken ? 'voice' : 'app' }));
   // словами можно поменять имя, язык и валюту: экран должен прийти уже с ними
   req.user = turn.user;
   return { messages: [turn.opening, turn.heard, turn.answer].filter(Boolean).map(shape), matters: turn.matters };
@@ -71,8 +72,8 @@ async function startLive({ user, body }, res) {
 }
 
 // Первые слова по делу: что сегодня за день и что уже записано
-async function sayHello({ user }, res) {
-  res.json({ hello: await greet(user) });
+async function sayHello({ user, body }, res) {
+  res.json({ hello: await greet(user, topicOf(body)) });
 }
 
 // Телефон рассказывает, соединилось ли и что слышно: без этого не понять, почему у человека тишина

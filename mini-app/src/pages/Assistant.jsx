@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { ArrowUpRight, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight } from 'lucide-react';
 import { useApp } from '../context';
 import { t } from '../i18n';
 import { openLink } from '../telegram';
-import { Choice, DeleteButton, Field, Header, RoundButton, Submit } from '../ui';
+import { Choice, DeleteButton, Field, Header, Submit } from '../ui';
 
 const STEPS = {
   topUp: 'https://platform.openai.com/settings/organization/billing/overview',
@@ -54,21 +54,14 @@ function Connect() {
 
 // Всё это можно поменять и в разговоре: «теперь тебя зовут…», «говори женским голосом», «не замораживай сам»
 function Connected() {
-  const { state: { voice, settings, memory }, change } = useApp();
+  const { state: { voice, settings }, change, open } = useApp();
   return (
     <>
       <Character key={JSON.stringify(settings)} settings={settings} />
-      <h2>{t.memory}</h2>
-      {memory.length > 0 ? (
-        <section className="card">
-          {memory.map(({ id, text }) => (
-            <div key={id} className="row">
-              <span className="fact">{text}</span>
-              <RoundButton Icon={X} label={t.forget} onClick={() => change('DELETE', `/memory/${id}`)} />
-            </div>
-          ))}
-        </section>
-      ) : <p className="hint">{t.memoryEmpty}</p>}
+      <button type="button" className="toggle" onClick={() => open('profile')}>
+        <span>{t.memory}<small>{t.profileAbout}</small></span>
+        <ArrowRight size={20} />
+      </button>
       <p className="hint">{t.livePrice}</p>
       <p className="hint">{t.privacy}</p>
       {!voice.fixed && <DeleteButton label={t.disconnect} sure={t.disconnectSure} onDelete={() => change('DELETE', '/voice')} />}

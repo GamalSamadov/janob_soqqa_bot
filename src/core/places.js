@@ -19,10 +19,24 @@ function countryOf(timezone) {
   return countries.get(new Intl.DateTimeFormat('en', { timeZone: timezone }).resolvedOptions().timeZone) || null;
 }
 
+const regions = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' });
+const isCountry = (code) => /^[A-Z]{2}$/.test(code) && code !== 'ZZ' && Boolean(regions.of(code)); // ZZ — неизвестная
+
+// phone — страна по телефону. country — где он на самом деле: мог назвать и сам, но переехал — снова верим телефону.
 // currency — null, если у этой страны свои деньги, а счетов в них у нас не бывает
-function placeOf({ timezone }) {
-  const country = countryOf(timezone);
-  return { country, currency: MONEY[country] || null };
+function placeOf({ timezone, country: named, countryZone }) {
+  const phone = countryOf(timezone);
+  const country = named && countryZone === timezone ? named : phone;
+  return { phone, country, currency: MONEY[country] || null };
 }
 
-module.exports = { placeOf };
+// Место для профиля и страны, из которых его выбирают: те, чьи деньги бот знает, и та, где телефон. Названия — на языке человека
+function profileOf(user) {
+  const names = new Intl.DisplayNames([user.language], { type: 'region' });
+  const place = placeOf(user);
+  const codes = [...new Set([...Object.keys(MONEY), place.phone, place.country])].filter(Boolean);
+  const countries = codes.map((id) => ({ id, name: names.of(id) })).sort((a, b) => a.name.localeCompare(b.name, user.language));
+  return { ...place, countries };
+}
+
+module.exports = { isCountry, placeOf, profileOf };

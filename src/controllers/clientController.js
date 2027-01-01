@@ -1,7 +1,7 @@
 const accounts = require('../core/accounts');
 const debts = require('../core/debts');
 const ledger = require('../core/ledger');
-const { forget } = require('../core/memory');
+const { correct, forget } = require('../core/memory');
 const openai = require('../core/openai');
 const plans = require('../core/plans');
 const { saveSettings } = require('../core/settings');
@@ -165,6 +165,10 @@ async function updateSettings(req) {
 }
 
 // ── Помощник ───────────────────────────────────────────────────
+async function correctFact({ user, params, body }) {
+  await correct(user, params.id, body.text);
+}
+
 async function forgetFact({ user, params }) {
   await forget(user, params.id);
 }
@@ -209,6 +213,7 @@ module.exports = {
   closeDebt,
   reopenDebt,
   updateSettings,
+  correctFact,
   forgetFact,
   connectVoice,
   disconnectVoice,

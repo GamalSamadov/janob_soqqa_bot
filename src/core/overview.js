@@ -12,6 +12,7 @@ const { roundTo, worthOf } = require('./currency');
 const { ratesOf } = require('./rates');
 const { outlookOf } = require('./outlook');
 const { nameOf: assistantNameOf } = require('./persona');
+const { profileOf } = require('./places');
 const { isFrozen, kindOf, nameOf, titleOf, sumByKind } = require('./kinds');
 const h = require('./helpers');
 
@@ -111,7 +112,8 @@ async function stateOf(user, period = {}) {
       language: user.language, currency: user.currency, reminderTime: user.reminderTime, remindersOn: user.remindersOn,
       assistantName: assistantNameOf(user), assistantVoice: user.assistantVoice, freezePercent: user.freezePercent,
     },
-    memory: facts.map(({ id, text }) => ({ id, text })),
+    memory: facts.map(({ id, about, text }) => ({ id, about, text })),
+    place: profileOf(user),
   };
 }
 

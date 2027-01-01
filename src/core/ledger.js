@@ -339,4 +339,4 @@ function reopenGoal(user, id) {
   });
 }
 
-module.exports = { record, recordAll, replace, remove, moveTo, settleDebt, pay, settleAuto, release, completeGoal, reopenGoal };
+module.exports = { PAID, record, recordAll, replace, remove, moveTo, settleDebt, pay, settleAuto, release, completeGoal, reopenGoal };

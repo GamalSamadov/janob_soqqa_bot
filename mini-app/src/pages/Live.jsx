@@ -14,8 +14,9 @@ const SOUND_MS = 300;
 const BACKGROUND = '#2b2e29'; // верх экрана
 
 // Живой разговор: во весь экран кольцо, которое слышит обоих. Всё сказанное остаётся в чате, он открыт под этим экраном.
-// sound — звук, открытый тем же нажатием, что и экран. Из бота сюда попадают без нажатия: если телефон звук не дал, просим нажать
-export default function Live({ sound }) {
+// sound — звук, открытый тем же нажатием, что и экран. Из бота сюда попадают без нажатия: если телефон звук не дал, просим нажать.
+// topic — о чём позвали поговорить: profile — о нём самом и его деле
+export default function Live({ sound, topic }) {
   const { state: { voice, settings }, back, notify } = useApp();
   const talk = useTalk();
   const call = useRef(null);
@@ -30,6 +31,7 @@ export default function Live({ sound }) {
       const started = await startCall({
         sound: opened,
         talk,
+        topic,
         gender: settings.assistantVoice,
         onDone: ({ messages }) => {
           const lines = messages.at(-1).receipt.flatMap((part) => part.lines);

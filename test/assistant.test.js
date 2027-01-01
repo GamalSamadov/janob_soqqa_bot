@@ -455,8 +455,50 @@ test('память и имя: запоминает молча, поправля�
   // то же в настройках приложения
   state = (await me.patch('/settings', { assistantName: ' ', assistantVoice: 'robot', freezePercent: 250 })).body;
   assert.deepEqual([state.settings.assistantName, state.settings.assistantVoice, state.settings.freezePercent], ['Janob Soqqa', 'female', 100]);
-  assert.deepEqual((await me.del(`/memory/${state.memory[0].id}`)).body.memory, []);
-  assert.equal((await me.del('/memory/1')).status, 404);
+  // и в профиле: поправить, стереть, забыть
+  const [{ id }] = state.memory;
+  assert.deepEqual((await me.put(`/memory/${id}`, { text: ' Делает  сайты: от 500 $ ' })).body.memory, [{ id, about: 'business', text: 'Делает сайты: от 500 $' }]);
+  assert.equal((await person().put(`/memory/${id}`, { text: 'чужое' })).status, 404);
+  assert.deepEqual((await me.put(`/memory/${id}`, { text: ' ' })).body.memory, []);
+  assert.deepEqual([(await me.del(`/memory/${id}`)).status, (await me.put(`/memory/${id}`, { text: 'снова' })).status], [404, 404]);
+});
+
+test('профиль: рассказывает о деле, помощник запоминает и спрашивает дальше, а потом сам советует', async () => {
+  const me = await owner({ title: 'Visa', currency: 'USD', balance: 1000 });
+  await me.patch('/settings', { currency: 'USD' });
+  for (const [amount, note, ago] of [[500, 'сайт', 3], [300, 'сайт', 40], [200, '', 5]]) await me.post('/records', { kind: 'income', title: 'Нодира', amount, currency: 'USD', note, date: h.addDays(today, -ago) });
+  let seen;
+  brain = (data, text) => {
+    seen = { data, text };
+    return { actions: [act('remember', { about: 'income', text: 'Нодира: сайт, 300 долларов в месяц, на Visa' })], say: 'А какого числа она платит?', matters: false };
+  };
+  const { memory, messages } = (await me.post('/chat', { text: 'Нодира платит мне триста в месяц', topic: 'profile', live: true })).body;
+  assert.deepEqual([memory.map(({ about, text }) => [about, text]), messages.at(-1).text], [[['income', 'Нодира: сайт, 300 долларов в месяц, на Visa']], 'А какого числа она платит?']);
+  assert.match(seen.text, /^Нодира платит мне триста в месяц\n\nСейчас он рассказывает о себе/);
+  // кто и сколько платил: вместе с заметкой, сначала главный
+  assert.deepEqual(seen.data.earned.map(({ who, times, total, months }) => [who, times, total, months]), [['Нодира, сайт', 2, 800, 2], ['Нодира', 1, 200, 1]]);
+  // вопрос о деле голос должен задать, даже если модель решила, что это болтовня
+  const live = { text: 'пятого', live: true };
+  assert.deepEqual([(await me.post('/chat', { ...live, topic: 'profile' })).body.matters, (await me.post('/chat', { ...live, topic: 'constructor' })).body.matters], [true, false]);
+  await me.post('/live/hello', { topic: 'profile' });
+  assert.match(JSON.parse(asked.at(-1).body).input[1].content, /Он открыл свой профиль/);
+
+  const { sendIdea } = require('../src/controllers/botController');
+  brain = (data) => {
+    seen = { data };
+    return { say: 'Предложи Нодире ещё и бота' };
+  };
+  telegram.sent = [];
+  asked = [];
+  await sendIdea(await me.row());
+  assert.deepEqual(telegram.sent.map(({ method, payload }) => [method, payload.caption]), [['sendVoice', 'Предложи Нодире ещё и бота']]);
+  assert.deepEqual([seen.data.months.length, seen.data.months[0].income], [3, [3, 5].filter((ago) => h.addDays(today, -ago) >= h.monthStart(today)).reduce((sum, ago) => sum + { 3: 500, 5: 200 }[ago], 0)]);
+  assert.match(JSON.parse(asked[0].body).model, /terra/);
+  // ИИ не ответил — молчим: сказать нечего
+  telegram.sent = [];
+  refusal = { status: 500 };
+  await sendIdea(await me.row());
+  assert.deepEqual(telegram.sent, []);
 });
 
 test('вопрос, снимок, непонятное и сбой', async () => {

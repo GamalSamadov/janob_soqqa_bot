@@ -7,7 +7,7 @@ const h = require('../src/core/helpers');
 const { classifyAll, isBorrowing, isLending } = require('../src/core/classify');
 const { dueTasks } = require('../src/core/scheduler');
 const { convert } = require('../src/core/currency');
-const { placeOf } = require('../src/core/places');
+const { isCountry, placeOf, profileOf } = require('../src/core/places');
 const { sign } = require('../src/core/s3');
 
 // Сравниваем только перечисленные поля
@@ -32,6 +32,13 @@ test('где человек: страна и её деньги по часово
   assert.deepEqual(places.map(({ country, currency }) => [country, currency]), [
     ['TR', 'TRY'], ['UZ', 'UZS'], ['UA', 'UAH'], ['UA', 'UAH'], ['DE', 'EUR'], ['US', 'USD'], ['AE', null], [null, null],
   ]);
+  // сам сказал, где он: верно, пока телефон не переедет в другой пояс
+  const named = { country: 'UZ', countryZone: 'Europe/Istanbul' };
+  assert.deepEqual(placeOf({ timezone: 'Europe/Istanbul', ...named }), { phone: 'TR', country: 'UZ', currency: 'UZS' });
+  assert.deepEqual(placeOf({ timezone: 'Europe/Berlin', ...named }), { phone: 'DE', country: 'DE', currency: 'EUR' });
+  assert.deepEqual(['TR', 'AE', 'ZZ', 'QX', 'tr', '', null].map(isCountry), [true, true, false, false, false, false, false]);
+  const { countries } = profileOf({ timezone: 'Asia/Dubai', language: 'uz' });
+  assert.deepEqual(countries.filter(({ id }) => ['TR', 'AE'].includes(id)), [{ id: 'AE', name: 'Birlashgan Arab Amirliklari' }, { id: 'TR', name: 'Turkiya' }]);
 });
 
 test('деньги: у каждой валюты свои копейки', () => {
@@ -187,7 +194,7 @@ test('доход и расход: по знаку, по словам, по во�
 const at = (time) => new Date(`${time}+05:00`);
 const user = (fields) => ({
   timezone: 'Asia/Tashkent', reminderTime: '20:00', remindersOn: true, lastReminderDate: null,
-  lastWeeklyReport: '2026-12-28', lastMonthlyReport: '2026-12-01', payments: [], debts: [], ...fields,
+  lastWeeklyReport: '2026-12-28', lastMonthlyReport: '2026-12-01', lastIdea: null, payments: [], debts: [], facts: [], ...fields,
 });
 
 test('вечерний вопрос: в своё время, раз в день, только если включён', () => {
@@ -217,6 +224,13 @@ test('долги: напоминаем в те же дни, что и о пла�
   assert.equal(remind({ due: '2026-12-31' }), true);
   assert.equal(remind({ due: '2026-12-20', remindedOn: '2026-12-30' }), false);
   assert.equal(remind({ due: '2026-12-30' }, '2026-12-30T22:00'), false);
+});
+
+test('как заработать больше: по четвергам днём, если известно, чем он зарабатывает', () => {
+  const idea = (fields, time = '2026-12-31T13:00') => dueTasks(user({ facts: [{ id: 1 }], ...fields }), at(time)).idea;
+  assert.equal(idea({}), true);
+  assert.deepEqual(['2026-12-31T12:59', '2026-12-31T22:00', '2026-12-30T13:00'].map((time) => idea({}, time)), [false, false, false]);
+  assert.deepEqual([{ facts: [] }, { lastIdea: '2026-12-31' }, { remindersOn: false }].map((fields) => idea(fields)), [false, false, false]);
 });
 
 test('автосписание записываем в день срока', () => {

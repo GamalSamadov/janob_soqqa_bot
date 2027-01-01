@@ -46,6 +46,7 @@ router.post('/debts/:id/done', reply(client.closeDebt));
 router.post('/debts/:id/reopen', reply(client.reopenDebt));
 
 router.patch('/settings', reply(client.updateSettings));
+router.put('/memory/:id', reply(client.correctFact));
 router.delete('/memory/:id', reply(client.forgetFact));
 router.post('/voice', reply(client.connectVoice));
 router.delete('/voice', reply(client.disconnectVoice));

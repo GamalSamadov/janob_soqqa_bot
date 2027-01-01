@@ -17,9 +17,9 @@ const MOST_LINES = 3; // линия пропадает раз за разом �
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const wordsOf = (text) => text.toLowerCase().match(/[\p{L}\d]+/gu) || [];
 
-// sound — звук, открытый нажатием. talk — действия чата. gender — каким голосом говорить. onDone(ответ) — фраза разобрана,
+// sound — звук, открытый нажатием. talk — действия чата. topic — о чём позвали поговорить. gender — каким голосом говорить. onDone(ответ) — фраза разобрана,
 // onEnd — разговор закончился сам: долго молчали. Вернёт { look, mute, show, end }: по look движется кольцо
-export async function startCall({ sound, talk, gender, onDone, onEnd }) {
+export async function startCall({ sound, talk, topic, gender, onDone, onEnd }) {
   // Что было, по порядку, остаётся на сервере: иначе не понять, почему у человека тишина. voice — слышно помощника,
   // ear — слова человека дошли до нашего сервера, words — их расслышала OpenAI
   const history = [];
@@ -126,7 +126,7 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
     overheard = '';
     sentAt = performance.now();
     working += 1;
-    const next = await talk.say({ ...words, spoken: !words.photo, aloud: true, live: true, hello, isEcho, also: () => (words.wav ? turn.heard.trim() : '') });
+    const next = await talk.say({ ...words, topic, spoken: !words.photo, aloud: true, live: true, hello, isEcho, also: () => (words.wav ? turn.heard.trim() : '') });
     if (next) {
       if (words.wav) noteOnce('ear');
       onDone(next);
@@ -207,7 +207,7 @@ export async function startCall({ sound, talk, gender, onDone, onEnd }) {
   };
 
   // Первые слова он придумывает, пока открывается линия: в них то, что важно сегодня. Не успел — скажет готовые
-  const thought = request('POST', '/live/hello').then(({ hello }) => hello).catch(() => null);
+  const thought = request('POST', '/live/hello', { topic }).then(({ hello }) => hello).catch(() => null);
   const greet = async () => {
     const hello = (lines === 1 && await Promise.race([thought, wait(GREET_MS)])) || voice?.hello || t.liveHello;
     // заговорил раньше: здороваться уже поздно

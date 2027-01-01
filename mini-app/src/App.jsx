@@ -23,6 +23,7 @@ import Look from './pages/Look';
 import TransferPage from './pages/TransferPage';
 import Settings from './pages/Settings';
 import Assistant from './pages/Assistant';
+import Profile from './pages/Profile';
 import Chat from './pages/Chat';
 import Live from './pages/Live';
 
@@ -36,13 +37,14 @@ const SCREENS = {
   overview: Overview, day: Day, payments: Payments, goals: Goals,
   group: Group, record: RecordPage, payment: PaymentPage, goal: GoalPage, settings: Settings,
   account: AccountPage, accountForm: AccountForm, look: Look, transfer: TransferPage, debt: DebtPage, debtForm: DebtForm,
-  assistant: Assistant, chat: Chat, live: Live,
+  assistant: Assistant, profile: Profile, chat: Chat, live: Live,
 };
 const REFRESH_MS = 60 * 1000;
 
 // Кнопки бота открывают приложение сразу на нужной вкладке (?tab=day) или странице (?page=voice)
 const PAGES = {
   voice: [{ name: 'overview' }, { name: 'settings' }, { name: 'assistant' }],
+  profile: [{ name: 'overview' }, { name: 'profile' }],
   debt: [{ name: 'payments' }, { name: 'debtForm' }],
   lent: [{ name: 'overview' }, { name: 'accountForm', props: { lent: true } }],
   talk: [{ name: 'overview' }, { name: 'chat' }, { name: 'live' }],

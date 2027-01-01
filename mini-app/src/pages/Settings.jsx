@@ -34,6 +34,10 @@ export default function Settings() {
           value={settings.language}
           onPick={(language) => change('PATCH', '/settings', { language })}
         />
+        <button type="button" className="toggle" onClick={() => open('profile')}>
+          <span>{t.profile}<small>{t.profileAbout}</small></span>
+          <ArrowRight size={20} />
+        </button>
         <button type="button" className="toggle" onClick={() => open('assistant')}>
           <span>{t.assistant}<small>{state.voice.on ? settings.assistantName : t.assistantOff}</small></span>
           <ArrowRight size={20} />

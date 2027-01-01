@@ -1,4 +1,4 @@
-// Всё, о чём бот пишет сам: вечерний вопрос, платежи, долги и отчёты
+// Всё, о чём бот пишет сам: вечерний вопрос, платежи, долги, отчёты и советы
 const config = require('../config/default');
 const User = require('../models/User');
 const Payment = require('../models/Payment');
@@ -38,12 +38,14 @@ function dueTasks(user, date = new Date()) {
     question: user.remindersOn && late >= 0 && late <= QUESTION_WINDOW_MIN && user.lastReminderDate !== today,
     weekly: user.remindersOn && morning && h.weekday(today) === 1 && user.lastWeeklyReport !== today,
     monthly: user.remindersOn && morning && today.endsWith('-01') && user.lastMonthlyReport !== today,
+    // в понедельник совет уже есть в отчёте, поэтому этот — в четверг. Не знаем его дела — советовать нечего
+    idea: user.remindersOn && now >= config.ideaTime && now < config.quietTime && h.weekday(today) === 4 && user.lastIdea !== today && user.facts.length > 0,
   };
 }
 
 function isDue(user) {
-  const { settle, payments, debts, question, weekly, monthly } = dueTasks(user);
-  return settle || payments.length > 0 || debts.length > 0 || question || weekly || monthly;
+  const { settle, payments, debts, question, weekly, monthly, idea } = dueTasks(user);
+  return settle || payments.length > 0 || debts.length > 0 || question || weekly || monthly || idea;
 }
 
 // Сначала отмечаем, потом отправляем: лучше один раз промолчать, чем прислать одно и то же дважды.
@@ -68,7 +70,7 @@ function sendDated(user, field, today, send) {
 }
 
 async function processUser(user) {
-  const { today, settle, payments, debts, question, weekly, monthly } = dueTasks(user);
+  const { today, settle, payments, debts, question, weekly, monthly, idea } = dueTasks(user);
 
   if (settle) await ledger.settleAuto(user);
   if (payments.length || debts.length) {
@@ -77,6 +79,7 @@ async function processUser(user) {
   }
   if (weekly) await sendDated(user, 'lastWeeklyReport', today, botController.sendWeeklyReport);
   if (monthly) await sendDated(user, 'lastMonthlyReport', today, botController.sendMonthlyReport);
+  if (idea) await sendDated(user, 'lastIdea', today, botController.sendIdea);
   if (question) {
     const recorded = Array.isArray(user.checkins) && user.checkins.includes(today);
     await sendDated(user, 'lastReminderDate', today, recorded ? async () => {} : botController.sendDailyQuestion);

@@ -71,10 +71,25 @@ test('новый пользователь: пусто, вопрос в 20:00, ч
   assert.deepEqual([body.accounts, body.balance, body.unassigned], [[], 0, []]);
   assert.deepEqual(body.month.sums, { income: 0, loan: 0, lent: 0, returned: 0, fixed: 0, debt: 0, vital: 0, extra: 0, goal: 0, invest: 0, frozen: 0 });
   assert.deepEqual(body.settings, { language: 'ru', currency: 'UZS', reminderTime: '20:00', remindersOn: true, assistantName: 'Janob Soqqa', assistantVoice: 'male', freezePercent: 50 });
-  assert.deepEqual(body.memory, []);
+  assert.deepEqual([body.memory, body.place.phone, body.place.country, body.place.currency], [[], 'TR', 'TR', 'TRY']);
   assert.equal((await me.row()).timezone, 'Europe/Istanbul');
   await me.get('/state', { 'X-Timezone': 'Nowhere/City' });
   assert.equal((await me.row()).timezone, 'Europe/Istanbul');
+});
+
+test('где он сейчас: можно поправить, но переехал — снова по телефону', async () => {
+  const me = person();
+  const place = async (fields) => {
+    const { body } = await me.patch('/settings', fields);
+    return [body.place.country, body.place.currency];
+  };
+  assert.deepEqual(await place({}), ['UZ', 'UZS']);
+  assert.deepEqual(await place({ country: 'TR' }), ['TR', 'TRY']);
+  assert.deepEqual(await place({ language: 'uz' }), ['TR', 'TRY']);
+  assert.deepEqual(await place({ country: '' }), ['UZ', 'UZS']);
+  await place({ country: 'TR' });
+  assert.equal((await me.get('/state', { 'X-Timezone': 'Europe/Berlin' })).body.place.country, 'DE');
+  assert.deepEqual(await place({ country: 'Турция' }), ['UZ', 'UZS']);
 });
 
 test('несколько месяцев вместе: записи и переводы с первого дня по последний', async () => {
