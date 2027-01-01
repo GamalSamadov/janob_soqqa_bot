@@ -308,5 +308,6 @@ export default {
   liveHello: 'Salom! Gapir, eshitaman.',
   liveLooking: 'Hozir qarayman.',
   liveAgain: 'Eshitolmay qoldim, yana bir marta ayt.',
+  liveWait: 'U hali gapini tugatmadi. Jim tur va eshitaver.', // bu ovozga ko‘rsatma, odam uni ko‘rmaydi
   undone: 'Bekor qilindi',
 };

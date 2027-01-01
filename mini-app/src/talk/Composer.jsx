@@ -7,9 +7,9 @@ import { dictate } from './ear';
 import ring from './ring.webp';
 
 // Поле, в которое пишут, говорят и кладут снимок. hint — что в нём написано, пока оно пустое.
-// onSay({ text } или { wav }, снимок) — отправили, onLive — нажали на кольцо: поговорить вслух.
-// isVoiceFirst — здесь удобнее говорить: пока поле пустое, вместо «Отправить» микрофон
-export default function Composer({ hint = t.askHint, isVoiceFirst = false, onSay, onLive }) {
+// Пока пустое, вместо «Отправить» микрофон: надиктовал, и слова ушли помощнику.
+// onSay({ text } или { wav }, снимок) — отправили, onLive — нажали на кольцо: живой разговор
+export default function Composer({ hint = t.askHint, onSay, onLive }) {
   const { notify } = useApp();
   const [text, setText] = useState('');
   const [shot, setShot] = useState(null);
@@ -86,12 +86,11 @@ export default function Composer({ hint = t.askHint, isVoiceFirst = false, onSay
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) submit(event); }}
         />
-        {!isVoiceFirst && <button type="button" aria-label={t.dictate} onClick={listen}><Mic size={20} /></button>}
       </div>
       <button type="button" className="composer-ring" aria-label={t.talkLive} onClick={onLive}><img src={ring} alt="" /></button>
-      {isVoiceFirst && !canSend
-        ? <button key="mic" type="button" className="composer-send" aria-label={t.dictate} onClick={listen}><Mic size={20} /></button>
-        : <button key="send" type="submit" className="composer-send" aria-label={t.send} disabled={!canSend} onPointerDown={(event) => event.preventDefault()}><Send size={20} /></button>}
+      {canSend
+        ? <button key="send" type="submit" className="composer-send" aria-label={t.send} onPointerDown={(event) => event.preventDefault()}><Send size={20} /></button>
+        : <button key="mic" type="button" className="composer-send" aria-label={t.dictate} onClick={listen}><Mic size={22} /></button>}
     </form>
   );
 }

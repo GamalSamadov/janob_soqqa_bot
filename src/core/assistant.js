@@ -79,8 +79,8 @@ const SCHEMA = object({
   say: string,
 });
 const SAY = object({ say: string });
-// В живом разговоре голос уже что-то ответил сам: matters — нужно ли сказать ещё и это
-const LIVE = object({ ...SCHEMA.properties, matters: flag });
+// В живом разговоре голос уже что-то ответил сам: matters — нужно ли сказать ещё и это. unfinished — человек ещё не договорил, отвечать рано
+const LIVE = object({ unfinished: flag, ...SCHEMA.properties, matters: flag });
 // Снимок сначала переписывают словами: по ним потом понятно, о чём был вопрос, хотя самого снимка уже нет
 const SHOWN = object({ seen: string, ...SCHEMA.properties });
 
@@ -100,7 +100,7 @@ Id бери только из data, свои не придумывай.
 - Верно то, что сказано последним. Поправился — прежнего не было, передумал — ничего не записывай, а если уже записал, убери.
 - Слово не подходит по смыслу — значит, расслышано не то: возьми похожее, которое подходит. Имена и названия сверяй с data.
 - Ниже бывает и второй вариант той же фразы: так её расслышала другая программа. Он для сверки: валюта, имя или число потерялись в одном — возьми из другого. Суммы разные, и похожи на правду обе, — переспроси. Иногда это обрывок, а в начале бывает ещё и хвост прошлой фразы: она в dialog и уже записана.
-- how live, и фраза оборвалась на полуслове — он думает. Ничего не записывай и не спрашивай: say — короткое «угу», matters false. Договорит в следующей — читай обе как одну фразу, и число тоже: «отдал три тысячи…», потом «пятьсот за ремонт» — это 3500 за ремонт. А договорил, но сбился или чего-то не вспомнил, — помоги: скажи, что, по-твоему, он имел в виду.
+- how live, и фраза не закончена: оборвалась на полуслове, повисла на «и», «потом», «за», есть сумма, а дальше «ну, это…», — он думает, и перебивать его нельзя: unfinished true, say — пустая строка, ничего не спрашивай. Записывай из неё только то, что уже сказано целиком. Договорит в следующей — читай обе как одну фразу, и число тоже: «отдал три тысячи…», потом «пятьсот за ремонт» — это 3500 за ремонт. А договорил, но сбился или чего-то не вспомнил, — unfinished false, и помоги: скажи, что, по-твоему, он имел в виду.
 
 ЧТО СЛУЧИЛОСЬ С ДЕНЬГАМИ
 Это главные два вопроса, отвечай себе на них каждый раз.
@@ -312,7 +312,7 @@ const isForgotten = ({ actions, say }) => !actions.length && CLAIM.test(say);
 // how — как прозвучит ответ: voice, live или text. also — как ту же фразу расслышала живая линия: два распознавания редко ошибаются в одном слове.
 // topic — о чём он рассказывает, см. TOPICS.
 // photo — снимок в виде data:image/jpeg;base64,… before — номер этого сообщения в разговоре. onRead(data) — всё прочитал и теперь думает
-// Вернёт { actions, say, seen, matters, next }: seen — что на снимке, next — продолжить тот же разговор, когда станет известно, что получилось
+// Вернёт { actions, say, seen, matters, unfinished, next }: seen — что на снимке, next — продолжить тот же разговор, когда станет известно, что получилось
 async function understand(user, text, { how = 'text', also, topic, photo, before, onRead = () => {}, ...options } = {}) {
   const data = { how, ...(await dataOf(user, textsFor(user.language))), dialog: await dialogOf(user, { before }) };
   onRead(data);
@@ -321,13 +321,13 @@ async function understand(user, text, { how = 'text', also, topic, photo, before
   const schema = (photo && SHOWN) || (how === 'live' && LIVE) || SCHEMA;
   const ask = (more = '') => openai.ask(rules, message + more, schema, { isUrgent: true, photo, timeout: photo || topic ? LONG_MS : PATIENCE_MS, ...options });
   const first = await ask();
-  const { actions, say, seen, matters } = isForgotten(first) ? await ask(`\n\nТы уже решил сказать «${first.say}», но actions пуст, и ничего не записано. Ответь заново: либо добавь действия, либо не говори, что сделал.`) : first;
+  const { actions, say, seen, matters, unfinished } = isForgotten(first) ? await ask(`\n\nТы уже решил сказать «${first.say}», но actions пуст, и ничего не записано. Ответь заново: либо добавь действия, либо не говори, что сделал.`) : first;
   // Сколько потрачено, чего не вышло, сколько заморожено — это знает только программа, поэтому об этом говорим вторым разом
   const next = async (result) => {
     const done = `Ты хотел сказать: «${say}»\nПрограмма всё выполнила, вот что получилось:\n${JSON.stringify(result)}\n\nСкажи ему это коротко, своими словами и на том же языке, числа возьми отсюда и не меняй. reports — то, о чём он спросил. converted — то, что пересчитано в другую валюту. problems — чего не вышло. frozen_now — столько из этих денег ты сразу заморозил под цель.`;
     return (await openai.ask(rules, `${message}\n\n${done}`, SAY, { isUrgent: true, timeout: PATIENCE_MS, ...options })).say;
   };
-  return { actions, say, seen, matters, next };
+  return { actions, say, seen, matters, unfinished, next };
 }
 
 // Разговор начинает он сам. Вернёт только слова

@@ -284,7 +284,7 @@ label.quiet { position: relative; cursor: pointer; }
 .composer-field > button, .composer-field > label { flex: none; position: relative; width: 44px; height: 48px; display: grid; place-items: center; color: var(--sub); }
 .composer-field input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .composer-field input::file-selector-button { cursor: pointer; }
-.composer-field textarea { flex: 1; min-width: 0; max-height: 132px; padding: 12.5px 0; font: inherit; font-size: 16px; line-height: 23px; color: inherit; border: 0; outline: 0; resize: none; background: none; }
+.composer-field textarea { flex: 1; min-width: 0; max-height: 132px; padding: 12.5px 16px 12.5px 0; font: inherit; font-size: 16px; line-height: 23px; color: inherit; border: 0; outline: 0; resize: none; background: none; }
 .composer-field textarea::placeholder { color: var(--sub); opacity: 1; }
 .shot { flex: 0 0 100%; position: relative; padding: 10px 10px 0; }
 .shot img { display: block; max-width: 160px; height: 84px; border-radius: 14px; object-fit: cover; }

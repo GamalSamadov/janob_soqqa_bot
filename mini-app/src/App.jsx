@@ -5,7 +5,6 @@ import { AppContext } from './context';
 import { monthOf, setShown } from './format';
 import { setLanguage, t } from './i18n';
 import { insideTelegram, onBackButton, openLink, vibrate } from './telegram';
-import { openSound } from './talk/ear';
 import ring from './talk/ring.webp';
 import Overview from './screens/Overview';
 import Day from './screens/Day';
@@ -147,12 +146,6 @@ export default function App() {
     if (viewed) showMonth(now);
   };
 
-  // Под живым разговором сразу открыт чат: закончили говорить — всё сказанное там текстом
-  const startTalk = () => {
-    open('chat');
-    if (state.voice.on) open('live', { sound: openSound() });
-  };
-
   useLayoutEffect(() => {
     window.scrollTo(0, stack.at(-1).scroll);
   }, [stack]);
@@ -199,7 +192,7 @@ export default function App() {
         {!nested && (
           <nav className="tabbar">
             {TABS.slice(0, 2).map(tab)}
-            <button type="button" className="tab-ring" aria-label={t.talk} onClick={startTalk}><img src={ring} alt="" /></button>
+            <button type="button" className="tab-ring" aria-label={t.talk} onClick={() => open('chat')}><img src={ring} alt="" /></button>
             {TABS.slice(2).map(tab)}
           </nav>
         )}

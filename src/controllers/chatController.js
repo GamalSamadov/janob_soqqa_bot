@@ -51,7 +51,7 @@ async function send(req, tell) {
   }));
   // словами можно поменять имя, язык и валюту: экран должен прийти уже с ними
   req.user = turn.user;
-  return { messages: [turn.opening, turn.heard, turn.answer].filter(Boolean).map(shape), matters: turn.matters };
+  return { messages: [turn.opening, turn.heard, turn.answer].filter(Boolean).map(shape), matters: turn.matters, unfinished: turn.unfinished };
 }
 
 // Прежний разговор остаётся в базе, до него можно долистать

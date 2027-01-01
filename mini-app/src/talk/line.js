@@ -1,5 +1,5 @@
 // Чем помощник говорит. Живая линия — звук идёт к OpenAI прямо с телефона, она слышит и отвечает сразу.
-// Чтение — слова озвучивает наш сервер, телефон их проигрывает. Снаружи оба голоса одинаковы: { isLive, say, hush, loudness, close }
+// Чтение — слова озвучивает наш сервер, телефон их проигрывает. Снаружи оба голоса одинаковы: { isLive, say, wait, hush, loudness, close }
 import { request, requestSound } from '../api';
 
 const CONNECT_MS = 8000;
@@ -89,6 +89,8 @@ export async function openLine({ sound, stream, onEvent, onLost }) {
       hello,
       // id — поручение голоса, на которое отвечаем. Без него он просто узнаёт об этом и говорит
       say: (text, id = null) => send({ type: 'session.commentary.append', content: text, delegation_id: id }),
+      // поручение принято, но отвечать рано: молчи. Без этого она сама говорит «щас гляну». about — что ей об этом знать
+      wait: (id, about = '') => send({ type: 'session.thinking.append', content: about, delegation_id: id }),
       hush() {}, // перебили — она замолчит сама
       // на части телефонов звук линии через meter не виден, тогда громкость подскажет само соединение
       loudness: () => Math.max(loudness(), receiver?.getSynchronizationSources?.()[0]?.audioLevel || 0),
@@ -112,6 +114,7 @@ export function openReader({ sound }) {
   };
   return {
     isLive: false,
+    wait() {},
     hush,
     loudness,
     close: hush,

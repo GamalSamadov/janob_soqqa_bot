@@ -1157,7 +1157,7 @@ test('живой разговор: открыть линию, сказать, ч
   assert.ok(ru.live.again.includes((await me.post('/live', { sdp: 'предложение' })).body.hello));
   const { session, transport } = JSON.parse(asked.at(-1).body);
   assert.deepEqual(transport, { type: 'webrtc', sdp: 'предложение' });
-  assert.deepEqual([session.model, session.audio.output.voice, session.delegation.type], ['gpt-live-1.2', 'cedar', 'client']);
+  assert.deepEqual([session.model, session.audio.output.voice, session.delegation.type, session.speech_eagerness], ['gpt-live-1.2', 'cedar', 'client', 'low']);
   // имена он знает, а суммы нет: они устаревают прямо во время разговора
   assert.match(session.instructions, /Uzcard[\s\S]*Акмаль/);
   assert.doesNotMatch(session.instructions, /1234567|500/);
@@ -1181,6 +1181,17 @@ test('живой разговор: открыть линию, сказать, ч
   // записал деньги — об этом он говорит всегда
   brain = () => ({ matters: false, actions: [act('record', { kind: 'extra', title: 'Кола', amount: 12000, currency: 'UZS', date: today })], say: 'Записал' });
   assert.equal((await me.post('/chat', { text: 'кола 12', ...words })).body.matters, true);
+
+  // не договорил — отвечать рано: в разговоре только его слова. А то, что уже ясно, записано
+  brain = () => ({ unfinished: true, matters: false, say: '' });
+  const pause = (await me.post('/chat', { text: 'и ещё отдал три тысячи, ну это…', ...words })).body;
+  assert.deepEqual([pause.unfinished, pause.matters, said(pause)], [true, false, [['я', 'и ещё отдал три тысячи, ну это…']]]);
+  brain = (data) => {
+    seen = data;
+    return { unfinished: true, actions: [act('record', { kind: 'vital', title: 'Ремонт', amount: 3500, currency: 'UZS', date: today })], say: 'Записал ремонт' };
+  };
+  const half = (await me.post('/chat', { text: 'пятьсот за ремонт, а потом…', ...words })).body;
+  assert.deepEqual([seen.dialog.at(-1), half.unfinished, said(half).at(-1)], [{ he: 'и ещё отдал три тысячи, ну это…' }, true, ['он', 'Записал ремонт']]);
 
   // тишина — не ошибка: в живом разговоре её просто пропускают
   heard = '';

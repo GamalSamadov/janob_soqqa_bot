@@ -126,6 +126,7 @@ const BEFORE = 1; // столько секунд остаётся до нача�
 const STARTS = 0.12; // столько секунд громкого звука — уже речь, а не стук
 const SHORTEST = 0.16; // короче бывает только стук: «да» и «ha» длиннее
 const LONGEST = 45;
+const HURRIED = 0.7; // собеседник решил, что фраза кончилась, но человек мог только вздохнуть
 const RECENT = 150; // кусочков, около трёх секунд: по ним видно, какая вокруг тишина
 
 // Делит речь на фразы: началась, когда стало заметно громче обычной тишины, кончилась, когда помолчали pause() секунд.
@@ -136,6 +137,7 @@ export function phrasesOf({ pause, isTalkedOver, onStart, onPhrase }) {
   let isSpeaking = false;
   let isHurried = false;
   let [voiced, quiet, length] = [0, 0, 0];
+  let heardAt = -Infinity; // когда голос звучал в последний раз
 
   const finish = () => {
     if (!isSpeaking) return;
@@ -149,6 +151,7 @@ export function phrasesOf({ pause, isTalkedOver, onStart, onPhrase }) {
 
   return {
     isSpeaking: () => isSpeaking,
+    silence: () => performance.now() - heardAt,
     finish,
     // собеседник уже понял, что фраза закончена: длинной паузы не ждём
     hurry() {
@@ -165,9 +168,10 @@ export function phrasesOf({ pause, isTalkedOver, onStart, onPhrase }) {
       frames.push(frame);
       length += seconds;
       if (isSpeaking) {
+        if (isLoud) heardAt = performance.now();
         voiced += isLoud ? seconds : 0;
         quiet = isLoud ? 0 : quiet + seconds;
-        if (quiet >= (isHurried ? 0.3 : pause()) || length >= LONGEST) finish();
+        if (quiet >= (isHurried ? HURRIED : pause()) || length >= LONGEST) finish();
         return;
       }
       while (length - seconds > BEFORE) {
