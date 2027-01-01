@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { tick } from './telegram';
 
 const HOLD_MS = 300;
-const SLIP = 8; // палец на месте всегда немного дрожит
+export const SLIP = 8; // палец на месте всегда немного дрожит
 
 const pointOf = ({ touches, clientX, clientY }) => (touches ? { x: touches[0].clientX, y: touches[0].clientY } : { x: clientX, y: clientY });
 

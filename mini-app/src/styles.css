@@ -149,15 +149,14 @@ input.chip { width: 160px; font-size: 16px; }
 .photo .bank-sum { align-self: flex-start; max-width: calc(100% + 16px); margin: 0 -8px -5px; padding: 3px 8px 5px; border-radius: 10px; background: rgb(24 25 28 / .76); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 .photo .bank-more { justify-content: flex-start; }
 
-/* стопка: верхняя карта видна целиком, от остальных выглядывает правый край.
-   --at — место карты: 0 наверху, 1 под ней и так далее, от 0 до -1 уходит влево */
+/* стопка: верхняя карта видна целиком, от остальных выглядывает край: слева у предыдущих, справа у следующих.
+   Каждая стоит на своём месте (--place) и тем мельче, чем дальше она от верхней (--at: слева от неё -1, справа 1 и так далее) */
 .pile { position: relative; isolation: isolate; width: 100%; height: 146px; border-radius: 20px; touch-action: pan-y; }
 .pile, .cards { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-.pile > span { position: absolute; top: 0; left: calc(max(0, var(--at)) * min(40px, (100% - 232px) / (var(--count) - 1))); width: 232px; transform: translateX(calc(min(0, var(--at)) * 264px)) scale(calc(1 - .045 * max(0, var(--at)))); transform-origin: right center; opacity: min(3 + 3 * var(--at), var(--count) - var(--at)); transition: left .2s, transform .2s, opacity .2s; }
-.pile.held > span { transition: none; }
-.pile .bank { box-shadow: 4px 0 14px rgb(0 0 0 / .28); }
-/* слова видны только на верхней карте, на следующей проступают, пока её открывают */
-.pile .bank:not(.photo) .bank-title, .pile .bank-sum { opacity: calc(1 - var(--at)); }
+.pile > span { position: absolute; top: 0; left: calc(var(--place) * min(40px, (100% - 232px) / var(--last))); width: 232px; transform: translateX(calc(5.2px * var(--at))) scale(calc(1 - .045 * max(var(--at), -1 * var(--at)))); transition: transform .18s; }
+.pile .bank { box-shadow: 0 0 14px rgb(0 0 0 / .4); }
+.pile .bank-title, .pile .bank-sum { transition: opacity .18s; }
+.pile > :not(.top) .bank-title, .pile > :not(.top) .bank-sum { opacity: 0; }
 
 /* развёрнуты: видны все сразу */
 .wallet { display: flex; flex-direction: column; gap: 12px; }

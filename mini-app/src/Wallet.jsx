@@ -1,17 +1,16 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronUp, Plus } from 'lucide-react';
 import { useApp } from './context';
 import { LentCard, openDebts } from './debts';
 import { t } from './i18n';
 import { tick } from './telegram';
 import { BankCard } from './ui';
-import { useReorder } from './useReorder';
+import { SLIP, useReorder } from './useReorder';
 
 const LAST = 1e6; // новые карты встают в конец
-const MAX_IN_PILE = 7;
-const SLIP = 8; // палец на месте всегда немного дрожит
-const SWIPE = 36; // потянули меньше — карта вернётся
-const AWAY = 264; // уходя влево, карта проезжает свою ширину и ещё немного, как в styles.css
+const NEXT = 30; // столько пикселей вести пальцем до соседней карты
+const WHOLE = 180; // а через все — не больше этого
+const SMALLEST = 6; // дальше этого места карты уже не мельчают
 
 // Развёрнуты ли карты, помнит телефон
 const OPENED = 'cards-opened';
@@ -57,44 +56,52 @@ export default function Wallet() {
   );
 }
 
-// Сложенные карты: одна сверху, от остальных виден край. Потянули её влево — наверху следующая, вправо — предыдущая,
-// и так по кругу. Нажатие раскрывает все
+// Сложенные карты: одна сверху, от остальных виден край. Ведут пальцем вправо — одна за другой открываются следующие,
+// каждая на своём месте, влево — предыдущие, как перемотка видео. Нажатие раскрывает все
 function Pile({ cards, onOpen }) {
-  const [top, setTop] = useState(0); // какая карта сверху. Растёт и убывает без конца, по нему карты узнают себя на новом месте
-  const [shift, setShift] = useState(0); // на сколько её оттянули пальцем
-  const press = useRef({}); // { from, x, moved }: где коснулись, откуда карта поехала за пальцем и поехала ли
-  const count = Math.min(cards.length, MAX_IN_PILE);
+  const [chosen, setChosen] = useState(0);
+  const box = useRef(null);
+  const press = useRef({}); // { x, y, from, at, moved }: где коснулись, какая карта была сверху, какая теперь, листают ли
+  const last = cards.length - 1;
+  const top = Math.min(chosen, last); // карт могло стать меньше
+  const step = Math.min(NEXT, WHOLE / last);
 
-  const hold = ({ clientX, button }) => { if (!button) press.current = { from: clientX, x: clientX, moved: false }; };
-  const drag = (event) => {
-    const { from, x, moved } = press.current;
-    if (x == null) return;
-    if (moved) return setShift(Math.max(-AWAY, Math.min(AWAY, event.clientX - x)));
-    if (Math.abs(event.clientX - from) < SLIP) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    press.current = { from, x: event.clientX, moved: true };
-  };
-  const release = ({ type, clientX }) => {
-    const { from, x, moved } = press.current;
-    press.current.x = null;
-    setShift(0);
-    // страницу прокручивают — жест отменяет сам телефон
-    if (x == null || !moved || type === 'pointercancel' || Math.abs(clientX - from) < SWIPE) return;
-    setTop(top - Math.sign(clientX - from));
+  const show = (at) => {
+    if (at === press.current.at) return;
+    press.current.at = at;
+    setChosen(at);
     tick();
   };
+  const hold = ({ clientX, clientY, button }) => { if (!button) press.current = { x: clientX, y: clientY, from: top, at: top, moved: false }; };
+  const drag = ({ clientX, clientY, currentTarget, pointerId }) => {
+    const { x, y, from, moved } = press.current;
+    if (x == null) return;
+    const aside = Math.abs(clientX - x);
+    if (!moved && (aside < SLIP || aside < Math.abs(clientY - y))) return;
+    if (!moved) currentTarget.setPointerCapture(pointerId);
+    press.current.moved = true;
+    const place = from + (clientX - x) / step;
+    const inside = Math.max(0, Math.min(last, place));
+    if (inside !== place) press.current.x = clientX - (inside - from) * step; // дальше края: назад карты пойдут сразу
+    show(Math.round(inside));
+  };
+  const release = () => { press.current.x = null; };
+  // начали листать — страница стоит, даже если палец ушёл вверх или вниз. Не через React: его touchmove прокрутку не остановит
+  useEffect(() => {
+    const element = box.current;
+    const stay = (event) => { if (press.current.moved && event.cancelable) event.preventDefault(); };
+    element.addEventListener('touchmove', stay, { passive: false });
+    return () => element.removeEventListener('touchmove', stay);
+  }, []);
 
-  // кроме видимых карт, по одной с краёв: слева та, что вернётся, в глубине та, что покажется
-  const places = Array.from({ length: count + 2 }, (_, index) => index - 1);
   return (
     <button
-      type="button" className={`pile ${shift ? 'held' : ''}`} style={{ '--count': count }} aria-expanded={false} aria-label={t.showCards(cards.length)}
+      ref={box} type="button" className="pile" style={{ '--last': last }} aria-expanded={false} aria-label={t.showCards(cards.length)}
       onPointerDown={hold} onPointerMove={drag} onPointerUp={release} onPointerCancel={release} onClick={() => press.current.moved || onOpen()}
     >
-      {places.map((place) => {
-        const number = top + place;
-        const { face } = cards[((number % cards.length) + cards.length) % cards.length];
-        return <span key={number} style={{ '--at': place + shift / AWAY, zIndex: -place }}>{face}</span>;
+      {cards.map(({ id, face }, index) => {
+        const at = index - top;
+        return <span key={id} className={at ? '' : 'top'} style={{ '--place': index, '--at': Math.max(-SMALLEST, Math.min(SMALLEST, at)), zIndex: -Math.abs(at) }}>{face}</span>;
       })}
     </button>
   );
