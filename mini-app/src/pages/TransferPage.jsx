@@ -1,19 +1,12 @@
 import { useState } from 'react';
-import { useAccounts, useApp, useSchool } from '../context';
-import { convert, dayTitle } from '../format';
+import { useApp } from '../context';
+import { convert } from '../format';
 import { t } from '../i18n';
-import { accountOptions, AmountField, Choice, DeleteButton, Field, Header, Money, Submit } from '../ui';
+import { accountOptions, AmountField, Choice, DeleteButton, Field, Header, Submit } from '../ui';
 
 export default function TransferPage({ transfer, fromId }) {
-  const school = useSchool();
-  const isFromSchool = Boolean(school && transfer) && [transfer.fromId, transfer.toId].includes(school.id);
-  return isFromSchool ? <Taken transfer={transfer} school={school} /> : <Transfer transfer={transfer} fromId={fromId} />;
-}
-
-function Transfer({ transfer, fromId }) {
   const { state, change, back } = useApp();
-  const { rates, today } = state;
-  const accounts = useAccounts();
+  const { accounts, rates, today } = state;
   const [from, setFrom] = useState(transfer?.fromId ?? fromId);
   const [to, setTo] = useState(transfer?.toId ?? (accounts.length === 2 ? accounts.find(({ id }) => id !== fromId).id : null));
   const [sent, setSent] = useState(transfer?.sent || 0);
@@ -60,43 +53,6 @@ function Transfer({ transfer, fromId }) {
         <Submit disabled={!given || !taken || !sent || !received}>{transfer ? t.save : t.transfer}</Submit>
       </form>
       {transfer && <DeleteButton onDelete={() => send('DELETE')} />}
-    </>
-  );
-}
-
-// Забрали деньги из школы или вернули туда. Сколько и когда, известно от неё, а на какой счёт они пришли и сколько дошло — нет
-function Taken({ transfer, school }) {
-  const { state: { rates, today }, change, back } = useApp();
-  const accounts = useAccounts();
-  const isReturned = transfer.toId === school.id;
-  const [side, sum, value, there] = isReturned ? ['fromId', 'sent', transfer.sent, transfer.received] : ['toId', 'received', transfer.received, transfer.sent];
-  const [id, setId] = useState(transfer[side]);
-  const [own, setOwn] = useState(value); // на другом счёте считаем заново по курсу
-  const currency = accounts.find((account) => account.id === id)?.currency;
-  const amount = own ?? convert(there, school.currency, currency, rates);
-
-  const pick = (next) => {
-    setId(next);
-    setOwn(next === transfer[side] ? value : null);
-  };
-  const submit = async (event) => {
-    event.preventDefault();
-    if (await change('PUT', `/transfers/${transfer.id}`, { [side]: id, [sum]: amount })) back();
-  };
-
-  return (
-    <>
-      <Header title={isReturned ? t.transferTo(transfer.to) : t.transferFrom(transfer.from)} />
-      <section className="card hero">
-        <small>{dayTitle(transfer.date, today)}</small>
-        <strong><Money value={there} currency={school.currency} /></strong>
-      </section>
-      <form className="stack" onSubmit={submit}>
-        <Choice label={isReturned ? t.from : t.to} options={accountOptions(accounts)} value={id} onPick={pick} />
-        {currency && <AmountField label={t[sum]} value={amount} currency={currency} onChange={setOwn} />}
-        <Submit disabled={!currency || !amount}>{t.save}</Submit>
-      </form>
-      <p className="hint">{t.school.transfer}</p>
     </>
   );
 }

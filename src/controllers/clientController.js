@@ -33,8 +33,8 @@ function reply(change = async () => {}) {
     req.body ||= {};
     const extra = await change(req, tellTo(req, res));
     await ledger.settleAuto(req.user);
-    const [state, credit, schoolStatus] = await Promise.all([stateOf(req.user, req.query), config.openaiKey ? creditOf(req.user) : null, school.statusOf(req.user)]);
-    const answer = { ...state, botOff: !config.botToken, voice: voiceOf(), credit: credit && { ...credit, url: openai.BILLING }, school: schoolStatus, ...extra };
+    const [state, credit, onlineSchool] = await Promise.all([stateOf(req.user, req.query), config.openaiKey ? creditOf(req.user) : null, school.viewOf(req.user)]);
+    const answer = { ...state, botOff: !config.botToken, voice: voiceOf(), credit: credit && { ...credit, url: openai.BILLING }, onlineSchool, ...extra };
     if (res.headersSent) res.end(JSON.stringify(answer));
     else res.json(answer);
   };
@@ -53,6 +53,11 @@ async function refreshSchool() {
 
 async function connectSchool({ user, body }) {
   await school.connect(user, String(body.key || ''));
+}
+
+// Выбрали, на какой счёт приходят деньги в этой валюте
+async function setSchoolCard({ user, body }) {
+  await school.setCard(user, body);
 }
 
 async function disconnectSchool({ user }) {
@@ -240,6 +245,7 @@ module.exports = {
   reply,
   refreshSchool,
   connectSchool,
+  setSchoolCard,
   disconnectSchool,
   createRecord,
   updateRecord,

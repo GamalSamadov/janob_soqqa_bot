@@ -73,7 +73,7 @@ model Account {
   userId       Int
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   title        String
-  kind         String        @default("card") // card | cash | school: его ведёт программа, см. School
+  kind         String        @default("card") // card | cash
   currency     String        @default("UZS")
   digits       String? // последние 4 цифры карты. Номер целиком не храним
   tone         Int           @default(0) // цвет карточки в приложении, его видно, пока нет картинки
@@ -92,21 +92,35 @@ model Account {
   sent         Transfer[]    @relation("from")
   received     Transfer[]    @relation("to")
   picture      Picture?
-  school       School?
 
   @@index([userId, isActive])
 }
 
 // Онлайн-школа человека, app.janob.io (src/core/school.js): его чистая прибыль там — это его доход здесь. Ключ от неё лежит в файле, он один
 model School {
-  userId     Int      @id
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  accountId  Int      @unique // заработанное, которое он ещё не забрал
-  account    Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
-  owner      String // чья она: новый ключ должен быть от неё же
-  profitFrom Float // его прибыль в тот момент, когда школу подключили. Доход здесь — то, что сверх неё
-  at         DateTime // когда школа ответила в последний раз, по её часам
-  refused    Boolean  @default(false) // ключ больше не подходит, и об этом уже сказано
+  userId  Int      @id
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  owner   String // чья она: новый ключ должен быть от неё же
+  at      DateTime // когда школа ответила в последний раз, по её часам
+  profit  Float? // его прибыль, которая здесь уже записана. null — ещё ничего не записано
+  lastId  Int      @default(0) // последняя операция школы, которую здесь видели
+  // На какой счёт приходят деньги в каждой валюте школы: { "UZS": { "account": 5, "records": { "101": 5 } } }. account null — он ещё не сказал.
+  // records — последние записи об этом и счета, куда их положила программа: перенёс он запись на другой — и следующие придут туда
+  cards   Json     @default("{}")
+  refused Boolean  @default(false) // ключ больше не подходит, и об этом уже сказано
+  off     Boolean  @default(false) // отключил сам. Но сколько уже записано, помним: подключит снова — ничего не посчитается дважды
+
+  // Поля прежней версии, у неё был отдельный счёт: новый код их не читает
+  accountId  Int?
+  profitFrom Float?
+}
+
+// Что лежало на этом счёте: миграция 20270101220000_school_cards убрала его, а здесь всё осталось, как было. Код этого не читает
+model SchoolBefore {
+  name String // таблица
+  row  Json // строка из неё целиком
+
+  @@ignore
 }
 
 // Перевод между своими счетами или обмен валюты: это не доход и не расход

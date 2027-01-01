@@ -1,5 +1,4 @@
 const { prisma } = require('../database/connection');
-const { OWN } = require('./Account');
 
 // Всё, что нужно, чтобы назвать запись и показать её счёт
 const RELATIONS = { category: true, payment: true, goal: true, debt: true, account: true };
@@ -13,6 +12,12 @@ function findById(id) {
   return prisma.transaction.findUnique({ where: { id }, include: RELATIONS });
 }
 
+// Сумма записи бывает, что меняется и сама (src/core/school.js): пока запись меняет один, второй ждёт
+async function lock(userId, id, db) {
+  await db.$queryRaw`SELECT "id" FROM "Transaction" WHERE "id" = ${id} AND "userId" = ${userId} FOR UPDATE`;
+  return db.transaction.findFirst({ where: { id, userId }, include: RELATIONS });
+}
+
 function listByUser(userId, { from, to }, db = prisma) {
   return db.transaction.findMany({
     where: { userId, date: { gte: from, lte: to } },
@@ -22,10 +27,10 @@ function listByUser(userId, { from, to }, db = prisma) {
 }
 
 // Деньги пришли, а на какой счёт, ещё не сказали. Записанное до первого счёта не спрашиваем: это уже учтено в его остатке
-async function listWithoutAccount(userId) {
-  const first = await prisma.account.findFirst({ where: { userId, ...OWN }, orderBy: { id: 'asc' } });
+async function listWithoutAccount(userId, db = prisma) {
+  const first = await db.account.findFirst({ where: { userId, isActive: true }, orderBy: { id: 'asc' } });
   if (!first) return [];
-  return prisma.transaction.findMany({
+  return db.transaction.findMany({
     where: { userId, accountId: null, outside: false, type: { in: ['INCOME', 'LOAN'] }, createdAt: { gt: first.createdAt } },
     include: RELATIONS,
     orderBy: NEWEST_FIRST,
@@ -97,4 +102,4 @@ function lastId() {
   return prisma.transaction.findFirst({ orderBy: { id: 'desc' }, select: { id: true } });
 }
 
-module.exports = { RELATIONS, update, findById, listByUser, listWithoutAccount, listIncomes, listForDebts, firstDay, listMonths, totalsByTitle, listForAdmin, lastId };
+module.exports = { RELATIONS, update, findById, lock, listByUser, listWithoutAccount, listIncomes, listForDebts, firstDay, listMonths, totalsByTitle, listForAdmin, lastId };

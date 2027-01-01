@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Banknote, ChevronDown, CreditCard, GraduationCap, Snowflake } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Banknote, ChevronDown, CreditCard, Snowflake } from 'lucide-react';
 import { useApp } from './context';
 import { BASE, capital, convert, dayLabel, digitsOf, isTiny, money, num, parseAmount, short, shown, signOf, typing } from './format';
 import { t } from './i18n';
-import { isIncoming, SCHOOL } from './kinds';
+import { isIncoming } from './kinds';
 import { hasBackButton } from './telegram';
 
 // Нажали рядом с полем, пока открыта клавиатура: без этого она закроется, всё сдвинется, и нажатие придётся мимо кнопки
@@ -115,7 +115,6 @@ export function accountOptions(accounts) {
 }
 
 export const TONES = 6;
-const ICONS = { cash: Banknote, [SCHOOL]: GraduationCap };
 
 // Карта: сверху название, внизу сумма. Под ними картинка, а без неё цвет из className. photo — картинка, которую только выбирают
 export function Card({ title, Icon, picture, photo, className, children }) {
@@ -138,10 +137,10 @@ export function BankCard({ account: { title, kind, digits, balance, frozen, curr
   const Shown = whole ? Total : Money;
   const Own = currency === shown ? Shown : Money;
   return (
-    <Card title={title} Icon={ICONS[kind] || CreditCard} picture={picture} photo={photo} className={`tone-${tone % TONES}`}>
+    <Card title={title} Icon={kind === 'cash' ? Banknote : CreditCard} picture={picture} photo={photo} className={`tone-${tone % TONES}`}>
       <Own value={balance} currency={currency} />
       <>
-        <span>{digits ? `•• ${digits}` : t.accountKinds[kind] || t.school.waiting}</span>
+        <span>{digits ? `•• ${digits}` : t.accountKinds[kind]}</span>
         {currency !== shown && balance !== 0 && <Shown value={worth} currency={shown} before="≈ " />}
         {frozen > 0 && <span className="frozen" aria-label={`${t.frozen}: ${money(frozen, currency)}`}><Snowflake size={12} strokeWidth={2.25} />{money(frozen, currency)}</span>}
       </>

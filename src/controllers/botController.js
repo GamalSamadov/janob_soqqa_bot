@@ -8,7 +8,7 @@ const Goal = require('../models/Goal');
 const Debt = require('../models/Debt');
 const Transaction = require('../models/Transaction');
 const ledger = require('../core/ledger');
-const { accountsOf, updateTransfer } = require('../core/accounts');
+const { accountsOf } = require('../core/accounts');
 const { listBatch } = require('../core/batch');
 const { classifyAll, pickAccount, isBorrowing, isLending } = require('../core/classify');
 const { creditOf } = require('../core/credit');
@@ -251,11 +251,9 @@ async function onWhereTo(ctx, id, accountId) {
 async function onOtherAccount(ctx, batch, accountId) {
   const { user, t } = ctx;
   if (!accountId) return ctx.editMessageReplyMarkup(keyboard(...accountButtons(await Account.listActive(user.id), `mv:${batch}`)));
-  const { record, transfer: [taken] } = await listBatch(user, Number(batch));
-  if (!record.length && !taken) return ctx.reply(t.gone);
-  // деньги из школы: вместе с ними переедет и то, что из них отложено
-  if (taken) await updateTransfer(user, taken.id, { toId: Number(accountId) });
-  else await ledger.moveTo(user, record.filter((tx) => tx.accountId !== Number(accountId)).map((tx) => tx.id), accountId);
+  const { record } = await listBatch(user, Number(batch));
+  if (!record.length) return ctx.reply(t.gone);
+  await ledger.moveTo(user, record.filter((tx) => tx.accountId !== Number(accountId)).map((tx) => tx.id), accountId);
   return editSaved(ctx, await listBatch(user, Number(batch)), Number(batch));
 }
 
@@ -422,8 +420,8 @@ async function onKey(ctx, next) {
   const text = message.text ?? message.caption;
   if (!school.hasKey(text)) return next();
   try {
-    const { balance, currency } = await school.connect(user, text);
-    await ctx.reply(t.school.connected(t.money(balance, currency)), keyboard(appButton(t.buttons.open)));
+    // пришло ли оттуда что-то сразу, школа уже написала сама
+    if (!(await school.connect(user, text))) await ctx.reply(t.school.connected, keyboard(appButton(t.buttons.open)));
   } finally {
     await ctx.deleteMessage().catch(() => {});
   }

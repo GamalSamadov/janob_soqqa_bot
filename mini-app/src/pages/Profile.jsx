@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { request } from '../api';
-import { useApp, useSchool } from '../context';
+import { useApp } from '../context';
 import { capital, money } from '../format';
 import { t } from '../i18n';
 import Composer from '../talk/Composer';
@@ -84,12 +84,10 @@ function Balance() {
 
 // Отсюда доход приходит сам, рассказывать о нём не нужно
 function School() {
-  const { state: { school: status }, open } = useApp();
-  const account = useSchool();
+  const { state: { onlineSchool }, open } = useApp();
   return (
     <button type="button" className="row" onClick={() => open('school')}>
-      <span className="name">{t.school.title}<small>{status ? t.school.status[status] : t.school.offer}</small></span>
-      {status && <span className="number">{money(account.balance, account.currency)}</span>}
+      <span className="name">{t.school.title}<small>{onlineSchool ? t.school.status[onlineSchool.status] : t.school.offer}</small></span>
     </button>
   );
 }

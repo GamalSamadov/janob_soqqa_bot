@@ -114,7 +114,7 @@ export default function App() {
   }), [load, viewedKey]);
 
   // Доход онлайн-школы растёт сам, поэтому растёт он и на открытом экране. Обновляем незаметно: что сейчас набирают, то и остаётся
-  const hasSchool = Boolean(state?.school);
+  const hasSchool = Boolean(state?.onlineSchool);
   useEffect(() => {
     if (!hasSchool) return undefined;
     const timer = setInterval(async () => {

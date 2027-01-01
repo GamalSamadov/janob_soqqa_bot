@@ -261,8 +261,7 @@ export default {
   // ── Онлайн-школа ──
   school: {
     title: 'Onlayn maktab',
-    waiting: 'Hali olinmagan',
-    about: 'app.janob.io’dagi daromadingiz bu yerga o‘zi keladi: maktab xarajatlari va jamoa maoshisiz, sof foyda. Pulni olsangiz, u hisobingizda o‘zi paydo bo‘ladi.',
+    about: 'app.janob.io’dagi daromadingiz kartalaringizga o‘zi tushadi: maktab xarajatlari va jamoa maoshisiz, sof foyda.',
     offer: 'Ulang, u yerdagi daromad o‘zi keladi',
     status: {
       ok: 'O‘zi yangilanadi',
@@ -273,10 +272,10 @@ export default {
     where: '«Moliya», keyin «API»',
     pasteKey: 'Uni shu yerga qo‘ying',
     privacy: 'Kalit faqat sizning serveringizda saqlanadi. U bilan maktabdagi pulingiz ko‘rinadi, lekin u yerda hech narsani o‘zgartirib bo‘lmaydi.',
-    connection: 'Ulanish',
-    closing: 'Yozuvlar qoladi, lekin maktabdagi pul qoldiqdan chiqadi',
-    income: 'Bu daromad maktabdan o‘zi keladi, uni faqat o‘sha yerda tuzatish mumkin.',
-    transfer: 'Qachon va qancha ekani maktabdan ma’lum. Bu yerda o‘z hisobingizni va undagi summani tuzatish mumkin.',
+    cards: 'Pul qayerga tushadi',
+    pick: 'Tanlang',
+    closing: 'Yozuvlar qoladi, lekin yangi daromad o‘zi kelmaydi',
+    less: 'Maktabda foyda kamaydi: xarajat, qaytarish yoki qayta hisob.',
   },
 
   // ── Счёт OpenAI ──

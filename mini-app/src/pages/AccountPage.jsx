@@ -1,6 +1,5 @@
-import { useAccounts, useApp } from '../context';
+import { useApp } from '../context';
 import { t } from '../i18n';
-import { SCHOOL } from '../kinds';
 import Period from '../Period';
 import { BankCard, Header, Records } from '../ui';
 
@@ -22,7 +21,6 @@ function transferItems(transfers, accountId, currency) {
 
 export default function AccountPage({ id }) {
   const { state: { accounts, month }, open } = useApp();
-  const own = useAccounts();
   const account = accounts.find((item) => item.id === id);
   if (!account) return null; // счёт только что удалили
 
@@ -34,12 +32,8 @@ export default function AccountPage({ id }) {
       <Header title={account.title} />
       <div className="whole-card"><BankCard account={account} whole /></div>
       <div className="actions">
-        {account.kind === SCHOOL ? <button type="button" className="quiet" onClick={() => open('school')}>{t.school.connection}</button> : (
-          <>
-            {own.length > 1 && <button type="button" className="quiet" onClick={() => open('transfer', { fromId: id })}>{t.transfer}</button>}
-            <button type="button" className="quiet" onClick={() => open('accountForm', { account })}>{t.edit}</button>
-          </>
-        )}
+        {accounts.length > 1 && <button type="button" className="quiet" onClick={() => open('transfer', { fromId: id })}>{t.transfer}</button>}
+        <button type="button" className="quiet" onClick={() => open('accountForm', { account })}>{t.edit}</button>
         <button type="button" className="quiet" onClick={() => open('look', { id })}>{t.look}</button>
       </div>
       <Period Title="h2" />

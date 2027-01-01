@@ -1,6 +1,5 @@
 // Разговор с помощником: одна реплика от начала до конца. Отсюда говорят и бот, и чат в приложении, и живой разговор,
 // поэтому помнит он всё одинаково, где бы его ни спросили
-const { SCHOOL } = require('../models/Account');
 const Message = require('../models/Message');
 const User = require('../models/User');
 const { textsFor } = require('../i18n');
@@ -34,7 +33,7 @@ const settled = () => Promise.all(queues.values());
 // Счета, на которых от этих слов стало меньше нуля. Не бывает такого: значит, неверен остаток, и о нём надо спросить, но только один раз
 const totalOf = ({ balance, frozen = 0 }) => balance + frozen;
 function shortOf(before, now) {
-  return now.filter((account) => account.kind !== SCHOOL && totalOf(account) < 0 && before.some((known) => known.id === `${assistant.LETTERS.account}${account.id}` && totalOf(known) >= 0));
+  return now.filter((account) => totalOf(account) < 0 && before.some((known) => known.id === `${assistant.LETTERS.account}${account.id}` && totalOf(known) >= 0));
 }
 
 // То, что знает только программа, а сказать об этом нужно: посчитанное, замороженное и то, чего не вышло

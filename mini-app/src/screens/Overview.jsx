@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import { Settings } from 'lucide-react';
-import { useAccounts, useApp } from '../context';
+import { useApp } from '../context';
 import { openDebts, owed, wordsFor } from '../debts';
 import { dueLabel, money, monthOf, num, percent, short, shown } from '../format';
 import { t } from '../i18n';
@@ -87,10 +87,11 @@ function NoAccounts() {
   );
 }
 
-// Доход записан, но не сказано, на какой счёт он пришёл
+// Доход записан, но не сказано, на какой счёт он пришёл. Счета в той же валюте первые, как и у бота
 function WhereTo({ item }) {
-  const { change } = useApp();
-  const accounts = useAccounts();
+  const { state, change } = useApp();
+  const other = ({ currency }) => Number(currency !== item.currency);
+  const accounts = [...state.accounts].sort((a, b) => other(a) - other(b));
   return (
     <section className="card cream padded">
       <h2>{t.whereTo}</h2>

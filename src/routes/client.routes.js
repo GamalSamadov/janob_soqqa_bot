@@ -55,6 +55,7 @@ router.delete('/memory/:id', reply(client.forgetFact));
 router.post('/voice', reply(client.connectVoice));
 router.delete('/voice', reply(client.disconnectVoice));
 router.post('/school', reply(client.connectSchool));
+router.put('/school', reply(client.setSchoolCard));
 router.delete('/school', reply(client.disconnectSchool));
 router.put('/credit', reply(client.setCredit));
 router.post('/credit/check', reply(client.checkCredit));

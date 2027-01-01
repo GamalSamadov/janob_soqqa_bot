@@ -1,7 +1,6 @@
 // Сообщения бота: из чего складывается текст и какие под ним кнопки
-const { SCHOOL } = require('../models/Account');
 const Debt = require('../models/Debt');
-const { accountsOf, isFromSchool } = require('./accounts');
+const { accountsOf } = require('./accounts');
 const { BASE, roundTo } = require('./currency');
 const { SPENDING, isFrozen, isIncoming, aboutOf, groupOf, signed, titleOf, spentOf } = require('./kinds');
 const { periodOf, totalOf } = require('./overview');
@@ -71,7 +70,7 @@ function entryLine(tx, t, today, old) {
 }
 
 function transferLine({ from, to, sent, received, date }, t, today) {
-  const got = from.currency === to.currency && sent === received ? '' : ` → ${t.money(received, to.currency)}`;
+  const got = from.currency === to.currency ? '' : ` → ${t.money(received, to.currency)}`;
   return `${e(from.title)} → ${e(to.title)}${when({ date }, t, today)}: ${t.money(sent, from.currency)}${got}`;
 }
 
@@ -111,8 +110,8 @@ const LINES = {
     const due = ({ due: day }) => day && t.due(day, today);
     return debt.closedAt ? words.closed(e(debt.title)) : debtLine({ ...debt, title: words.name(debt.title) }, today, t) + wasLine(debt, old, t, [due]);
   },
-  transfer: transferLine,
   record: entryLine,
+  transfer: transferLine,
 };
 
 // Общие суммы — в той валюте, которую выбрал пользователь
@@ -206,6 +205,14 @@ function reportText({ from, to, currency, rows, part, income, spent, titles }, u
 // Деньги пришли, но пользователь не сказал, на какой счёт
 const isWaiting = (tx) => isIncoming(tx) && !tx.accountId && !tx.outside;
 
+// О какой из записей вопрос, видно по названию, а если таких несколько — ещё и по сумме
+function whereLine(waiting, records, t) {
+  const title = titleOf(waiting, t);
+  const isOne = records.filter((tx) => titleOf(tx, t) === title).length === 1;
+  const about = [e(title), !isOne && t.money(waiting.value, waiting.currency || BASE)].filter(Boolean).join(', ');
+  return `<b>${records.length > 1 ? `${about}. ` : ''}${t.whereTo}</b>`;
+}
+
 // Когда теперь платить, если заплатили за этот срок. Срок был последний — null
 function nextLine({ payment, paymentDue }, t) {
   const next = paymentDue ? h.nextDue(paymentDue, payment) : payment.nextDue;
@@ -241,8 +248,9 @@ function receiptOf(context, made, { changed = [], removed = [] } = {}) {
 
 // made — всё, что появилось из одного сообщения, по видам, как в batch.js.
 // changed и removed — исправленное и удалённое: [['record', запись], …].
-// told — помощник уже сказал об этом сам и сам спросил, куда пришли деньги: остаются строки и кнопки
-async function savedMessage({ user, t }, made, { changed = [], removed = [], told = false } = {}) {
+// told — помощник уже сказал об этом сам и сам спросил, куда пришли деньги: остаются строки и кнопки.
+// title — что написать сверху, hint — что добавить, когда записано это не по его словам
+async function savedMessage({ user, t }, made, { changed = [], removed = [], told = false, title = t.saved, hint } = {}) {
   const context = await contextOf({ user, t });
   const { account: accounts, debt: debts } = context.fresh;
   const line = (item) => lineOf(item, context);
@@ -261,23 +269,19 @@ async function savedMessage({ user, t }, made, { changed = [], removed = [], tol
   const owed = debtsLeft(debts.filter(({ id }) => !(made.debt || []).some((debt) => debt.id === id)), records, t);
   const only = accounts.length === 1 && records.length && accounts[0];
   const left = only ? [`${t.left}: <b>${t.money(only.balance, only.currency)}</b>`] : touched.map((account) => accountLine(account, t));
-  const own = accounts.filter(({ kind }) => kind !== SCHOOL);
-  const waiting = own.length > 0 && recordsOf([...added, ...changed]).find(isWaiting);
-  const question = waiting && !told ? [`<b>${records.length > 1 ? `${e(titleOf(waiting, t))}. ` : ''}${t.whereTo}</b>`] : [];
-  const school = (made.transfer || []).find(isFromSchool);
-  const title = (school && (school.from.kind === SCHOOL ? t.school.taken : t.school.returned)) || t.saved;
+  const waiting = accounts.length > 0 && recordsOf([...added, ...changed]).find(isWaiting);
+  const question = waiting && !told ? [whereLine(waiting, records, t)] : [];
   const text = joinBlocks([
     block(title, added), block(t.changed, changed), block(t.removed, removed),
-    [...paid, ...owed], left, question,
+    [...paid, ...owed], left, hint ? [hint] : [], question,
   ]);
 
   const batch = added.find(([, row]) => row.batch)?.[1].batch;
-  // деньги из школы пришли сами: отменить это здесь нельзя
-  const buttons = batch && !school ? [{ text: t.buttons.undo, callback_data: `undo:${batch}` }] : [];
-  // перенести на другой счёт можно, если все записи с одного. А деньги из школы — вместе с тем, что из них отложено
+  const buttons = batch ? [{ text: t.buttons.undo, callback_data: `undo:${batch}` }] : [];
+  // перенести на другой счёт можно, если все записи с одного
   const same = (made.record || []).length > 0 && !changed.length && added.every(([name]) => name === 'record') && touched.length === 1;
-  if (batch && !waiting && own.length > 1 && (same || school?.from.kind === SCHOOL)) buttons.push({ text: t.buttons.account, callback_data: `mv:${batch}` });
-  const rows = [...(waiting ? accountButtons(own, `to:${waiting.id}`, waiting.currency) : []), buttons];
+  if (batch && !waiting && accounts.length > 1 && same) buttons.push({ text: t.buttons.account, callback_data: `mv:${batch}` });
+  const rows = [...(waiting ? accountButtons(accounts, `to:${waiting.id}`, waiting.currency) : []), buttons];
   return [text, { ...HTML, ...keyboard(...rows) }];
 }
 
@@ -291,5 +295,5 @@ async function cancelledText({ user, t }, removed) {
 
 module.exports = {
   e, HTML, plain, keyboard, pairs, appButton, accountButtons, examples, aboutLine, entryLine, aboutDebt, debtLine, accountName, accountLine, totalText,
-  dayText, periodText, periodName, reportOf, reportData, reportText, isWaiting, nextLine, debtsLeft, contextOf, lineOf, receiptOf, savedMessage, cancelledText,
+  dayText, periodText, periodName, reportOf, reportData, reportText, isWaiting, whereLine, nextLine, debtsLeft, contextOf, lineOf, receiptOf, savedMessage, cancelledText,
 };

@@ -1,6 +1,5 @@
 // Голова помощника: понимает, что человек сказал, решает, что сделать (actions), и отвечает (say). Делает это actions.js,
 // а весь разговор ведёт talk.js. Модель видит только то, что нужно: счета, категории, платежи, цели, долги, последние записи и память
-const { SCHOOL } = require('../models/Account');
 const Fact = require('../models/Fact');
 const Transaction = require('../models/Transaction');
 const Transfer = require('../models/Transfer');
@@ -276,10 +275,10 @@ const ownOf = ({ status, left, minutes, today, month, warn }) => compact({
 async function dataOf(user, t) {
   const today = h.todayStr(user.timezone);
   const recent = { from: h.addDays(today, -RECENT_DAYS), to: today };
-  const [accounts, rates, categories, payments, outlook, debts, records, transfers, waiting, facts, earned, credit] = await Promise.all([
+  const [accounts, rates, categories, payments, outlook, debts, records, transfers, waiting, facts, earned, credit, onlineSchool] = await Promise.all([
     accountsOf(user), ratesOf(), Category.listFor(user.id), Payment.listActive(user.id), outlookOf(user), Debt.listOpen(user.id),
     Transaction.listByUser(user.id, recent), Transfer.listByUser(user.id, recent), Transaction.listWithoutAccount(user.id), Fact.listByUser(user.id),
-    earningsOf(user, t), creditOf(user),
+    earningsOf(user, t), creditOf(user), school.viewOf(user),
   ]);
   const place = placeOf(user);
   return {
@@ -294,6 +293,7 @@ async function dataOf(user, t) {
     accounts: accounts.map(({ id, title, kind: type, digits, currency: code, balance, frozen, isMain }) => compact({ id: refTo('account', id), title, kind: type, digits, currency: code, balance, frozen, main: isMain })),
     all_money: Object.fromEntries(currenciesOf(user, accounts).map((code) => [code, roundTo(accounts.reduce((sum, { balance, currency: own }) => sum + convert(balance, own, code, rates), 0), code)])),
     shown_in: user.currency,
+    school: onlineSchool ? Object.fromEntries(onlineSchool.cards.map(({ currency: code, accountId }) => [code, refTo('account', accountId)])) : undefined,
     categories: Object.fromEntries([...new Set(categories.map((category) => category.kind))].map((name) => [
       name,
       Object.fromEntries(categories.filter((category) => category.kind === name).map((category) => [refTo('category', category.id), hinted(nameOf(category, t), category.keywords)])),
@@ -341,8 +341,15 @@ const SAME = 'Ответь на том языке, на котором сказ�
 const ALOUD = 'Ответ прозвучит вслух: числа в say — словами, без цифр.';
 
 // Нужно только тому, у кого школа подключена
-const AT_SCHOOL = 'Счёт с kind school — его онлайн-школа: там то, что он в ней заработал и ещё не забрал. Школа подключена напрямую, и программа ведёт всё сама: её доход, расходы, зарплату команды и деньги, которые он оттуда забрал или вернул. Ничего из этого не записывай и не спрашивай: это уже есть в records и transfers. Деньги из школы на его карте или наличными — перевод оттуда, а не доход. Пришли они на другой счёт или дошло меньше — change_transfer: новый to или received. В transfers их ещё нет — скажи, что появятся сами, как только он отметит это в школе. Заплатил за школу со своей карты — обычная трата.';
-const schoolRule = ({ accounts }) => accounts.some(({ kind }) => kind === SCHOOL) && AT_SCHOOL;
+const AT_SCHOOL = [
+  'school в data — его онлайн-школа, она подключена напрямую: всё, что он в ней зарабатывает, программа сама записывает доходом на его карты, а расходы школы и зарплату команды уже вычла. В school видно, на какой счёт приходят деньги в каждой валюте, null — он этого ещё не сказал.',
+  'Сам такой доход не записывай и не спрашивай о нём: он уже есть в records, а нет — появится через минуту, так и скажи.',
+  'Взял, снял или забрал из школы столько-то — эти деньги и так на его счёте в этой валюте: это transfer названной суммы оттуда туда, где они теперь, например в наличные. Это не доход, и запись школы тут не меняй.',
+  'А сказал, что деньги школы вообще приходят не на тот счёт, — change_record последней записи о них в этой валюте, только с новым account: следующие придут туда же.',
+  'Сказал, что эти деньги в остатке уже были, — назвал остаток — change_account с ним, не назвал — remove этой записи.',
+  'Потратил на саму школу: рекламу, сервисы, команду, — в школе это отмечают отдельно, и там оно уже вычтено. Не сказал, отметил ли, — спроси, и записывай, только если нет.',
+].join(' ');
+const schoolRule = ({ school: isConnected }) => isConnected && AT_SCHOOL;
 
 const messageOf = (data, text, { also, topic, photos = [] } = {}) => [
   `data:\n${JSON.stringify(data)}`,

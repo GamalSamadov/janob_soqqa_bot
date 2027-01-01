@@ -66,10 +66,15 @@ async function send(req, tell) {
 
 // Прислали ключ от своей школы: в переписке его не оставляем и ИИ не показываем
 async function connectSchool(user, text) {
-  const t = textsFor(user.language);
-  const { balance, currency } = await school.connect(user, text);
   const say = (role, words) => Message.create({ userId: user.id, role, text: words });
-  return { messages: [await say('user', school.hideKey(text)), await say('assistant', t.school.connected(t.money(balance, currency)))].map(shape) };
+  const asked = await say('user', school.hideKey(text));
+  try {
+    const answer = (await school.connect(user, text)) || (await say('assistant', textsFor(user.language).school.connected));
+    return { messages: [asked, answer].map(shape) };
+  } catch (error) {
+    await Message.remove(asked.id);
+    throw error;
+  }
 }
 
 // Прежний разговор остаётся в базе, до него можно долистать

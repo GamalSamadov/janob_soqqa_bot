@@ -1,26 +1,20 @@
-import { ArrowUpRight } from 'lucide-react';
-import { useApp, useSchool } from '../context';
+import { ArrowUpRight, ChevronDown } from 'lucide-react';
+import { useApp } from '../context';
+import { capital } from '../format';
 import { t } from '../i18n';
 import { openLink } from '../telegram';
-import { DeleteButton, Header, KeyForm, Money } from '../ui';
+import { accountName, DeleteButton, Header, KeyForm } from '../ui';
 
 const SITE = 'https://app.janob.io';
 
-// Онлайн-школа, из которой доход приходит сам. Подключают её один раз, ключом. Ключ удалили — нужен новый, и всё продолжится с того же места
+// Онлайн-школа, из которой доход сам приходит на его карты. Подключают её один раз, ключом. Ключ удалили — нужен новый, и всё продолжится с того же места
 export default function School() {
-  const { state: { school: status }, change } = useApp();
-  const account = useSchool();
+  const { state: { onlineSchool: school, accounts }, change } = useApp();
   return (
     <>
       <Header title={t.school.title} />
-      {status ? (
-        <section className="card hero">
-          <small>{t.school.waiting}</small>
-          <strong><Money value={account.balance} currency={account.currency} /></strong>
-          <small>{t.school.status[status]}</small>
-        </section>
-      ) : <p>{t.school.about}</p>}
-      {(!status || status === 'refused') && (
+      <p>{school ? t.school.status[school.status] : t.school.about}</p>
+      {(!school || school.status === 'refused') && (
         <>
           <section className="card">
             <button type="button" className="row" onClick={() => openLink(SITE)}>
@@ -32,7 +26,32 @@ export default function School() {
           <p className="hint">{t.school.privacy}</p>
         </>
       )}
-      {status && <DeleteButton label={t.disconnect} sure={t.disconnectSure} warning={t.school.closing} onDelete={() => change('DELETE', '/school')} />}
+      {school?.cards.length > 0 && accounts.length > 0 && (
+        <section className="part">
+          <h2>{t.school.cards}</h2>
+          <div className="card">{school.cards.map((card) => <CardRow key={card.currency} {...card} />)}</div>
+        </section>
+      )}
+      {school && <DeleteButton label={t.disconnect} sure={t.disconnectSure} warning={t.school.closing} onDelete={() => change('DELETE', '/school')} />}
     </>
+  );
+}
+
+// Школа говорит, в какой валюте пришли деньги, а на какую из его карт — только он
+function CardRow({ currency, accountId }) {
+  const { state: { accounts, currencies: { own, other } }, change } = useApp();
+  const account = accounts.find(({ id }) => id === accountId);
+  const name = capital([...own, ...other].find(({ id }) => id === currency).name);
+  return (
+    <div className="row">
+      <span className="name">{name}</span>
+      <span className="currency">
+        {account ? accountName(account) : t.school.pick}<ChevronDown size={16} />
+        <select aria-label={name} value={account?.id ?? ''} onChange={(event) => change('PUT', '/school', { currency, accountId: Number(event.target.value) })}>
+          {!account && <option value="" disabled>{t.school.pick}</option>}
+          {accounts.map((one) => <option key={one.id} value={one.id}>{accountName(one)}</option>)}
+        </select>
+      </span>
+    </div>
   );
 }

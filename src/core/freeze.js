@@ -1,11 +1,12 @@
 // Заморозить деньги под цель: они остаются на счёте, но из свободных уходят. Помощник делает это сам, как только приходит доход
-const { convert, roundTo } = require('./currency');
+const { prisma } = require('../database/connection');
+const { BASE, convert, roundTo } = require('./currency');
 const { ratesOf } = require('./rates');
 const { accountsOf } = require('./accounts');
 const ledger = require('./ledger');
 const { outlookOf } = require('./outlook');
 
-const SMALLEST = 0.01; // доля цели, меньше которой откладывать незачем
+const SMALLEST = 0.01; // доля цели, меньше которой откладывать незачем. Из школы доход приходит понемногу, но часто: там и мелочь складывается в цель
 
 // 487,23 → 480: так сумму проще и сказать, и запомнить
 function neat(value, currency) {
@@ -14,10 +15,12 @@ function neat(value, currency) {
 }
 
 // incomes — записи о доходе, про которые уже известно, на какой счёт пришли деньги. Откладывает на самую важную цель, на которую их ещё не хватает:
-// только свободное и не больше выбранной доли того, что пришло. Возвращает запись или null, если свободного нет
-async function freezeIncome(user, incomes, options = {}) {
+// только свободное и не больше выбранной доли того, что пришло. Возвращает запись или null, если свободного нет.
+// Из одного дохода откладываем один раз, даже если о нём ответили дважды: и в боте, и в приложении.
+// isPart — это то, что прибавилось к прежнему доходу (см. school.js): тогда и отложенное прибавляется к прежнему
+async function freezeIncome(user, incomes, { isPart = false, ...options } = {}) {
   if (!user.freezePercent || !incomes.length) return null;
-  const { db } = options;
+  const { db = prisma } = options;
   const [{ free, goals, currency }, rates, accounts] = await Promise.all([outlookOf(user, db), ratesOf(db), accountsOf(user, db)]);
   const account = accounts.find(({ id }) => id === incomes.at(-1).accountId);
   if (!account) return null;
@@ -29,10 +32,17 @@ async function freezeIncome(user, incomes, options = {}) {
   const came = incomes.filter(({ accountId }) => accountId === account.id).reduce((sum, { value }) => sum + value, 0);
   const left = inOwn(goal.left, goal.currency);
   const most = Math.min(inOwn(free, currency), (came * user.freezePercent) / 100, account.balance);
-  if (!(most > 0) || most < inOwn(goal.amount, goal.currency) * SMALLEST) return null;
+  const isTiny = most < inOwn(goal.amount, goal.currency) * SMALLEST && incomes.at(-1).source !== 'school';
+  if (!(most > 0) || isTiny) return null;
   // всё, чего не хватает цели, — без округления: иначе останутся копейки
   const sum = most >= left ? { amount: goal.left, currency: goal.currency } : { amount: neat(most, account.currency), currency: account.currency };
-  return ledger.record(user, { kind: 'goal', goalId: goal.id, accountId: account.id, ...sum }, { ...options, incomeId: incomes.at(-1).id });
+  const incomeId = incomes.at(-1).id;
+  const before = await db.transaction.findFirst({ where: { incomeId, goalId: goal.id } });
+  if (before && !isPart) return null;
+  const row = await ledger.record(user, { kind: 'goal', goalId: goal.id, accountId: account.id, ...sum }, { ...options, incomeId });
+  if (!before) return row;
+  await db.transaction.delete({ where: { id: row.id } });
+  return db.transaction.update({ where: { id: before.id }, data: { value: roundTo(before.value + row.value, row.currency), amount: roundTo(before.amount + row.amount, BASE) } });
 }
 
 module.exports = { freezeIncome };

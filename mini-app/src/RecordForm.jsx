@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
-import { useAccounts, useApp } from './context';
+import { useApp } from './context';
 import { wordsFor } from './debts';
 import { BASE, convert, dayLabel, shown } from './format';
 import { t } from './i18n';
@@ -48,8 +48,7 @@ const NOWHERE = 0; // деньги прошли мимо его счетов: з
 
 export default function RecordForm({ initial = {}, submitLabel, onSubmit, children }) {
   const { state, open } = useApp();
-  const { rates } = state;
-  const accounts = useAccounts();
+  const { accounts, rates } = state;
   const [kind, setKind] = useState(initial.kind);
   const [amount, setAmount] = useState(initial.value || 0);
   const [choice, setChoice] = useState(toOption(initial)?.id);
@@ -58,7 +57,7 @@ export default function RecordForm({ initial = {}, submitLabel, onSubmit, childr
   const [ownName, setOwnName] = useState(null);
   const [note, setNote] = useState(initial.note || '');
 
-  const options = kind ? optionsOf({ ...state, accounts }, kind, initial) : [];
+  const options = kind ? optionsOf(state, kind, initial) : [];
   const chosen = options.find(({ id }) => id === choice);
   // у платежа своя сумма и валюта, но у прошлой оплаты они уже записаны
   const planned = chosen?.id === toOption(initial)?.id ? null : chosen;

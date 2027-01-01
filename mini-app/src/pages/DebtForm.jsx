@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useAccounts, useApp } from '../context';
+import { useApp } from '../context';
 import { wordsFor } from '../debts';
 import { shown } from '../format';
 import { t } from '../i18n';
@@ -24,8 +24,7 @@ export default function DebtForm({ debt }) {
 
 // lent — должны нам. Такой долг заводят там же, где карты и наличные: см. AccountForm.jsx
 export function DebtFields({ debt, lent = false }) {
-  const { change, back } = useApp();
-  const accounts = useAccounts();
+  const { state: { accounts }, change, back } = useApp();
   const [form, setForm] = useState(debt ? { ...debt, due: debt.due || '' } : { title: '', amount: 0, currency: shown, due: '', accountId: NOWHERE, earned: false });
   const set = (fields) => setForm((old) => ({ ...old, ...fields }));
   const { title, amount, currency, due, accountId, earned } = form;
