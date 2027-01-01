@@ -37,7 +37,7 @@ async function freezeIncome(user, incomes, { isPart = false, ...options } = {}) 
   // всё, чего не хватает цели, — без округления: иначе останутся копейки
   const sum = most >= left ? { amount: goal.left, currency: goal.currency } : { amount: neat(most, account.currency), currency: account.currency };
   const incomeId = incomes.at(-1).id;
-  const before = await db.transaction.findFirst({ where: { incomeId, goalId: goal.id } });
+  const before = await db.transaction.findFirst({ where: { incomeId, goalId: isPart ? goal.id : undefined } });
   if (before && !isPart) return null;
   const row = await ledger.record(user, { kind: 'goal', goalId: goal.id, accountId: account.id, ...sum }, { ...options, incomeId });
   if (!before) return row;

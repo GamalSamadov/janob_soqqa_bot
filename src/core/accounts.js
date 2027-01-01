@@ -71,6 +71,8 @@ async function setAccountLook(user, id, { tone, picture }) {
 // Счёт убираем из списка, но не из базы: прошлые записи помнят, откуда ушли деньги
 function closeAccount(user, id) {
   return prisma.$transaction(async (db) => {
+    // пока школа записывает доход (school.js), счёт не закрываем: иначе деньги пришли бы на уже закрытый
+    await db.$queryRaw`SELECT "userId" FROM "School" WHERE "userId" = ${user.id} FOR UPDATE`;
     const account = await findAccount(user, id, db);
     await db.account.update({ where: { id: account.id }, data: { isActive: false, isMain: false } });
     await db.payment.updateMany({ where: { accountId: account.id }, data: { accountId: null } });

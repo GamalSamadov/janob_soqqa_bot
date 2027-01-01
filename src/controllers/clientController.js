@@ -33,6 +33,7 @@ function reply(change = async () => {}) {
     req.body ||= {};
     const extra = await change(req, tellTo(req, res));
     await ledger.settleAuto(req.user);
+    await school.follow(req.user);
     const [state, credit, onlineSchool] = await Promise.all([stateOf(req.user, req.query), config.openaiKey ? creditOf(req.user) : null, school.viewOf(req.user)]);
     const answer = { ...state, botOff: !config.botToken, voice: voiceOf(), credit: credit && { ...credit, url: openai.BILLING }, onlineSchool, ...extra };
     if (res.headersSent) res.end(JSON.stringify(answer));

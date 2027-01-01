@@ -49,9 +49,10 @@ async function get(key, path, isFine) {
 
 // Всё, что в школе случилось с деньгами после операции с этим номером, по порядку
 async function operationsAfter(key, id) {
+  const isFine = ({ id: number, type, currency, amount, amount_usd: sum, at }) => type && currency !== undefined && [number, amount, sum, Date.parse(at)].every(Number.isFinite);
   const found = [];
   for (let [after, more] = [id, true]; more;) {
-    const page = await get(key, `/operations?after=${after}&limit=${PAGE}`, ({ operations }) => Array.isArray(operations));
+    const page = await get(key, `/operations?after=${after}&limit=${PAGE}`, ({ operations, last_id: last }) => Array.isArray(operations) && operations.every(isFine) && Number.isFinite(last));
     found.push(...page.operations);
     more = Boolean(page.more) && page.last_id > after;
     after = page.last_id;
@@ -66,7 +67,7 @@ async function ask(key, known) {
   const { owner, at, net_profit: profit, withdrawn } = await get(key, '/profit', (data) => data.owner && data.currency === CURRENCY && [data.net_profit, data.withdrawn, Date.parse(data.at)].every(Number.isFinite));
   const isKnown = known?.owner === String(owner) && known.profit !== null;
   const operations = await operationsAfter(key, isKnown ? known.lastId : 0);
-  const { accounts, usd_rate: inDollar } = isKnown ? { accounts: [] } : await get(key, '/accounts', (data) => Array.isArray(data.accounts));
+  const { accounts, usd_rate: inDollar } = isKnown ? { accounts: [] } : await get(key, '/accounts', (data) => Array.isArray(data.accounts) && data.accounts.every(({ currency, balance }) => currency && Number.isFinite(balance)));
   outcome = 'ok';
   return { owner: String(owner), at: new Date(at), profit, left: profit - withdrawn, operations, accounts: accounts.map((account) => ({ ...account, rate: inDollar?.[account.currency] })) };
 }
@@ -75,6 +76,9 @@ async function ask(key, known) {
 // Ключ на сервере один, поэтому и школа одна
 const find = () => prisma.school.findFirst({ where: { off: false }, include: { user: true } });
 
+// Подключают и отключают по очереди, и пока из школы ничего не записывают: ключ в файле и школа в базе всегда об одном и том же
+const alone = (db) => db.$executeRaw`LOCK TABLE "School" IN EXCLUSIVE MODE`;
+
 // Подключить школу или дать ей новый ключ вместо удалённого: тогда всё продолжится с того же места.
 // Возвращает сообщение о том, что оттуда сразу пришло, или null
 async function connect(user, text) {
@@ -82,8 +86,7 @@ async function connect(user, text) {
   if (!key) throw new InputError('schoolKey');
   const now = await ask(key, await prisma.school.findUnique({ where: { userId: user.id } }));
   await prisma.$transaction(async (db) => {
-    // двое сразу её не подключат: второй подождёт и увидит, что школа уже есть
-    await db.$executeRaw`LOCK TABLE "School" IN SHARE ROW EXCLUSIVE MODE`;
+    await alone(db);
     const known = await db.school.findUnique({ where: { userId: user.id } });
     const isSame = known?.owner === now.owner;
     // у другой школы и прибыль другая: разница стала бы доходом
@@ -92,17 +95,16 @@ async function connect(user, text) {
     await db.school.upsert({ where: { userId: user.id }, create: { ...fresh, userId: user.id }, update: isSame ? { refused: false, off: false } : fresh });
     fs.writeFileSync(config.schoolKeyFile, key, { mode: 0o600 });
   });
-  config.schoolKey = key;
   return tell(user, await settle(user, now, true));
 }
 
 // Всё записанное остаётся
-async function disconnect(user) {
-  const school = await find();
-  if (school?.userId !== user.id) return;
-  fs.rmSync(config.schoolKeyFile, { force: true });
-  config.schoolKey = '';
-  await prisma.school.update({ where: { userId: user.id }, data: { off: true } });
+function disconnect(user) {
+  return prisma.$transaction(async (db) => {
+    await alone(db);
+    const { count } = await db.school.updateMany({ where: { userId: user.id, off: false }, data: { off: true } });
+    if (count) fs.rmSync(config.schoolKeyFile, { force: true });
+  });
 }
 
 // Что об этом видно в приложении, null — школа не подключена. status: ok, silent — давно не отвечает, refused — ключ больше не подходит.
@@ -140,6 +142,17 @@ function accountFor(code, cards, accounts) {
   return accounts.find(({ id }) => id === cards[code]?.account) || only(accounts.filter(({ kind, currency }) => kind !== 'cash' && currency === code)) || only(accounts);
 }
 
+// Положить деньги на счёт. Если до этого не знали, на какой, то и отложить из них на цель можно только теперь
+async function put(db, user, id, account, rates) {
+  const old = await Transaction.lock(user.id, id, db);
+  const { currency } = account;
+  const value = old.currency === currency ? old.value : rounded(old.amount / rates[currency], currency);
+  const tx = await db.transaction.update({ where: { id }, data: { accountId: account.id, currency, value } });
+  await ledger.settleFrozen(db, old, tx);
+  if (!old.accountId) await freezeIncome(user, [tx], { source: tx.source, batch: tx.batch, db });
+  return tx;
+}
+
 // Он сам выбрал счёт для денег в этой валюте. То, что пришло сегодня или ждёт ответа, куда оно пришло, переезжает сразу
 function setCard(user, { currency: code, accountId }) {
   return prisma.$transaction(async (db) => {
@@ -148,17 +161,27 @@ function setCard(user, { currency: code, accountId }) {
     if (!Object.hasOwn(cards, String(code))) throw new InputError('currency', 404);
     const [account, rates] = await Promise.all([findAccount(user, accountId, db), ratesOf(db)]);
     const today = h.todayStr(user.timezone);
+    const isMoving = (tx) => tx.kind === 'income' && !tx.outside && (!tx.accountId || tx.date === today);
     const records = [];
-    for (const { id } of cards[code].records.filter((tx) => tx.kind === 'income' && !tx.outside && (!tx.accountId || tx.date === today))) {
-      const old = await Transaction.lock(user.id, id, db);
-      const { currency } = account;
-      const value = old.currency === currency ? old.value : rounded(old.amount / rates[currency], currency);
-      const tx = await db.transaction.update({ where: { id }, data: { accountId: account.id, currency, value } });
-      await ledger.settleFrozen(db, old, tx);
-      if (!old.accountId) await freezeIncome(user, [tx], { source: tx.source, batch: tx.batch, db });
-      records.push(tx);
-    }
+    for (const { id } of cards[code].records.filter(isMoving)) records.push(await put(db, user, id, account, rates));
     await db.school.update({ where: { userId: user.id }, data: { cards: packed({ ...cards, [code]: { account: account.id, records } }) } });
+  });
+}
+
+// Сказал, куда пришли деньги в этой валюте, неважно где, — запоминаем, и всё, что ждало того же ответа, уходит туда же
+function follow(user) {
+  return prisma.$transaction(async (db) => {
+    const school = await lock(db, user);
+    if (!school) return;
+    const [cards, accounts, lost, rates] = await Promise.all([cardsOf(db, school), Account.listActive(user.id, db), Transaction.listWithoutAccount(user.id, db), ratesOf(db)]);
+    let isNew = Object.entries(cards).some(([code, { account }]) => account !== school.cards[code].account);
+    for (const card of Object.values(cards)) {
+      const account = accounts.find(({ id }) => id === card.account);
+      const waiting = account ? card.records.filter(({ id, kind }) => kind === 'income' && lost.some((tx) => tx.id === id)) : [];
+      for (const tx of waiting) card.records[card.records.indexOf(tx)] = await put(db, user, tx.id, account, rates);
+      isNew ||= waiting.length > 0;
+    }
+    if (isNew) await db.school.update({ where: { userId: user.id }, data: { cards: packed(cards) } });
   });
 }
 
@@ -174,8 +197,8 @@ async function lock(db, user) {
 function settle(user, now, isLoud = false) {
   return prisma.$transaction(async (db) => {
     const school = await lock(db, user);
-    // старый ответ после нового уже ничего не значит
-    if (!school || now.at < school.at) return null;
+    // ответ другой школы ничего не значит, и старый после нового тоже
+    if (!school || school.owner !== now.owner || now.at < school.at) return null;
     const isFirst = school.profit === null;
     const operations = now.operations.filter(({ id, at }) => id > school.lastId && !(new Date(at) > now.at));
     const total = roundTo(isFirst ? Math.max(0, now.left) : now.profit - school.profit, CURRENCY);
@@ -195,10 +218,10 @@ function settle(user, now, isLoud = false) {
 
 // Сколько денег на картах школы и сколько на них пришло или ушло: value — в валюте карты, sum — в долларах, по курсу самой школы.
 // Выплаты команде и поправки остатков прибыль не меняют
-const lying = (accounts, rates) => accounts.filter(({ currency }) => isCurrency(currency)).map(({ currency, balance, rate }) => ({
-  currency, value: Number(balance) || 0, sum: (Number(balance) || 0) / (rate || (currency === CURRENCY ? 1 : rates[CURRENCY] / rates[currency])),
+const lying = (accounts, rates) => accounts.filter(({ currency, balance }) => isCurrency(currency) && balance > 0).map(({ currency, balance, rate }) => ({
+  currency, value: balance, sum: balance / (rate || (currency === CURRENCY ? 1 : rates[CURRENCY] / rates[currency])),
 }));
-const changes = (operations) => operations.filter(({ type }) => !/^(payout|balance)/.test(type)).map(({ currency, amount, amount_usd: sum }) => ({ currency, value: Number(amount) || 0, sum: Number(sum) || 0 }));
+const changes = (operations) => operations.filter(({ type }) => !/^(payout|balance)/.test(type)).map(({ currency, amount, amount_usd: sum }) => ({ currency, value: amount, sum }));
 
 // Валюта карты школы, на которой сейчас больше всего: сюда идёт всё, о чём школа не говорит, на какой оно карте
 function mainOf(cards, accounts) {
@@ -216,9 +239,14 @@ function split(total, moves, main) {
     all[code].value += value;
     all[code].sum += sum;
   }
-  const same = Object.values(all).filter(({ sum }) => sum * total > 0);
+  const wholeOf = (list) => list.reduce((result, { sum }) => result + sum, 0);
+  const moved = wholeOf(Object.values(all));
+  // На одну карту пришло, с другой вернули — на первой станет больше, на второй меньше. Но так бывает, только пока его часть не больше всего, что прошло.
+  // Вышло больше — прибыль изменилась не только от этого: тогда смотрим лишь на карты, где деньги изменились в ту же сторону
+  const isPart = total * moved > 0 && Math.abs(total) < Math.abs(moved) + 0.01;
+  const same = Object.values(all).filter(({ sum }) => (isPart ? sum : sum * total > 0));
   if (!same.length) return [{ code: main, sum: total }];
-  const whole = same.reduce((result, { sum }) => result + sum, 0);
+  const whole = wholeOf(same);
   // округляем не части, а сумму всех до этой: иначе целое не сойдётся на цент
   let passed = 0;
   let given = 0;
@@ -238,36 +266,41 @@ const rounded = (value, currency) => Math.sign(value) * roundTo(Math.abs(value),
 const isCounted = ({ date, createdAt }, { balanceDay, balanceAt }) => date < balanceDay || (date === balanceDay && createdAt <= balanceAt);
 
 // parts — сколько заработано в каждой валюте школы, меньше нуля — на столько прибыль стала меньше. За день на каждую карту это одна запись, и она растёт.
-// То, о чём говорим, записываем отдельно: это можно отменить или перенести, не задев остального. cards меняет на месте
+// То, о чём говорим или спрашиваем, записываем отдельно и больше не меняем: это можно отменить, и всё, что было потом, останется. cards меняет на месте
 async function earn(db, user, { parts, main, cards, rates, isLoud }) {
   const t = textsFor(user.language);
   const today = h.todayStr(user.timezone);
   const [accounts, lost] = await Promise.all([Account.listActive(user.id, db), Transaction.listWithoutAccount(user.id, db)]);
   // запись он мог исправить на что-то другое
   const recordsOf = (code) => (cards[code]?.records || []).filter(({ kind }) => kind === 'income');
-  // о деньгах в этой валюте уже спросили и ждём ответа: второй раз не спрашиваем
-  const waitingIn = (code) => recordsOf(code).find((tx) => tx.currency === code && lost.some(({ id }) => id === tx.id) && !accounts.some((account) => isCounted(tx, account)));
+  // ждут, пока он скажет, на какую карту они пришли
+  const waitingIn = (code) => recordsOf(code).filter((tx) => tx.currency === code && lost.some(({ id }) => id === tx.id) && !accounts.some((account) => isCounted(tx, account)));
   const came = [];
   let message;
 
-  for (const part of parts) {
+  // сначала убыль: откладывать на цель можно только из того, что после неё осталось
+  for (const part of parts.toSorted((a, b) => Math.sign(a.sum) - Math.sign(b.sum))) {
     const { sum } = part;
-    const waiting = !accountFor(part.code, cards, accounts) && waitingIn(part.code);
-    // убыль ни о чём не спрашивает: не понятно, с какой она карты, — значит, с той, где больше всего
-    const isLoss = sum < 0 && !waiting;
+    // на карте столько, сколько на ней прибавилось на самом деле, а в общих суммах — столько долларов, сколько назвала школа
+    const valueIn = (currency) => rounded((currency === part.code && part.value) || (sum * rates[CURRENCY]) / rates[currency], currency);
+    const waiting = accountFor(part.code, cards, accounts) ? [] : waitingIn(part.code);
+    // убыль ни о чём не спрашивает. Ждёт ответа хотя бы столько же — меньше станет там, или спрашивать уже не о чем: ту же оплату убрали. Иначе она с той карты, где больше всего
+    const cut = sum < 0 && waiting.find(({ value, batch }) => (batch ? value + valueIn(part.code) === 0 : value + valueIn(part.code) >= 0));
+    const isLoss = sum < 0 && !cut;
     const code = isLoss && !accountFor(part.code, cards, accounts) ? main : part.code;
     const known = accountFor(code, cards, accounts);
     const account = known || (isLoss && accounts[0]) || null;
     const currency = account?.currency || code;
-    // на карте столько, сколько на ней прибавилось на самом деле, а в общих суммах — столько долларов, сколько назвала школа
-    const value = rounded((currency === part.code && part.value) || (sum * rates[CURRENCY]) / rates[currency], currency);
+    const value = valueIn(currency);
     const money = { value, amount: rounded(sum * rates[CURRENCY], BASE) };
     // пояс мог смениться, а записанное раньше дня, когда назвали остаток, на счёте не появится
     const date = account?.balanceDay > today ? account.balanceDay : today;
 
-    const isNews = (isLoud && sum > 0) || (accounts.length > 0 && !account && !waiting);
+    // о деньгах в этой валюте уже спросили — второй раз не спрашиваем: они уйдут туда же, см. follow
+    const isNews = sum > 0 && !waiting.some(({ batch }) => batch) && (isLoud || (accounts.length > 0 && !account));
     if (isNews) message ||= await db.message.create({ data: { userId: user.id, role: 'assistant', text: '' } });
-    const old = !isNews && (waiting || recordsOf(code).find((tx) => tx.accountId === (account?.id ?? null) && tx.date === date && !tx.batch && !(account && isCounted(tx, account))));
+    const isOpen = (tx) => (account ? !isCounted(tx, account) : !accounts.length || waiting.includes(tx));
+    const old = cut || (!isNews && recordsOf(code).find((tx) => tx.accountId === (account?.id ?? null) && tx.date === date && !tx.batch && isOpen(tx)));
     const tx = old ? await add(db, user, old, money) : await db.transaction.create({
       data: {
         userId: user.id, type: 'INCOME', kind: 'income', categoryId: await categoryOf(db, user, t), accountId: account?.id ?? null, currency, ...money,
@@ -276,7 +309,7 @@ async function earn(db, user, { parts, main, cards, rates, isLoud }) {
     });
     // за день вышло меньше нуля — откладывать не из чего
     if (tx && account && sum > 0) came.push({ ...tx, value: Math.min(value, tx.value) });
-    const before = (cards[code]?.records || []).filter(({ id, date: day, accountId }) => id !== old?.id && (day === date || !accountId));
+    const before = (cards[code]?.records || []).filter(({ id, date: day }) => id !== old?.id && (day === date || lost.some((tx) => tx.id === id)));
     cards[code] = { account: known?.currency === code ? known.id : cards[code]?.account ?? null, records: [...before, tx].filter(Boolean) };
   }
   // из всего, что пришло, часть сразу уходит на цель, как с любого дохода
@@ -337,6 +370,7 @@ async function sync() {
   const key = config.schoolKey;
   const school = await find();
   if (!school || school.refused) return;
+  await follow(school.user);
   // пока спрашивали, школу могли отключить или дать ей новый ключ
   const isSame = () => key === config.schoolKey;
   try {
@@ -370,4 +404,4 @@ function startSchool() {
   setInterval(refresh, EVERY_MS).unref();
 }
 
-module.exports = { hasKey, hideKey, connect, disconnect, viewOf, setCard, getOutcome, sync, refresh, startSchool };
+module.exports = { hasKey, hideKey, connect, disconnect, viewOf, setCard, follow, getOutcome, sync, refresh, startSchool };

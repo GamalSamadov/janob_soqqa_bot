@@ -56,7 +56,7 @@ test.before(async () => {
 });
 test.beforeEach(async () => {
   school = { ...WELL, operations: [] };
-  config.schoolKey = '';
+  fs.rmSync(config.schoolKeyFile, { force: true });
   config.openaiKey = '';
   global.fetch = realFetch;
   await prisma.school.deleteMany();
@@ -96,6 +96,7 @@ function happen(profit, ...operations) {
   return ask();
 }
 
+const PAYMENT = { id: 1, type: 'payment', currency: 'USD', amount: 100, amount_usd: 100, at: new Date().toISOString() };
 const SCHOOL = 'Онлайн-школа';
 const VISA = { title: 'Visa', currency: 'USD', balance: 100 };
 const CASH = { title: 'Наличные', kind: 'cash', currency: 'USD', balance: 0 };
@@ -145,7 +146,9 @@ test('школу подключают ключом: всё, что он там �
   school.status = 200;
   for (const broken of [
     { '/profit': 500 }, { '/profit': { currency: 'UZS' } }, { '/profit': { net_profit: null } }, { '/profit': { owner: '' } }, { '/profit': { at: 'вчера' } },
-    { '/accounts': 500 }, { '/accounts': { accounts: null } }, { '/operations': 500 }, { '/operations': { operations: {} } },
+    { '/accounts': 500 }, { '/accounts': { accounts: null } }, { '/accounts': { accounts: [{ currency: 'USD' }] } },
+    { '/operations': 500 }, { '/operations': { operations: {} } }, { '/operations': { last_id: null } },
+    ...[{ id: null }, { type: '' }, { currency: undefined }, { amount: null }, { amount_usd: null }, { at: 'вчера' }].map((wrong) => ({ '/operations': { operations: [{ ...PAYMENT, ...wrong }] } })),
   ]) {
     school.broken = broken;
     assert.deepEqual(failure(await me.post('/school', { key: KEY })), [502, ru.errors.schoolDown], JSON.stringify(broken));
@@ -191,7 +194,7 @@ test('прибыль выросла — вырос доход на той кар
   assert.equal(state.categories.some(({ name }) => name === SCHOOL), false);
 
   // пришло на обе, страниц с операциями несколько. Часть возврата перекрыта оплатой на той же карте
-  await happen(37.5, ['USD', 80], ['USD', -50, 'refund'], ['UZS', 20], ['UZS', 25], ['USD', null]);
+  await happen(37.5, ['USD', 80], ['USD', -50, 'refund'], ['UZS', 20], ['UZS', 25], ['USD', 0, 'payment_edit']);
   await ask();
   state = await me.state();
   assert.deepEqual([sums(state), recordsOf(state)[0].id], [[[77.5, 'Visa'], [22.5 * RATES.UZS, 'Humo']], id]);
@@ -237,18 +240,18 @@ test('карт в такой валюте две: бот спрашивает о
   assert.match(told.text, /<b>Пришли деньги из школы<\/b>[^]*<b>Куда пришли деньги\?<\/b>$/);
   assert.deepEqual(buttons(told).map(({ text }) => text), ['Ziraat', 'Garanti', 'Visa', 'Отменить']);
   assert.equal((await me.get('/chat')).body.messages[0].text, 'Пришли деньги из школы. Куда пришли деньги?');
-  // пока он не ответил, второй раз не спрашиваем
-  assert.deepEqual(await happen(10, ['TRY', 10]), []);
+  // пока он не ответил, второй раз не спрашиваем: одного ответа хватит на всё
+  assert.deepEqual([await happen(10, ['TRY', 10]), await happen(5, ['TRY', 5])], [[], []]);
   state = await me.state();
-  assert.deepEqual(state.unassigned.map(({ value, currency }) => [value, currency]), [[2400, 'TRY']]);
+  assert.deepEqual([sums(state), state.unassigned.length], [[[2000, null], [600, null]], 2]);
 
   const answer = edited(await press(me.id, button(told, 'Garanti')));
-  assert.match(answer.text, /Garanti: <b>2 400 ₺/);
+  assert.match(answer.text, /Онлайн-школа: \+2 000 ₺\n\nGaranti: <b>2 600 ₺/);
   // в общих суммах это по-прежнему столько долларов, сколько назвала школа
-  assert.equal((await me.patch('/settings', { currency: 'USD' })).body.month.sums.income, 60);
+  assert.equal((await me.patch('/settings', { currency: 'USD' })).body.month.sums.income, 65);
   assert.deepEqual(await happen(20, ['TRY', 20]), []);
   state = await me.state();
-  assert.deepEqual([sums(state), places(state), state.unassigned], [[[2400, 'Garanti'], [800, 'Garanti']], { TRY: 'Garanti' }, []]);
+  assert.deepEqual([sums(state), places(state), state.unassigned], [[[2000, 'Garanti'], [1400, 'Garanti']], { TRY: 'Garanti' }, []]);
 
   // оплату записали по ошибке и убрали, пока он не ответил: спрашивать больше не о чем
   const other = await student(ZIRAAT, GARANTI);
@@ -256,6 +259,77 @@ test('карт в такой валюте две: бот спрашивает о
   assert.deepEqual(await happen(-50, ['TRY', -50, 'payment_void']), []);
   state = await other.state();
   assert.deepEqual([incomes(state), state.unassigned], [[], []]);
+});
+
+test('вернули деньги, пока он не ответил, куда они пришли: о минусе не спрашиваем, и отмена его не уносит', async () => {
+  const me = await student(VISA, ZIRAAT, GARANTI);
+  const [told] = await happen(50, ['TRY', 50]);
+  await happen(10, ['TRY', 10]);
+  // столько ещё ждёт ответа
+  assert.deepEqual(await happen(-4, ['TRY', -4, 'refund']), []);
+  assert.deepEqual(sums(await me.state()), [[2000, null], [240, null]]);
+  // а столько — нет: в сообщении с кнопкой отмены ничего не меняем
+  assert.deepEqual(await happen(-30, ['TRY', -30, 'refund']), []);
+  let state = await me.state();
+  assert.deepEqual([sums(state), state.unassigned.length], [[[2000, null], [240, null], [-30, 'Visa']], 2]);
+  await press(me.id, button(told, 'Отменить'));
+  state = await me.state();
+  assert.deepEqual([sums(state), state.unassigned.length, balances(state)], [[[240, null], [-30, 'Visa']], 1, { Visa: 70, Ziraat: 0, Garanti: 0 }]);
+});
+
+test('отменил то, о чём сказал бот, — пришедшее потом остаётся', async () => {
+  const me = await student(ZIRAAT, GARANTI);
+  await me.post('/goals', { title: 'Велосипед', amount: 1000, currency: 'USD' });
+  const [told] = await happen(50, ['TRY', 50]);
+  await happen(10, ['TRY', 10]);
+  await press(me.id, button(told, 'Отменить'));
+  let state = await me.state();
+  assert.deepEqual([incomes(state), state.unassigned.length], [[[today, SCHOOL, 400, null]], 1]);
+  // на вопрос ответить уже негде — со следующими деньгами бот спросит снова
+  const [again, ...rest] = await happen(5, ['TRY', 5]);
+  assert.deepEqual(rest, []);
+  await press(me.id, button(again, 'Garanti'));
+  state = await me.state();
+  assert.deepEqual([sums(state), balances(state), state.unassigned], [[[400, 'Garanti'], [200, 'Garanti']], { Ziraat: 0, Garanti: 300 }, []]);
+  // другая половина ушла на цель, как с любого дохода
+  assert.deepEqual(frozen(state), { Garanti: 300 });
+  // и хоть бы он отменил всё, ответ не забывается
+  await press(me.id, button(again, 'Отменить'));
+  assert.deepEqual(await happen(1, ['TRY', 1]), []);
+  state = await me.state();
+  assert.deepEqual([sums(state), places(state), frozen(state)], [[[440, 'Garanti']], { TRY: 'Garanti' }, { Garanti: 220 }]);
+});
+
+test('ответил в приложении или словами — всё, что ждало, уходит туда же', async () => {
+  for (const answer of [
+    (me, { id }) => me.post(`/records/${id}/account`, { accountId: me.ids.Garanti }),
+    (me, { id, title, value, currency }) => me.put(`/records/${id}`, { kind: 'income', title, amount: value, currency, accountId: me.ids.Garanti, seen: value }),
+    async (me) => {
+      think(({ accounts, records }) => [{ type: 'change_record', id: records.find((tx) => tx.waits_for_account).id, account: accounts.find(({ title }) => title === 'Garanti').id }]);
+      await say(me.id, 'лиры приходят на Garanti');
+      Object.assign(global, { fetch: realFetch });
+      await ask();
+      return me.get('/state');
+    },
+  ]) {
+    const me = await student(ZIRAAT, GARANTI);
+    await happen(50, ['TRY', 50]);
+    await happen(10, ['TRY', 10]);
+    const { unassigned: [waiting] } = await me.state();
+    const { status, body: state } = await answer(me, waiting);
+    assert.equal(status, 200);
+    assert.deepEqual([sums(state), balances(state), state.unassigned], [[[2000, 'Garanti'], [400, 'Garanti']], { Ziraat: 0, Garanti: 2400 }, []]);
+  }
+});
+
+test('на одну карту пришло, с другой вернули: на первой больше, на второй меньше', async () => {
+  const me = await student(VISA, HUMO);
+  await happen(100, ['UZS', 200]);
+  await happen(75, ['USD', 200], ['UZS', -50, 'refund']);
+  assert.deepEqual(sums(await me.state()), [[75 * RATES.UZS, 'Humo'], [100, 'Visa']]);
+  // прибыль выросла больше, чем прошло денег: значит, не только от них, и с карты, где их стало меньше, ничего не уходит
+  await happen(40, ['USD', 30], ['UZS', -20, 'refund']);
+  assert.deepEqual(sums(await me.state()), [[75 * RATES.UZS, 'Humo'], [140, 'Visa']]);
 });
 
 test('перенёс запись на другой счёт, неважно где, — следующие деньги придут туда же', async () => {
@@ -353,15 +427,15 @@ test('счетов нет или он один: спрашивать не о ч�
   const me = person();
   telegram.sent = [];
   await me.post('/school', { key: KEY });
-  await happen(10, ['USD', 10]);
-  await happen(10, ['USD', 10]);
+  assert.doesNotMatch(telegram.sent.find(({ method }) => method === 'sendMessage').payload.text, /Куда пришли деньги/);
+  assert.deepEqual([await happen(10, ['USD', 10]), await happen(10, ['USD', 10])], [[], []]);
   let state = await me.state();
   assert.deepEqual([sums(state), state.unassigned], [[[400, null], [20, null]], []]);
   // появился первый счёт: прежнее в его остатке уже есть
   await open(me, HUMO);
-  await happen(3, ['USD', 3]);
+  assert.deepEqual(await happen(3, ['USD', 3]), []);
   state = await me.state();
-  assert.deepEqual([sums(state).at(-1), balances(state), state.unassigned], [[inSum(3, state), 'Humo'], { Humo: inSum(3, state) }, []]);
+  assert.deepEqual([sums(state), balances(state), state.unassigned], [[[400, null], [20, null], [inSum(3, state), 'Humo']], { Humo: inSum(3, state) }, []]);
   // появилась карта в той же валюте — дальше туда
   await open(me, VISA);
   await happen(4, ['USD', 4]);
@@ -385,7 +459,8 @@ test('остаток назвали уже после записи: новое �
   const [told] = await happen(5, ['TRY', 5]);
   await press(other.id, button(told, 'Garanti'));
   state = await other.state();
-  assert.deepEqual([balances(state), state.unassigned.length], [{ Ziraat: 0, Garanti: 1200 }, 1]);
+  // прежние ушли туда же, но в названном остатке они уже есть
+  assert.deepEqual([sums(state), balances(state), state.unassigned], [[[200, 'Garanti'], [200, 'Garanti']], { Ziraat: 0, Garanti: 1200 }, []]);
 });
 
 test('из дохода сразу откладывается на цель: понемногу, но в одной записи', async () => {
@@ -423,6 +498,29 @@ test('из дохода сразу откладывается на цель: п�
   await press(other.id, button(told, 'Отменить'));
   state = await other.state();
   assert.deepEqual([sums(state), goals(state), balances(state)], [[], [], { Visa: 100 }]);
+});
+
+test('пришло и ушло сразу: на цель откладываем только из того, что осталось', async () => {
+  const me = await student(VISA, ZIRAAT, GARANTI);
+  await me.post('/goals', { title: 'Велосипед', amount: 1000, currency: 'USD' });
+  await happen(10, ['USD', 50], ['TRY', -40, 'refund']);
+  const state = await me.state();
+  assert.deepEqual([sums(state), frozen(state)], [[[10, 'Visa']], { Visa: 5 }]);
+});
+
+test('об одних деньгах ответили дважды, в боте и в приложении: на цель из них откладываем один раз', async () => {
+  const me = await student(ZIRAAT, GARANTI);
+  await me.post('/goals', { title: 'Книга', amount: 10, currency: 'USD' });
+  await me.post('/goals', { title: 'Велосипед', amount: 1000, currency: 'USD' });
+  const [told] = await happen(100, ['TRY', 100]);
+  await press(me.id, button(told, 'Garanti'));
+  const goals = ({ month }) => month.items.filter(({ kind }) => kind === 'goal').map(({ title, value, currency }) => [title, value, currency]);
+  const before = goals(await me.state());
+  assert.deepEqual(before.map(([title]) => title), ['Книга']);
+  // на первую цель уже хватает, но и на вторую из тех же денег не откладываем
+  const [{ id }] = recordsOf(await me.state());
+  const { body } = await me.post(`/records/${id}/account`, { accountId: me.ids.Ziraat });
+  assert.deepEqual([goals(body).map(([title]) => title), Object.keys(frozen(body))], [['Книга'], ['Ziraat']]);
 });
 
 test('сумму исправили, пока из школы пришло ещё: ни то ни другое не потеряется', async () => {
@@ -472,6 +570,29 @@ test('двое подключают школу одновременно: клю�
   const states = await Promise.all(two.map((me) => me.state()));
   assert.deepEqual(states.map(({ onlineSchool }) => onlineSchool?.status), answers.map(({ status }) => (status === 200 ? 'ok' : undefined)));
   assert.deepEqual(states.map((state) => sums(state).length), answers.map(({ status }) => (status === 200 ? 1 : 0)));
+});
+
+test('пока новая версия сменяет прежнюю, серверов два: ключ мог поменять другой, а ответ чужой школы ничего не значит', async () => {
+  const me = await student(VISA);
+  const other = `janob_${'n'.repeat(32)}`;
+  fs.writeFileSync(config.schoolKeyFile, other);
+  await happen(10, ['USD', 10]);
+  assert.deepEqual([asked.at(-1)[1], sums(await me.state())], [`Bearer ${other}`, [[10, 'Visa']]]);
+  school.owner = 'Другой';
+  assert.deepEqual([await happen(500, ['USD', 500]), sums(await me.state())], [[], [[10, 'Visa']]]);
+});
+
+test('счёт закрывают, пока школа записывает доход: сначала она допишет', async () => {
+  const me = await student(VISA, CASH);
+  let isClosed = false;
+  let closing;
+  await prisma.$transaction(async (db) => {
+    await db.$queryRaw`SELECT "userId" FROM "School" FOR UPDATE`;
+    closing = me.del(`/accounts/${me.ids.Visa}`).then((answer) => { isClosed = true; return answer; });
+    await new Promise((resolve) => { setTimeout(resolve, 200); });
+    assert.equal(isClosed, false);
+  });
+  assert.deepEqual(balances((await closing).body), { 'Наличные': 0 });
 });
 
 test('ключ удалили: бот говорит об этом один раз, а с новым всё продолжается', async () => {
@@ -536,7 +657,7 @@ test('помощник знает, что доход школы записыва
     const { id } = known.records.find((tx) => tx.waits_for_account);
     return [{ type: 'change_record', id, kind: null, target: null, title: null, amount: null, currency: null, account: idOf(known, 'Garanti'), account_amount: null, note: null, date: null }];
   });
-  await say(me.id, 'лиры школы приходят на вакиф');
+  await say(me.id, 'лиры школы приходят на гаранти');
   assert.match(shown[0], RULE);
   assert.deepEqual(data.school, { TRY: null });
   assert.equal(data.dialog[0].you, 'Пришли деньги из школы. Куда пришли деньги?');

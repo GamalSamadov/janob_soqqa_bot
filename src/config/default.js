@@ -47,8 +47,9 @@ module.exports = {
   openaiKeyFile: process.env.OPENAI_API_KEY ? null : openaiKeyFile,
   // Онлайн-школа владельца: оттуда приходит его доход (src/core/school.js). Что она отвечает: https://app.janob.io/api/v1/docs
   schoolUrl: 'https://app.janob.io/api/v1',
-  schoolKey: saved(schoolKeyFile),
   schoolKeyFile,
+  // Берём из файла каждый раз: пока новая версия сменяет прежнюю, серверов два, и ключ мог поменять другой
+  get schoolKey() { return saved(this.schoolKeyFile); },
   // Здесь лежат картинки карт. Без ключей они остаются в базе
   s3: Object.values(s3).every(Boolean) ? s3 : null,
   timezone: process.env.TIMEZONE || 'Asia/Tashkent',

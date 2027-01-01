@@ -239,6 +239,7 @@ async function editSaved(ctx, made, batch) {
 async function moveWaiting(user, id, accountId) {
   const [tx] = await ledger.moveTo(user, [id], accountId);
   if (tx.type === 'INCOME') await freezeIncome(user, [tx], { source: 'bot', batch: tx.batch });
+  await school.follow(user);
   return tx.batch ? listBatch(user, tx.batch) : { record: [tx] };
 }
 
